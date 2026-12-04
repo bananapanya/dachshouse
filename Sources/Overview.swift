@@ -81,7 +81,7 @@ struct CapacityTile: View {
                 Text("전체 " + diskText(p.total)).font(.subheadline)
                 GeometryReader { geo in
                     Capsule().fill(.black.opacity(0.09)).overlay(alignment: .leading) {
-                        Capsule().fill(Ink.green).frame(width: geo.size.width * fraction)
+                        Capsule().fill(Ink.walnut).frame(width: geo.size.width * fraction)
                     }
                 }.frame(height: 7).padding(.top, 6)
                 HStack { Text("사용 중 " + diskText(used)); Spacer(); Text("\(Int(fraction * 100))%") }

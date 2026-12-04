@@ -17,6 +17,17 @@ struct Review: Identifiable { let id = UUID(); let items: [Candidate] }
 struct Notice: Identifiable { let id = UUID(); let title: String; let detail: String }
 
 @MainActor final class HouseModel: ObservableObject {
+    private let preferences: UserDefaults
+    @Published var appearance: AppearanceChoice {
+        didSet {
+            preferences.set(appearance.rawValue, forKey: "houseAppearance")
+            NSApp.appearance = appearance.native
+        }
+    }
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        appearance = preferences.string(forKey: "houseAppearance").flatMap(AppearanceChoice.init(rawValue:)) ?? .system
+    }
     @Published var page: Page = .overview
     @Published var history = DiskHistory()
     @Published var disk: VolumePoint?
@@ -51,6 +62,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     func start() {
         guard !initialized else { return }
         initialized = true
+        NSApp.appearance = appearance.native
         do {
             let first = !fm.fileExists(atPath: DiskHistory.storage.path)
             history = try DiskHistory.read()

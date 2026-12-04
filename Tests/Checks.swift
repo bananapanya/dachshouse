@@ -119,7 +119,20 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             _ = try managed.confirmedCask(for: managedApp, stamp: oldStamp)
             throw TestFailure(message: "A removed cask registration was accepted")
         } catch is HouseError {}
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity.")
+        try await MainActor.run {
+            let domain = "DachsHouse.ThemeChecks." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: domain)!
+            defer { defaults.removePersistentDomain(forName: domain) }
+            _ = NSApplication.shared
+            let model = HouseModel(preferences: defaults)
+            try expect(model.appearance == .system, "Follow system appearance initially")
+            for mode in [AppearanceChoice.light, .dark, .system] {
+                model.appearance = mode
+                try expect(NSApp.appearance?.name == mode.native?.name, "Native appearance applies immediately")
+                try expect(HouseModel(preferences: defaults).appearance == mode, "Restore selected appearance on launch")
+            }
+        }
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()

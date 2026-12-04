@@ -16,23 +16,27 @@ struct Content: View {
                             Image(systemName: p.symbol).frame(width: 19)
                             Text(p.rawValue).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
                             Spacer()
-                            if model.page == p { Circle().fill(Ink.gold).frame(width: 5, height: 5) }
+                            if model.page == p { Circle().fill(Ink.accent).frame(width: 5, height: 5) }
                         }.padding(.horizontal, 12).padding(.vertical, 11).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                        .foregroundStyle(model.page == p ? .white : .white.opacity(0.72))
-                        .background(model.page == p ? Color.white.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                        .foregroundStyle(model.page == p ? Ink.navText : Ink.navText.opacity(0.78))
+                        .background(model.page == p ? Ink.navSelected : .clear, in: RoundedRectangle(cornerRadius: 8))
                         .padding(.bottom, 4)
                 }
                 Spacer()
                 if model.page != .overview {
                     HouseArt().frame(height: 70).padding(.bottom, 15)
                 }
-                Divider().overlay(.white.opacity(0.16)).padding(.bottom, 12)
-                Label("이 Mac에서 측정 중", systemImage: "waveform.path.ecg").font(.caption).foregroundStyle(.white.opacity(0.72))
+                Picker("화면 테마", selection: $model.appearance) {
+                    ForEach(AppearanceChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
+                }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
+                    .accessibilityLabel("화면 테마").padding(.bottom, 12)
+                Divider().overlay(Ink.navText.opacity(0.14)).padding(.bottom, 12)
+                Label("이 Mac에서 측정 중", systemImage: "waveform.path.ecg").font(.caption).foregroundStyle(Ink.navText.opacity(0.78))
                     .padding(.bottom, 5)
-                Text("디스크 1분 · 폴더 15분 간격").font(.system(size: 10)).foregroundStyle(.white.opacity(0.56))
+                Text("디스크 1분 · 폴더 15분 간격").font(.system(size: 10)).foregroundStyle(Ink.navText.opacity(0.72))
                     .padding(.bottom, 17)
-            }.padding(.horizontal, 12).frame(width: 177).frame(maxHeight: .infinity).foregroundStyle(.white).background(Ink.side)
+            }.padding(.horizontal, 12).frame(width: 177).frame(maxHeight: .infinity).foregroundStyle(Ink.navText).background(Ink.side)
             Group {
                 switch model.page {
                 case .overview: Overview(model: model)
@@ -54,6 +58,7 @@ struct Content: View {
                 HStack { Spacer(); Button("확인") { model.notice = nil }.keyboardShortcut(.defaultAction) }
             }.padding(22).frame(width: 520, height: 250)
         }
+        .preferredColorScheme(model.appearance.scheme)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in model.refreshRunning() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in model.refreshRunning() }
     }

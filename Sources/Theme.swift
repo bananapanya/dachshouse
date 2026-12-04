@@ -4,9 +4,29 @@ import AppKit
 // Use the State property-wrapper type with both CLT and Xcode SDKs.
 typealias HouseState<Value> = SwiftUI.State<Value>
 
+enum AppearanceChoice: String, CaseIterable {
+    case system, light, dark
+    var label: String {
+        switch self { case .system: return "시스템"; case .light: return "라이트"; case .dark: return "다크" }
+    }
+    var scheme: ColorScheme? {
+        switch self { case .system: return nil; case .light: return .light; case .dark: return .dark }
+    }
+    var native: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
 enum Ink {
-    static let green = Color(red: 0.40, green: 0.245, blue: 0.145)
-    static let side = Color(red: 0.191, green: 0.142, blue: 0.119)
+    static let walnut = Color(red: 0.40, green: 0.245, blue: 0.145)
+    static let side = Color(light: NSColor(red: 0.925, green: 0.869, blue: 0.790, alpha: 1),
+                            dark: NSColor(red: 0.191, green: 0.142, blue: 0.119, alpha: 1))
+    static let navText = Color(light: NSColor(red: 0.255, green: 0.174, blue: 0.122, alpha: 1), dark: .white)
+    static let navSelected = Color(light: NSColor(red: 0.994, green: 0.965, blue: 0.903, alpha: 1),
+                                   dark: NSColor(white: 1, alpha: 0.13))
     static let gold = Color(red: 0.94, green: 0.74, blue: 0.43)
     static let clay = Color(light: NSColor(red: 0.66, green: 0.30, blue: 0.18, alpha: 1),
                             dark: NSColor(red: 0.96, green: 0.67, blue: 0.47, alpha: 1))
@@ -40,7 +60,7 @@ struct ActionStyle: ButtonStyle {
         configuration.label.font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 12).padding(.vertical, 8)
             .foregroundStyle(primary ? Color.white : Ink.accent)
-            .background(primary ? Ink.green : Ink.active, in: RoundedRectangle(cornerRadius: 7))
+            .background(primary ? Ink.walnut : Ink.active, in: RoundedRectangle(cornerRadius: 7))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
