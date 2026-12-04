@@ -1,0 +1,76 @@
+import SwiftUI
+import AppKit
+
+// Use the State property-wrapper type with both CLT and Xcode SDKs.
+typealias HouseState<Value> = SwiftUI.State<Value>
+
+enum Ink {
+    static let green = Color(red: 0.40, green: 0.245, blue: 0.145)
+    static let side = Color(red: 0.191, green: 0.142, blue: 0.119)
+    static let gold = Color(red: 0.94, green: 0.74, blue: 0.43)
+    static let clay = Color(light: NSColor(red: 0.66, green: 0.30, blue: 0.18, alpha: 1),
+                            dark: NSColor(red: 0.96, green: 0.67, blue: 0.47, alpha: 1))
+    static let paper = Color(light: NSColor(red: 0.972, green: 0.955, blue: 0.921, alpha: 1),
+                             dark: NSColor(red: 0.142, green: 0.124, blue: 0.113, alpha: 1))
+    static let card = Color(light: .white, dark: NSColor(red: 0.187, green: 0.161, blue: 0.144, alpha: 1))
+    static let active = Color(light: NSColor(red: 0.933, green: 0.883, blue: 0.808, alpha: 1),
+                              dark: NSColor(red: 0.31, green: 0.242, blue: 0.188, alpha: 1))
+    static let accent = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
+                              dark: NSColor(red: 0.92, green: 0.75, blue: 0.54, alpha: 1))
+    static let colors = [Color(red: 0.17, green: 0.44, blue: 0.35), Color(red: 0.81, green: 0.51, blue: 0.28),
+                         Color(red: 0.41, green: 0.55, blue: 0.68), Color(red: 0.69, green: 0.64, blue: 0.39),
+                         Color(red: 0.61, green: 0.47, blue: 0.60)]
+}
+extension Color {
+    init(light: NSColor, dark: NSColor) {
+        self.init(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+}
+extension View {
+    func panelStyle() -> some View {
+        background(RoundedRectangle(cornerRadius: 14).fill(Ink.card))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.09)))
+    }
+}
+struct ActionStyle: ButtonStyle {
+    var primary = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 12, weight: .semibold))
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .foregroundStyle(primary ? Color.white : Ink.accent)
+            .background(primary ? Ink.green : Ink.active, in: RoundedRectangle(cornerRadius: 7))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+struct PageTitle: View {
+    let title: String
+    let subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 30, weight: .bold)).tracking(-1.1)
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+    }
+}
+struct EmptyBlock: View {
+    let icon: String
+    let title: String
+    let message: String
+    var body: some View {
+        VStack(spacing: 9) {
+            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Ink.accent)
+            Text(title).font(.headline)
+            Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.frame(maxWidth: .infinity).padding(26)
+    }
+}
+func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+func showFolder(_ url: URL) {
+    let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? url : url.deletingLastPathComponent()
+    if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "local.dachsniff.Dachsniff") {
+        NSWorkspace.shared.open([directory], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    } else { NSWorkspace.shared.open(directory) }
+}
+func dayTime(_ date: Date) -> String { date.formatted(.dateTime.month().day().hour().minute().locale(Locale(identifier: "ko_KR"))) }
