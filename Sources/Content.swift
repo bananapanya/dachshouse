@@ -3,6 +3,7 @@ import SwiftUI
 
 struct Content: View {
     @ObservedObject var model: HouseModel
+    @ObservedObject var updates = Updates.shared
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
@@ -26,6 +27,19 @@ struct Content: View {
                 Spacer()
                 if model.page != .overview {
                     HouseArt().frame(height: 70).padding(.bottom, 15)
+                }
+                if let version = updates.available {
+                    Button { updates.check() } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle.fill").font(.system(size: 17)).foregroundStyle(Ink.clay)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("새 버전이 나왔어요").font(.system(size: 12, weight: .semibold))
+                                Text(version + " 설치하기").font(.system(size: 10)).opacity(0.75)
+                            }
+                            Spacer(minLength: 0)
+                        }.padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                    }.buttonStyle(.plain).background(Ink.navSelected, in: RoundedRectangle(cornerRadius: 8))
+                        .help("DachsHouse " + version + " 설치").padding(.bottom, 12)
                 }
                 Picker("화면 테마", selection: $model.appearance) {
                     ForEach(AppearanceChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
