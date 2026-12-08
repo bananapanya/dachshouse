@@ -298,7 +298,26 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             model.forget([built.id])
             try expect(model.candidates.isEmpty && model.checked.isEmpty, "Moved files leave the list without a rescan")
         }
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup.")
+        // Moving a downloaded copy into Applications
+        func house(_ path: String, build: Int) throws {
+            let info: [String: String] = ["CFBundleIdentifier": appID, "CFBundleVersion": String(build), "CFBundlePackageType": "APPL"]
+            try write(path + "/Contents/Info.plist", try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0))
+        }
+        try house("Downloads/DachsHouse.app", build: 5)
+        try house("Installed/DachsHouse.app", build: 4)
+        _ = try runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-w", "com.apple.quarantine", "0081;00000000;Safari;", url("Downloads/DachsHouse.app/Contents/Info.plist").path])
+        let downloaded = Relocation(running: url("Downloads/DachsHouse.app"), home: base, applications: url("Installed"))
+        try expect(downloaded.needed && !downloaded.leavesOriginal && !downloaded.installedIsCurrent, "A newer unpacked copy offers to replace the installed one")
+        try expect(!Relocation(running: url("Applications/DachsHouse.app"), home: base, applications: url("Installed")).needed, "An installed copy stays put")
+        var binned = [String]()
+        try downloaded.perform { binned.append($0.path); try fm.moveItem(at: $0, to: url("Binned-" + UUID().uuidString)) }
+        try expect(binned == [url("Installed/DachsHouse.app").path, url("Downloads/DachsHouse.app").path], "The old copy and the unpacked one go to the Trash")
+        try expect(Relocation.buildNumber(url("Installed/DachsHouse.app")) == 5, "The new copy is in place")
+        let mark = try runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-p", "com.apple.quarantine", url("Installed/DachsHouse.app/Contents/Info.plist").path])
+        try expect(mark.code != 0, "The installed copy drops the download mark")
+        try house("Downloads/DachsHouse.app", build: 3)
+        try expect(Relocation(running: url("Downloads/DachsHouse.app"), home: base, applications: url("Installed")).installedIsCurrent, "An older download opens the installed copy instead")
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()

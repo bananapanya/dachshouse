@@ -4,11 +4,11 @@ import SwiftUI
 @main
 struct HouseApp: App {
     @StateObject var model = HouseModel()
-    init() { Updates.start() }
+    init() { Updates.shared.start() }
     var body: some Scene {
         Window("DachsHouse", id: "house") {
             Content(model: model).frame(minWidth: 940, minHeight: 590)
-                .onAppear { model.start() }
+                .onAppear { model.start(); DispatchQueue.main.async { Relocation.offer() } }
                 .environment(\.locale, Locale(identifier: "ko_KR"))
         }.defaultSize(width: 1100, height: 700)
         .commands {
