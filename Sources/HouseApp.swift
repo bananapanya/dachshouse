@@ -22,7 +22,8 @@ struct HouseApp: App {
                 Button("빌드 캐시") { model.switchPage(.dev) }.keyboardShortcut("3")
                 Button("AI 저장 공간") { model.switchPage(.agents) }.keyboardShortcut("4")
                 Button("잔여 파일") { model.switchPage(.remains) }.keyboardShortcut("5")
-                Button("휴지통") { model.switchPage(.trash) }.keyboardShortcut("6")
+                Button("폴더 정리") { model.switchPage(.tidy) }.keyboardShortcut("6")
+                Button("휴지통") { model.switchPage(.trash) }.keyboardShortcut("7")
             }
             CommandGroup(replacing: .help) {
                 Link("DachsHouse 웹페이지", destination: ProjectLink.website)

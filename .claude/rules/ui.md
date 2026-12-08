@@ -39,7 +39,10 @@ paths:
 
 ## 확인 창
 
-- 휴지통 이동은 `ReviewSheet`, Homebrew 제거는 `CaskSheet`, 비우기는 `EmptyTrashSheet`, 권한 지우기는 `PermissionSheet`를 거친다. 건너뛰는 길을 만들지 않는다.
+- 휴지통 이동은 `ReviewSheet`, Homebrew 제거는 `CaskSheet`, 비우기는 `EmptyTrashSheet`, 권한 지우기는 `PermissionSheet`, 폴더 정리는 `TidySheet`를 거친다. 건너뛰는 길을 만들지 않는다.
+- 예외는 자동 분류 하나다. 켤 때 확인 창에서 무엇을 하는지 알리고, 그 뒤로는 확인 없이 옮긴다. 휴지통에는 넣지 않는다.
+- 분류 규칙은 메뉴에서 고른 조건과 평범한 단어·숫자로만 만든다. 사용자에게 정규식이나 패턴 문법을 요구하지 않는다.
+- 단어 목록은 `WordsField`(칩)로 받는다. 하나씩 치지 않아도 되게 분류할 폴더의 파일 이름·사이트·태그에서 자주 나온 단어를 고르거나(`WordSuggestions`), 목록을 통째로 붙여 넣을 수 있다. 치던 단어도 바로 규칙에 들어가서 저장할 때 사라지지 않는다.
 - 되돌릴 수 없는 버튼에 `.defaultAction`을 주지 않는다. 비우기 창에서 Return은 취소다.
 
 ## 화면을 추가할 때

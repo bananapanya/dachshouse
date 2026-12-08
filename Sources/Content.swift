@@ -46,7 +46,7 @@ struct Content: View {
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
                     .accessibilityLabel("화면 테마").padding(.bottom, 12)
                 Divider().overlay(Ink.navText.opacity(0.14)).padding(.bottom, 12)
-                Text("디스크 용량만 1시간마다 확인").font(.system(size: 10)).foregroundStyle(Ink.navText.opacity(0.72))
+                Text(model.tidySettings.autoSort > 0 ? "용량·자동 분류만 스스로 확인" : "디스크 용량만 1시간마다 확인").font(.system(size: 10)).foregroundStyle(Ink.navText.opacity(0.72))
                     .padding(.bottom, 17)
             }.padding(.horizontal, 12).frame(width: 177).frame(maxHeight: .infinity).foregroundStyle(Ink.navText).background(Ink.side)
             Group {
@@ -54,6 +54,7 @@ struct Content: View {
                 case .overview: Overview(model: model)
                 case .apps: AppsView(model: model)
                 case .trash: TrashView(model: model)
+                case .tidy: TidyView(model: model)
                 case .dev, .agents, .remains: CleanupPage(model: model).id(model.page)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Ink.paper)
@@ -63,6 +64,7 @@ struct Content: View {
         .sheet(isPresented: $model.confirmPermissions) { PermissionSheet(model: model) }
         .sheet(isPresented: $model.confirmEmpty) { EmptyTrashSheet(model: model) }
         .sheet(item: $model.review) { ReviewSheet(review: $0, model: model) }
+        .sheet(item: $model.tidyReview) { TidySheet(review: $0, model: model) }
         .sheet(isPresented: Binding(get: { model.openFolder != nil }, set: { if !$0 { model.openFolder = nil } })) {
             if let url = model.openFolder { FolderBrowser(root: url, watch: model.history.folders.first { $0.path == url.path }) }
         }

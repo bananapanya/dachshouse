@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "저장 공간", apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", trash = "휴지통"
+    case overview = "저장 공간", apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
     var id: Self { self }
     var scans: Bool { self == .dev || self == .agents || self == .remains }
     var symbol: String {
@@ -12,6 +12,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .dev: return "hammer"
         case .agents: return "bubble.left.and.text.bubble.right"
         case .remains: return "tray.2"
+        case .tidy: return "folder.badge.gearshape"
         case .trash: return "trash"
         }
     }
@@ -31,6 +32,27 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
         appearance = preferences.string(forKey: "houseAppearance").flatMap(AppearanceChoice.init(rawValue:)) ?? .system
+        if let saved = preferences.data(forKey: "tidySettings").flatMap({ try? JSONDecoder().decode(TidySettings.self, from: $0) }) {
+            tidySettings = saved
+        } else {
+            var first = TidySettings()
+            first.sortTargets = [userHome.appendingPathComponent("Downloads").path]
+            tidySettings = first
+        }
+    }
+    @Published var tidySettings: TidySettings {
+        didSet {
+            guard tidySettings != oldValue else { return }
+            if let data = try? JSONEncoder().encode(tidySettings) { preferences.set(data, forKey: "tidySettings") }
+            let o = oldValue, n = tidySettings
+            // Results that no longer match the settings would only fail their recheck, so they go.
+            if o.off != n.off || o.extra != n.extra { tidyGroups[.duplicates] = nil; tidyGroups[.versions] = nil }
+            if o.minimum != n.minimum { tidyGroups[.duplicates] = nil }
+            if o.versionWords != n.versionWords { tidyGroups[.versions] = nil }
+            if o.sortTargets != n.sortTargets || o.rules != n.rules || o.others != n.others { tidyGroups[.sort] = nil }
+            if o.keep != n.keep || o.versionKeep != n.versionKeep { rekeepTidy() }
+            tidyChecked.formIntersection((tidyGroups[tidyTab] ?? []).flatMap { $0.removable.map(\.id) })
+        }
     }
     @Published var page: Page = .overview
     @Published var history = DiskHistory()
@@ -63,6 +85,16 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var review: Review?
     @Published var notice: Notice?
     @Published var scannedAt = [Page: Date]()
+    @Published var tidyTab = TidyTab.duplicates { didSet { if tidyTab != oldValue { tidyChecked.removeAll() } } }
+    @Published var tidyGroups = [TidyTab: [TidyGroup]]() {
+        didSet { for tab in TidyTab.allCases where tidyGroups[tab] == nil { tidyScanned[tab] = nil } }
+    }
+    @Published var tidyScanned = [TidyTab: Date]()
+    @Published var tidyBusy = Set<TidyTab>()
+    @Published var tidyChecked = Set<String>()
+    @Published var tidyReview: TidyReview?
+    @Published var tidyLog = TidyLog()
+    @Published var autoStatus: String?
     private var cache = [Page: [Candidate]]()
     private var scanning = Set<Page>()
     private var request = UUID()
@@ -95,8 +127,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             historyReadable = false
             notice = Notice(title: "이전 측정 기록을 열 수 없어요", detail: error.localizedDescription)
         }
+        tidyLog = TidyLog.read()
         tick()
-        // Reading free space is nearly free. Anything that walks files waits for the user.
+        // Reading free space is nearly free. Anything that walks files waits for the user, except sorting the user scheduled.
         clock = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -109,6 +142,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         catch { notice = Notice(title: "측정 기록 저장 실패", detail: error.localizedDescription) }
     }
     func tick() {
+        autoSortIfDue()
         if let point = VolumePoint.read() {
             disk = point
             if history.points.last.map({ point.date.timeIntervalSince($0.date) >= 55 }) ?? true {
@@ -314,7 +348,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         candidates = []
         outsideOwners = []
         let target = page, app = currentApp, known = apps, locations = layout
-        if target == .overview || target == .trash || (target == .apps && app == nil) { loading = false; return }
+        if target == .overview || target == .trash || target == .tidy || (target == .apps && app == nil) { loading = false; return }
         loading = true
         Task {
             let (rows, owners): ([Candidate], [URL]) = await Task.detached(priority: .userInitiated) {
@@ -409,6 +443,201 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil; permissions = .unknown }
             if page == .apps { discover(remeasure: false) }
             tick()
+        }
+    }
+}
+
+// MARK: Folder tidying
+extension HouseModel {
+    /// Downloads, Documents, Desktop, watched folders and added folders that may be tidied, in that order.
+    var tidyScope: [URL] {
+        let l = layout
+        var seen = Set<String>()
+        let all = l.standardTidyRoots + history.folders.map(\.url) + tidySettings.extra.map { URL(fileURLWithPath: $0) }
+        return all.map(\.standardizedFileURL).filter { seen.insert($0.path).inserted && l.tidyRefusal($0) == nil }
+    }
+    var activeTidyRoots: [URL] { tidyScope.filter { !tidySettings.off.contains($0.path) } }
+    var sortRoots: [URL] { tidySettings.sortTargets.map { URL(fileURLWithPath: $0) } }
+    func toggleTidyRoot(_ url: URL) {
+        if let i = tidySettings.off.firstIndex(of: url.path) { tidySettings.off.remove(at: i) } else { tidySettings.off.append(url.path) }
+    }
+    func toggleSortRoot(_ url: URL) {
+        if let i = tidySettings.sortTargets.firstIndex(of: url.path) { tidySettings.sortTargets.remove(at: i) } else { tidySettings.sortTargets.append(url.path) }
+    }
+    /// Asks for a folder and checks that it may be tidied.
+    func chooseTidyFolder(prompt: String) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = prompt
+        guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return nil }
+        if let reason = layout.tidyRefusal(url) { notice = Notice(title: "이 폴더는 고를 수 없어요", detail: reason); return nil }
+        return url
+    }
+    func addTidyFolder(sort: Bool) {
+        guard let url = chooseTidyFolder(prompt: sort ? "분류할 폴더 추가" : "검사할 폴더 추가") else { return }
+        if !tidyScope.contains(where: { $0.path == url.path }) { tidySettings.extra.append(url.path) }
+        if sort { if !tidySettings.sortTargets.contains(url.path) { tidySettings.sortTargets.append(url.path) } }
+        else { tidySettings.off.removeAll { $0 == url.path } }
+    }
+    func removeTidyFolder(_ url: URL) {
+        tidySettings.extra.removeAll { $0 == url.path }
+        tidySettings.off.removeAll { $0 == url.path }
+        tidySettings.sortTargets.removeAll { $0 == url.path }
+    }
+    func tidyLock(_ f: TidyFile) -> String? { f.recent ? "방금 바뀐 파일" : nil }
+    func scanTidy(_ tab: TidyTab) {
+        guard !tidyBusy.contains(tab), !moving else { return }
+        let settings = tidySettings, locations = layout
+        let roots = tab == .sort ? sortRoots : activeTidyRoots
+        guard !roots.isEmpty else {
+            notice = Notice(title: "정리할 폴더가 없어요", detail: tab == .sort ? "분류할 폴더를 먼저 고르세요." : "검사할 폴더를 하나 이상 켜세요.")
+            return
+        }
+        tidyBusy.insert(tab)
+        if tidyTab == tab { tidyChecked.removeAll() }
+        Task {
+            let groups = await Task.detached(priority: .userInitiated) { locations.tidyGroups(tab, roots: roots, settings: settings) }.value
+            tidyBusy.remove(tab)
+            tidyGroups[tab] = groups
+            tidyScanned[tab] = Date()
+        }
+    }
+    /// Reorders kept files after the keep settings change, without reading the disk again.
+    private func rekeepTidy() {
+        let l = layout, s = tidySettings
+        if let groups = tidyGroups[.duplicates] {
+            tidyGroups[.duplicates] = groups.map { g in
+                var g = g
+                g.files = l.keepOrder(g.files, s.keep)
+                g.keep = [g.files[0].id]
+                return g
+            }
+        }
+        if let groups = tidyGroups[.versions] {
+            tidyGroups[.versions] = groups.map { g in
+                var g = g
+                g.keep = Set(g.files.sorted { $0.modified > $1.modified }.prefix(s.versionKeep).map(\.id))
+                return g
+            }
+        }
+    }
+    /// Duplicates keep exactly one copy; versions keep any number but at least one.
+    func setKept(_ file: TidyFile, in groupID: String) {
+        guard var groups = tidyGroups[tidyTab], let i = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        if tidyTab == .duplicates {
+            groups[i].keep = [file.id]
+        } else if groups[i].keep.contains(file.id) {
+            guard groups[i].keep.count > 1 else { return }
+            groups[i].keep.remove(file.id)
+        } else {
+            groups[i].keep.insert(file.id)
+        }
+        tidyChecked.subtract(groups[i].keep)
+        tidyGroups[tidyTab] = groups
+    }
+    func toggleTidy(_ files: [TidyFile]) {
+        let ids = Set(files.filter { tidyLock($0) == nil }.map(\.id))
+        if ids.isSubset(of: tidyChecked) { tidyChecked.subtract(ids) } else { tidyChecked.formUnion(ids) }
+    }
+    func reviewTidy() {
+        guard !moving else { return }
+        let s = tidySettings, l = layout, tab = tidyTab
+        var items = [TidyItem]()
+        for g in tidyGroups[tab] ?? [] {
+            let keeper = g.keepers.first
+            for f in g.removable where tidyChecked.contains(f.id) && tidyLock(f) == nil {
+                switch tab {
+                case .duplicates:
+                    guard let keeper, let digest = g.digest else { continue }
+                    items.append(TidyItem(file: f, check: .duplicate(keeper: keeper, digest: digest), action: .trash))
+                case .versions:
+                    guard let keeper, let key = g.key else { continue }
+                    let action: TidyAction
+                    if s.versionAction == .trash { action = .trash }
+                    else if let folder = l.backupFolder(for: f, s) { action = .move(folder) }
+                    else {
+                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름에 / 를 쓰거나 점으로 시작할 수 없어요." : "백업 폴더를 고르세요. 정리할 수 있는 폴더여야 해요.")
+                        return
+                    }
+                    items.append(TidyItem(file: f, check: .version(keeper: keeper, key: key), action: action))
+                case .sort:
+                    guard let folder = g.destination else { continue }
+                    items.append(TidyItem(file: f, check: .sort(destination: folder), action: .move(folder)))
+                }
+            }
+        }
+        if !items.isEmpty { tidyReview = TidyReview(tab: tab, items: items) }
+    }
+    func submitTidy(_ review: TidyReview) {
+        guard !moving, !review.items.isEmpty else { return }
+        tidyReview = nil
+        moving = true
+        let settings = tidySettings, roots = review.tab == .sort ? sortRoots : activeTidyRoots
+        let locations = layout
+        Task {
+            let report = await Task.detached(priority: .userInitiated) { locations.applyTidy(review.items, settings: settings, roots: roots) }.value
+            moving = false
+            finishTidy(report, auto: false)
+            let parts = [report.trashed.isEmpty ? nil : "휴지통으로 \(report.trashed.count)개", report.moved.isEmpty ? nil : "폴더로 \(report.moved.count)개"].compactMap { $0 }
+            var detail = [String]()
+            if !report.trashed.isEmpty { detail.append("휴지통을 비우기 전에는 되돌릴 수 있어요.") }
+            if !report.moved.isEmpty { detail.append("옮긴 파일은 폴더 정리 화면의 '되돌리기'로 제자리에 돌려놓을 수 있어요.") }
+            if !report.failed.isEmpty { detail.append("정리하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")) }
+            notice = Notice(title: parts.isEmpty ? "정리한 파일이 없어요" : parts.joined(separator: ", ") + " 정리했어요",
+                            detail: detail.joined(separator: "\n"), trashed: !report.trashed.isEmpty)
+        }
+    }
+    /// Takes handled files out of every list and remembers the moves for undo.
+    private func finishTidy(_ report: TidyReport, auto: Bool) {
+        let gone = Set(report.trashed + report.moved.map(\.from))
+        if !gone.isEmpty {
+            for (tab, groups) in tidyGroups {
+                tidyGroups[tab] = groups.compactMap { g in
+                    var g = g
+                    g.files.removeAll { gone.contains($0.id) }
+                    if tab != .sort && (g.files.count < 2 || g.keepers.isEmpty) { return nil }
+                    return g.files.isEmpty ? nil : g
+                }
+            }
+            tidyChecked.subtract(gone)
+        }
+        if !report.moved.isEmpty {
+            tidyLog.add(TidyBatch(date: Date(), auto: auto, moves: report.moved))
+            do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
+        }
+        if !report.trashed.isEmpty { staleTrash() }
+    }
+    func undoTidy() {
+        guard !moving, let batch = tidyLog.batches.last else { return }
+        moving = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { TidyLog.undo(batch.moves) }.value
+            moving = false
+            tidyLog.batches.removeLast()
+            do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
+            // Paths in the lists are stale now; the files are back where a new scan will find them.
+            tidyGroups = [:]
+            tidyChecked.removeAll()
+            notice = Notice(title: "\(result.restored.count)개를 제자리로 돌려놓았어요",
+                            detail: result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 돌려놓았어요."
+                                : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n"))
+        }
+    }
+    /// Sorting the user scheduled. Checked on launch and with the hourly free-space reading.
+    func autoSortIfDue(now: Date = Date()) {
+        guard tidySettings.autoDue(now), !moving, !tidyBusy.contains(.sort) else { return }
+        tidySettings.lastAuto = now
+        let settings = tidySettings, locations = layout
+        moving = true
+        Task {
+            let report = await Task.detached(priority: .utility) { locations.autoSort(settings) }.value
+            moving = false
+            finishTidy(report, auto: true)
+            if !report.moved.isEmpty { tidyGroups[.sort] = nil }
+            autoStatus = dayTime(Date()) + " · " + (report.moved.isEmpty ? "옮길 파일 없음" : "\(report.moved.count)개 옮김")
+                + (report.failed.isEmpty ? "" : " · 건너뜀 \(report.failed.count)개")
         }
     }
 }

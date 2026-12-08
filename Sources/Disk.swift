@@ -132,7 +132,7 @@ extension Layout {
         }
         return report
     }
-    private static func openFiles(_ files: [String]) -> Set<String> {
+    static func openFiles(_ files: [String]) -> Set<String> {
         var result = Set<String>()
         for start in stride(from: 0, to: files.count, by: 64) {
             let batch = Array(files[start..<min(start + 64, files.count)])

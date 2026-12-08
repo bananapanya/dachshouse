@@ -36,8 +36,9 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Updates.swift` | 자동 업데이트(Sparkle)와 사이드바의 새 버전 표시. 소스 빌드에서는 아무 일도 하지 않는다 |
 | `Relocation.swift` | 디스크 이미지·다운로드 폴더에서 실행하면 응용 프로그램 폴더로 옮기기(배포본만) |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
+| `Tidy.swift` | 폴더 정리: 중복 파일(SHA-256), 버전 찾기(`VersionMatcher`), 분류 규칙(`SortRule`: 조건 `RuleCondition` + 폴더 단계 `FolderSegment`), **이동 직전 재확인(`applyTidy`)**, 되돌리기 기록(`TidyLog`) |
 | `Content.swift` | 사이드바, 화면 전환, 시트 |
-| `Overview` · `CleanupView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
+| `Overview` · `CleanupView` · `TidyView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
 
 데이터 흐름:
 
@@ -53,11 +54,12 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 28일 보관한다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
-- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비)
+- `~/Library/Application Support/DachsHouse/tidy-log-v1.json`: 폴더 정리로 옮긴 파일의 원래 위치. 한 번 실행한 것이 한 묶음이고 최근 20묶음을 남긴다. '되돌리기'는 마지막 묶음부터 돌려놓는다.
+- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비), `tidySettings`(폴더 정리 설정과 분류 규칙. JSON. 필드마다 따로 기본값으로 돌아가서 하나가 깨져도 나머지는 남는다)
 
 ## 작업 규칙
 
-- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(실행할 때와 하루에 한 번. 피드만 읽는다)뿐이다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
+- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(실행할 때와 하루에 한 번. 피드만 읽는다)뿐이다. 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 여유 공간을 확인할 때 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.

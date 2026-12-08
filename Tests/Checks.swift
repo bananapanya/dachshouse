@@ -320,7 +320,199 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(mark.code != 0, "The installed copy drops the download mark")
         try house("Downloads/DachsHouse.app", build: 3)
         try expect(Relocation(running: url("Downloads/DachsHouse.app"), home: base, applications: url("Installed")).installedIsCurrent, "An older download opens the installed copy instead")
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications.")
+        // Folder tidying
+        let old = Date().addingTimeInterval(-3 * 86400)
+        func aged(_ path: String, _ content: Data = Data(repeating: 7, count: 4096), at date: Date? = nil) throws {
+            try write(path, content)
+            try fm.setAttributes([.modificationDate: date ?? old], ofItemAtPath: url(path).path)
+        }
+        try expect(l.tidyRefusal(base) != nil && l.tidyRefusal(url("Library")) != nil && l.tidyRefusal(url(".claude")) != nil, "Home, Library and hidden folders cannot be tidied")
+        try fm.createDirectory(at: url("Docs"), withIntermediateDirectories: true)
+        try expect(l.tidyRefusal(url("Docs")) == nil, "An ordinary folder can be tidied")
+        let same = Data(repeating: 42, count: 200_000)
+        try aged("Downloads/report.pdf", same)
+        try aged("Docs/report.pdf", same)
+        try aged("Docs/sub/report (1).pdf", same)
+        var near = same; near[199_999] = 1
+        try aged("Docs/near.pdf", near)
+        try aged("Docs/.hidden/report.pdf", same)
+        try aged("Docs/repo/report.pdf", same)
+        try fm.createDirectory(at: url("Docs/repo/.git"), withIntermediateDirectories: true)
+        try aged("Docs/Bundle.app/Contents/report.pdf", same)
+        try aged("Docs/linked.pdf", same)
+        try fm.linkItem(at: url("Docs/linked.pdf"), to: url("Docs/linked again.pdf"))
+        try fm.createSymbolicLink(at: url("Docs/link.pdf"), withDestinationURL: url("Docs/report.pdf"))
+        var tidy = TidySettings()
+        tidy.minimum = 1
+        let tidyRoots = [url("Downloads"), url("Docs")]
+        let dupes = l.tidyGroups(.duplicates, roots: tidyRoots, settings: tidy)
+        try expect(dupes.count == 1 && Set(dupes[0].files.map { String($0.id.dropFirst(base.path.count + 1)) }) == ["Downloads/report.pdf", "Docs/report.pdf", "Docs/sub/report (1).pdf"],
+                   "Identical files are found; a one-byte difference, hidden folders, repositories, packages, links and hard links are not")
+        try expect(dupes[0].keepers.map(\.id) == [url("Docs/report.pdf").path], "The copy outside Downloads without a copy mark stays")
+        let dupItems = dupes[0].removable.map { TidyItem(file: $0, check: .duplicate(keeper: dupes[0].keepers[0], digest: dupes[0].digest!), action: .trash) }
+        var binnedTidy = [String]()
+        let keeperChanged = try { () throws -> TidyReport in
+            try fm.setAttributes([.modificationDate: old.addingTimeInterval(60)], ofItemAtPath: url("Docs/report.pdf").path)
+            defer { try? fm.setAttributes([.modificationDate: old], ofItemAtPath: url("Docs/report.pdf").path) }
+            return l.applyTidy(dupItems, settings: tidy, roots: tidyRoots) { binnedTidy.append($0.path) }
+        }()
+        try expect(keeperChanged.trashed.isEmpty && binnedTidy.isEmpty, "Copies stay when the kept file changed after the scan")
+        let withKeeper = dupItems + [TidyItem(file: dupes[0].keepers[0], check: .duplicate(keeper: dupes[0].removable[0], digest: dupes[0].digest!), action: .trash)]
+        let allCopies = l.applyTidy(withKeeper, settings: tidy, roots: tidyRoots) { binnedTidy.append($0.path) }
+        try expect(allCopies.trashed.isEmpty && binnedTidy.isEmpty, "Every copy of a file is never trashed at once")
+        let outside = l.applyTidy(dupItems, settings: tidy, roots: [url("Docs")]) { binnedTidy.append($0.path) }
+        try expect(outside.trashed.count == 1 && binnedTidy == [url("Docs/sub/report (1).pdf").path], "Only files in the folders still turned on are touched")
+        binnedTidy = []
+        // Versions
+        let matcher = tidy.versions
+        for (a, b) in [("보고서 v2.docx", "보고서.docx"), ("보고서_최종.docx", "보고서.docx"), ("보고서최종2.docx", "보고서.docx"), ("Plan-final.key", "plan.key"),
+                       ("Plan copy 2.key", "plan.key"), ("견적서 (3).xlsx", "견적서.xlsx"), ("견적서(수정본).xlsx", "견적서.xlsx")] {
+            try expect(matcher.name(a)?.key == b && matcher.name(a)?.marked == true, "Version mark in " + a)
+        }
+        try expect(matcher.name("보고서_최종.docx".decomposedStringWithCanonicalMapping)?.key == "보고서.docx", "Decomposed Korean names, as macOS returns them")
+        try expect(RuleCondition(.name, .contains, "견적서").words == ["견적서"] && RuleCondition(.name, .prefix, "견적".decomposedStringWithCanonicalMapping).words == ["견적"], "Rule words compare composed")
+        for name in ["회의록 0105.docx", "Seafinal.txt", "IMG_0001 (1).jpg", "v2.txt", "2024 (1).pdf"] {
+            try expect(matcher.name(name)?.marked != true, "No version mark in " + name)
+        }
+        try expect(VersionMatcher(words: ["검토"]).name("기획안_검토.pages")?.key == "기획안.pages" && TidySettings().versions.name("기획안_검토.pages")?.marked == false, "Version words are the user's")
+        for (name, day) in [("Docs/plan.docx", 9.0), ("Docs/plan v2.docx", 5), ("Docs/plan_최종.docx", 2), ("Docs/sub/plan v3.docx", 1), ("Docs/회의록 0105.docx", 4), ("Docs/회의록 0112.docx", 3)] {
+            try aged(name, Data(name.utf8), at: Date().addingTimeInterval(-day * 86400))
+        }
+        let families = l.tidyGroups(.versions, roots: [url("Docs")], settings: tidy)
+        try expect(families.count == 1 && families[0].files.count == 3 && families[0].keepers.map(\.name) == ["plan_최종.docx"],
+                   "Versions in one folder group, the newest stays, dated notes and other folders stay apart")
+        let versionItems = families[0].removable.map { TidyItem(file: $0, check: .version(keeper: families[0].keepers[0], key: families[0].key!), action: .move(l.backupFolder(for: $0, tidy)!)) }
+        let backedUp = l.applyTidy(versionItems, settings: tidy, roots: [url("Docs")])
+        try expect(backedUp.moved.count == 2 && fm.fileExists(atPath: url("Docs/이전 버전/plan v2.docx").path) && fm.fileExists(atPath: url("Docs/plan_최종.docx").path),
+                   "Older versions move into the backup folder beside them")
+        try expect(l.tidyGroups(.versions, roots: [url("Docs")], settings: tidy).isEmpty, "The backup folder is not scanned again")
+        let restoredVersions = TidyLog.undo(backedUp.moved)
+        try expect(restoredVersions.restored.count == 2 && fm.fileExists(atPath: url("Docs/plan v2.docx").path), "Moves can be put back")
+        var asTrash = tidy
+        asTrash.versionAction = .trash
+        let wrongWay = l.applyTidy(versionItems, settings: asTrash, roots: [url("Docs")])
+        try expect(wrongWay.moved.isEmpty && wrongWay.failed.count == 2, "A plan made for another action is refused")
+        // Sorting by rules made from menus
+        func file(_ path: String) -> TidyFile { l.tidyFiles([url(path).deletingLastPathComponent()], recursive: false).first { $0.id == url(path).path }! }
+        try aged("Inbox/photo.JPG")
+        try aged("Inbox/스크린샷 2026-12-01.png")
+        try aged("Inbox/견적서_A사.pdf")
+        try aged("Inbox/big.mov", Data(repeating: 1, count: 2_000_000))
+        try aged("Inbox/notes.unknownext")
+        try aged("Inbox/fresh.pdf", at: Date())
+        try aged("Inbox/이미지/photo.JPG")
+        try aged("Inbox/.secret.pdf")
+        let receipt = RuleCondition(.name, .contains, "영수증, 견적서")
+        try expect(receipt.matches(FileContext(file("Inbox/견적서_A사.pdf"), sources: [], tags: [])) && !receipt.matches(FileContext(file("Inbox/photo.JPG"), sources: [], tags: [])), "Name contains any of the words")
+        try expect(RuleCondition(.kind, .is, "이미지").matches(FileContext(file("Inbox/photo.JPG"), sources: [], tags: [])) && RuleCondition(.kind, .isNot, "문서").matches(FileContext(file("Inbox/photo.JPG"), sources: [], tags: [])), "Kind from a menu")
+        try expect(RuleCondition(.size, .over, number: 1).matches(FileContext(file("Inbox/big.mov"), sources: [], tags: [])) && !RuleCondition(.size, .over, number: 1).matches(FileContext(file("Inbox/photo.JPG"), sources: [], tags: [])), "Size in MB")
+        try expect(RuleCondition(.source, .contains, "kakao").matches(FileContext(file("Inbox/photo.JPG"), sources: ["https://talk.kakao.com/x"], tags: [])), "Where the file came from")
+        try expect(!SortRule(name: "빈 규칙", conditions: [], folder: "x").matches(FileContext(file("Inbox/photo.JPG"), sources: [], tags: [])), "A rule without conditions takes nothing")
+        // Rules for several clients whose files share one Downloads folder
+        try aged("Biz/가나상사_견적서_20261208.pdf")
+        try aged("Biz/다라물산 계약서.hwp")
+        try aged("Biz/고객사_보고서.xlsx")
+        try aged("Biz/메모.txt")
+        var biz = TidySettings()
+        biz.sortTargets = [url("Biz").path]
+        biz.rules.insert(RuleTemplate.business.rule, at: 0)
+        biz.rules[0].conditions[0].text = "가나상사, 다라물산"
+        var byPrefix = RuleTemplate.prefix.rule
+        byPrefix.conditions = [RuleCondition(.ext, .is, "xlsx")]
+        biz.rules.insert(byPrefix, at: 1)
+        func placed(_ s: TidySettings, _ dir: String) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: l.tidyGroups(.sort, roots: [url(dir)], settings: s).flatMap { g in
+                g.files.map { ($0.name.precomposedStringWithCanonicalMapping, String(g.destination!.path.dropFirst(url(dir).path.count + 1)).precomposedStringWithCanonicalMapping) }
+            })
+        }
+        try expect(placed(biz, "Biz") == ["가나상사_견적서_20261208.pdf": "가나상사/문서", "다라물산 계약서.hwp": "다라물산/문서", "고객사_보고서.xlsx": "고객사", "메모.txt": "문서"],
+                   "One rule sorts every client by the word it found; a name part makes a folder; the rest fall to the kind rules")
+        var lower = biz
+        lower.rules.append(lower.rules.removeFirst())
+        try expect(placed(lower, "Biz")["가나상사_견적서_20261208.pdf"] == "문서", "Rules above win: priority is the order")
+        var dated = biz
+        var month = FolderSegment(.date)
+        month.dateSource = .inName
+        month.dateStyle = .korean
+        dated.rules[0].segments = [FolderSegment(.word), month]
+        try expect(placed(dated, "Biz")["가나상사_견적서_20261208.pdf"] == "가나상사/2026년 12월" && placed(dated, "Biz")["다라물산 계약서.hwp"] == "문서",
+                   "A date taken from the name; a file without one goes to the next rule")
+        let day = dateInName("견적서_20261208.pdf")!
+        try expect(DateStyle.nested.parts(day) == ["2026", "12"] && DateStyle.quarter.parts(day) == ["2026년 4분기"] && DateStyle.compact.parts(day) == ["202612"], "Date formats")
+        try expect(dateInName("보고서 261208.hwp").map { DateStyle.day.parts($0) } == ["2026-12-08"] && dateInName("회의록 2026-03.docx").map { DateStyle.yearMonth.parts($0) } == ["2026-03"], "Dates written in names")
+        try expect(dateInName("견적서 1234.pdf") == nil && dateInName("IMG_99999999.jpg") == nil, "Numbers that are not dates")
+        // Word lists are picked or pasted rather than typed one by one
+        try expect(RuleCondition.adding("다라물산\n마바건설\t사아테크; 가나상사", to: "가나상사") == "가나상사, 다라물산, 마바건설, 사아테크", "Pasted lists split on lines, tabs and semicolons; repeats dropped")
+        try expect(RuleCondition.adding("KAKAO", to: "kakao") == "kakao" && RuleCondition.adding("", to: " , ") == "", "Repeats are found regardless of case; blanks vanish")
+        try expect(RuleCondition.removing("마바건설", from: "가나상사, 마바건설, 사아테크") == "가나상사, 사아테크", "A chip comes out of the list")
+        let clientNames = ["가나상사_견적서_20261208.pdf", "가나상사_계약서_v2.hwp", "가나상사 가나상사 회의록.docx", "다라물산_견적서.xlsx", "스크린샷 2026-12-08.png", "IMG_0001 (1).jpg", "보고서_최종.docx"]
+        let suggested = WordSuggestions.names(clientNames.map { $0.decomposedStringWithCanonicalMapping })
+        try expect(suggested.first == WordCount(word: "가나상사", count: 3) && suggested.contains(WordCount(word: "견적서", count: 2)) && suggested.contains(WordCount(word: "다라물산", count: 1)),
+                   "Suggested words count each file once, most common first, whatever form the name came in")
+        try expect(!suggested.contains { ["v2", "20261208", "스크린샷", "최종", "IMG", "0001", "2026", "1"].contains($0.word) }, "Numbers, versions and filler are not suggested")
+        let mailed = { FileContext(file("Biz/메모.txt"), sources: ["https://www.mail.naver.com/read/1"], tags: []) }
+        let fromSites = WordSuggestions.sites([mailed(), mailed(), FileContext(file("Biz/메모.txt"), sources: [], tags: [])])
+        try expect(fromSites == [WordCount(word: "mail.naver.com", count: 2)] && WordSuggestions.extensions([FileContext(file("Biz/메모.txt"), sources: [], tags: [])]) == [WordCount(word: "txt", count: 1)], "Sites and extensions to pick from")
+        try expect(FolderSegment.clean("A/B: 사업") == "A-B- 사업" && FolderSegment.clean("..숨김") == "숨김" && FolderSegment.clean("   ") == nil, "Folder names made from file text are safe")
+        let memo = file("Biz/메모.txt")
+        let tagged = FileContext(memo, sources: ["https://www.mail.naver.com/read/1"], added: Date().addingTimeInterval(-40 * 86400), tags: ["중요"])
+        try expect(RuleCondition(.tag, .is, "중요, 보관").matches(tagged) && tagged.word == "중요" && !RuleCondition(.tag, .missing).matches(tagged), "Finder tags")
+        try expect(RuleCondition(.added, .over, number: 30).matches(tagged) && !RuleCondition(.added, .under, number: 30).matches(tagged), "Days since the file arrived")
+        try expect(FolderSegment(.site).resolve(tagged, rule: "x") == ["mail.naver.com"] && RuleCondition(.source, .exists).matches(tagged), "The site a file came from")
+        try expect(RuleCondition(.nameDate, .exists).matches(FileContext(file("Biz/가나상사_견적서_20261208.pdf"))) && RuleCondition(.nameDate, .missing).matches(tagged), "Whether a name holds a date")
+        let legacy = #"{"name":"월별 문서","on":true,"matchAll":true,"conditions":[],"folder":"문서","byMonth":true}"#
+        let migrated = try JSONDecoder().decode(SortRule.self, from: Data(legacy.utf8))
+        try expect(migrated.segments.map(\.kind) == [.text, .date] && migrated.segments[0].text == "문서", "Rules saved before folder steps still load")
+        var sorting = TidySettings()
+        sorting.sortTargets = [url("Inbox").path]
+        sorting.rules.insert(SortRule(name: "견적서", conditions: [receipt], folder: "영수증"), at: 0)
+        let sorted = l.tidyGroups(.sort, roots: [url("Inbox")], settings: sorting)
+        let placed = Dictionary(uniqueKeysWithValues: sorted.flatMap { g in g.files.map { ($0.name, g.destination!.lastPathComponent) } })
+        try expect(placed == ["photo.JPG": "이미지", "스크린샷 2026-12-01.png": "스크린샷", "견적서_A사.pdf": "영수증", "big.mov": "동영상", "fresh.pdf": "문서"],
+                   "First matching rule wins; unmatched, hidden and already sorted files stay")
+        sorting.others = true
+        try expect(l.tidyGroups(.sort, roots: [url("Inbox")], settings: sorting).contains { $0.files.contains { $0.name == "notes.unknownext" } && $0.destination!.lastPathComponent == "기타" }, "Unmatched files go to 기타 when asked")
+        sorting.others = false
+        let sortItems = sorted.flatMap { g in g.files.map { TidyItem(file: $0, check: .sort(destination: g.destination!), action: .move(g.destination!)) } }
+        var changedRules = sorting
+        changedRules.rules.removeFirst()
+        let outdatedRun = l.applyTidy(sortItems, settings: changedRules, roots: [url("Inbox")])
+        try expect(!outdatedRun.moved.contains { $0.from.hasSuffix("견적서_A사.pdf") } && outdatedRun.failed.contains { $0.contains("견적서") }, "A file whose rule changed after the scan stays")
+        _ = TidyLog.undo(outdatedRun.moved)
+        let sortRun = l.applyTidy(sortItems, settings: sorting, roots: [url("Inbox")])
+        try expect(fm.fileExists(atPath: url("Inbox/이미지/photo 2.JPG").path) && Data(repeating: 7, count: 4096) == (try? Data(contentsOf: url("Inbox/이미지/photo.JPG"))),
+                   "An existing name is never replaced")
+        try expect(sortRun.failed.contains { $0.contains("fresh.pdf") && $0.contains("방금") } && fm.fileExists(atPath: url("Inbox/fresh.pdf").path), "A file changed minutes ago stays")
+        try aged("Inbox/blocker.pdf")
+        let undoBlocked = TidyLog.undo(sortRun.moved.filter { $0.from.hasSuffix("견적서_A사.pdf") })
+        let blocked = TidyLog.undo(sortRun.moved.filter { $0.from.hasSuffix("big.mov") }.map { m in TidyMove(from: url("Inbox/blocker.pdf").path, to: m.to, device: m.device, inode: m.inode, seconds: m.seconds, nanos: m.nanos) })
+        try expect(undoBlocked.restored.count == 1 && blocked.restored.isEmpty && blocked.failed.first?.contains("같은 이름") == true, "Undo never replaces a file that took the old name")
+        // Automatic sorting
+        try aged("Auto/a.pdf")
+        try aged("Auto/b.pdf", at: Date().addingTimeInterval(-1200))
+        var auto = TidySettings()
+        auto.sortTargets = [url("Auto").path]
+        try expect(!auto.autoDue() && { var on = auto; on.autoSort = 6; return on.autoDue() }(), "Sorting runs by itself only when the user turned it on")
+        var dueLater = auto
+        dueLater.autoSort = 6
+        dueLater.lastAuto = Date().addingTimeInterval(-3600)
+        try expect(!dueLater.autoDue(), "An automatic run waits for its interval")
+        let autoRun = l.autoSort(auto)
+        try expect(autoRun.moved.count == 1 && fm.fileExists(atPath: url("Auto/문서/a.pdf").path) && fm.fileExists(atPath: url("Auto/b.pdf").path) && autoRun.trashed.isEmpty,
+                   "An automatic run moves settled files only and never uses the Trash")
+        // Saved settings survive a bad field
+        let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sorting)) as! [String: Any]
+        var damaged = saved
+        damaged["keep"] = "no such policy"
+        damaged["versionKeep"] = 0
+        let reread = try JSONDecoder().decode(TidySettings.self, from: JSONSerialization.data(withJSONObject: damaged))
+        try expect(reread.keep == .place && reread.versionKeep == 1 && reread.rules == sorting.rules && reread.sortTargets == sorting.sortTargets, "One bad saved value keeps the rest")
+        try await MainActor.run {
+            let model = HouseModel(preferences: UserDefaults(suiteName: "DachsHouse.ThemeChecks")!)
+            model.switchPage(.tidy)
+            try expect(!model.loading && model.tidyBusy.isEmpty && model.tidyScanned.isEmpty, "Opening the tidy page alone scans nothing")
+        }
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()
