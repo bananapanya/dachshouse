@@ -1,0 +1,93 @@
+import Foundation
+
+func parallelMap<T, R>(_ input: [T], _ body: (T) -> R) -> [R] {
+    var output = [R?](repeating: nil, count: input.count)
+    let lock = NSLock()
+    DispatchQueue.concurrentPerform(iterations: input.count) { i in
+        let value = body(input[i])
+        lock.lock(); output[i] = value; lock.unlock()
+    }
+    return output.compactMap { $0 }
+}
+
+extension Layout {
+    struct ToolCache { let path: String; let title: String; var kind = Kind.cache; var group: String? }
+    static let toolCaches = [
+        ToolCache(path: ".npm/_cacache", title: "npm 다운로드", group: "npm"), ToolCache(path: ".npm/_npx", title: "npx 실행 도구", group: "npm"),
+        ToolCache(path: ".cache/uv", title: "uv 패키지"), ToolCache(path: "Library/Caches/pip", title: "pip 패키지"),
+        ToolCache(path: "Library/Caches/Yarn", title: "Yarn 패키지"), ToolCache(path: "Library/Caches/pnpm", title: "pnpm 메타데이터"),
+        ToolCache(path: ".gradle/caches", title: "Gradle"), ToolCache(path: ".cargo/registry/src", title: "Cargo 소스", group: "Cargo"),
+        ToolCache(path: ".cargo/registry/cache", title: "Cargo 다운로드", group: "Cargo"), ToolCache(path: "Library/Caches/go-build", title: "Go 빌드"),
+        ToolCache(path: "Library/Caches/CocoaPods", title: "CocoaPods"), ToolCache(path: "Library/Caches/org.swift.swiftpm", title: "Swift 패키지"),
+        ToolCache(path: "Library/Caches/Homebrew", title: "Homebrew 다운로드"), ToolCache(path: "Library/Caches/node-gyp", title: "node-gyp"),
+        ToolCache(path: "Library/Caches/typescript", title: "TypeScript"), ToolCache(path: "Library/Caches/dotslash", title: "DotSlash"),
+        ToolCache(path: "Library/Caches/electron", title: "Electron 다운로드", group: "Electron"), ToolCache(path: "Library/Caches/electron-builder", title: "electron-builder", group: "Electron"),
+        ToolCache(path: "Library/Caches/ms-playwright", title: "Playwright 브라우저", kind: .deps),
+        ToolCache(path: ".cache/puppeteer", title: "Puppeteer 브라우저", kind: .deps),
+        ToolCache(path: ".cache/huggingface", title: "Hugging Face 모델", kind: .deps),
+    ]
+
+    /// Folders are matched by what a build tool writes in or beside them. A name alone ("build", "dist") is never enough.
+    func devRules() -> [Rule] {
+        var rules = Self.toolCaches.map {
+            Rule(url: home.appendingPathComponent($0.path), title: $0.title, owner: "개발 도구", kind: $0.kind, origin: .dev, group: $0.group ?? $0.title)
+        }
+        let derived = home.appendingPathComponent("Library/Developer/Xcode/DerivedData")
+        for url in (try? fm.contentsOfDirectory(at: derived, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [] {
+            rules.append(Rule(url: url, title: url.lastPathComponent, owner: "Xcode", kind: .build, origin: .dev))
+        }
+        var found = [Rule]()
+        for root in projectRoots where physical(root) {
+            func add(_ url: URL, _ kind: Kind, _ tool: String) {
+                let relative = String(url.path.dropFirst(root.path.count + 1))
+                found.append(Rule(url: url, title: relative, owner: tool, kind: kind, origin: .dev,
+                                  group: relative.components(separatedBy: "/").count > 1 ? relative.components(separatedBy: "/")[0] : root.lastPathComponent))
+            }
+            func walk(_ dir: URL, _ depth: Int) {
+                guard depth <= 8, let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+                let set = Set(entries.map(\.lastPathComponent))
+                if isXcodeOutput(set) { add(dir, .build, "Xcode"); return }
+                if set.contains(".fingerprint") && set.contains("deps") { add(dir, .build, "Cargo"); return }
+                if set.contains("pyvenv.cfg") { add(dir, .deps, "Python"); return }
+                let gradle = !set.isDisjoint(with: ["build.gradle", "build.gradle.kts"])
+                for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                    let name = entry.lastPathComponent
+                    let url = dir.appendingPathComponent(name) // Keep the root's spelling; listing may add /private.
+                    switch name {
+                    case "node_modules":
+                        if set.contains("package.json") { add(url, .deps, "Node") }
+                        continue
+                    case ".next", ".nuxt", ".turbo", ".svelte-kit", ".parcel-cache", ".angular":
+                        if set.contains("package.json") { add(url, .build, "Node") }
+                        continue
+                    case "target" where set.contains("pom.xml"): add(url, .build, "Maven"); continue
+                    case "build" where gradle: add(url, .build, "Gradle"); continue
+                    case ".gradle" where gradle: add(url, .build, "Gradle"); continue
+                    case ".build" where set.contains("Package.swift") && fm.fileExists(atPath: url.appendingPathComponent("workspace-state.json").path):
+                        add(url, .build, "Swift"); continue
+                    default: break
+                    }
+                    // Release archives and bundles are deliverables; agents keep worktrees in hidden folders.
+                    if ["app", "xcarchive", "framework", "xcodeproj", "xcworkspace"].contains(url.pathExtension) { continue }
+                    if name.hasPrefix("."), ![".build", ".venv", ".worktrees", ".claude", ".codex"].contains(name) { continue }
+                    walk(url, depth + 1)
+                }
+            }
+            walk(root, 0)
+        }
+        let safe = parallelMap(found) { trackedByGit($0.url) ? nil : $0 }.compactMap { $0 }
+        var seen = Set<String>()
+        return (rules + safe).filter { seen.insert($0.url.path).inserted }
+    }
+    private func isXcodeOutput(_ names: Set<String>) -> Bool {
+        names.contains("ModuleCache.noindex")
+            && !names.isDisjoint(with: ["Build", "Index.noindex", "Intermediates.noindex", "Products"])
+            && !names.contains(where: { $0.hasSuffix(".xcarchive") || $0.hasSuffix(".ipa") || $0 == ".git" })
+    }
+    private func trackedByGit(_ url: URL) -> Bool {
+        guard let result = try? runCommand(URL(fileURLWithPath: "/usr/bin/git"), [
+            "-c", "core.fsmonitor=false", "-C", url.deletingLastPathComponent().path, "ls-files", "--", url.lastPathComponent
+        ]) else { return true }
+        return result.code == 0 && !result.data.isEmpty
+    }
+}

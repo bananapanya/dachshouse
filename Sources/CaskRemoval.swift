@@ -77,10 +77,10 @@ extension Layout {
         var result = TrashReport()
         guard !plan.extras.isEmpty else { return result }
         let other = inventory()
-        guard !other.contains(where: { $0.bundle == plan.app.bundle }) else {
+        guard !other.contains(where: { $0.bundle == plan.app.bundle && !$0.placement.stray }) else {
             throw HouseError("Homebrew 명령은 끝났지만 앱 사본이 있어 선택한 사용자 파일을 보관했습니다.")
         }
-        let rules = appRules(plan.app, apps: [plan.app])
+        let rules = appRules(plan.app, apps: other + [plan.app])
         let allowed = Set(rules.filter { $0.kind != .app }.map { $0.url.path })
         for item in plan.extras {
             guard item.origin == .app(plan.app.id), allowed.contains(item.id), physical(item.url) else {

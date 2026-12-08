@@ -32,10 +32,12 @@ struct Stamp: Equatable {
 struct Usage: Codable, Equatable {
     let bytes: Int64
     let partial: Bool
+    var newest: Int64? // Optional so saved measurements from older versions still decode.
     init(_ url: URL) {
         let r = ds_measure(url.path)
         bytes = r.bytes
         partial = r.incomplete != 0
+        newest = r.newest
     }
     var text: String { diskText(bytes) + (partial ? "+" : "") }
 }
@@ -55,7 +57,11 @@ struct MacApp: Identifiable, Hashable {
     let modified: Date?
     let protected: Bool
     let source: InstallSource
+    var placement = Placement.installed
+    var groups: [String] = []    // App Group containers named in the signature
+    var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
     var id: String { url.path }
+    var fileName: String { url.deletingPathExtension().lastPathComponent }
 }
 struct Layout {
     var home = userHome
@@ -64,6 +70,8 @@ struct Layout {
     var temp: URL
     var claude: URL
     var codex: URL
+    var projectRoots: [URL] = []
+    var strayFinder: () -> [URL] = { [] }
     init(home: URL = userHome, roots: [URL]? = nil, temp: URL? = nil) {
         self.home = home
         brewPrefixes = home.path == userHome.path ? CaskCatalog.standard : []
@@ -78,6 +86,11 @@ struct Layout {
         }
         claude = agentRoot("CLAUDE_CONFIG_DIR", ".claude")
         codex = agentRoot("CODEX_HOME", ".codex")
+        if home.path == userHome.path {
+            projectRoots = ["Work", "Projects", "Developer", "dev", "Code", "src", "repos", "Documents/GitHub"]
+                .map { home.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
+            strayFinder = { spotlightApps(home: home) }
+        }
     }
     func inventory() -> [MacApp] {
         var seen = Set<String>(), result = [MacApp]()
@@ -90,26 +103,38 @@ struct Layout {
                 if ext == "app" {
                     e.skipDescendants()
                     guard seen.insert(u.standardizedFileURL.path).inserted,
-                          let b = Bundle(url: u), let ident = b.bundleIdentifier, safeComponent(ident) else { continue }
-                    let info = b.infoDictionary ?? [:]
-                    let name = (b.localizedInfoDictionary?["CFBundleDisplayName"] as? String)
-                        ?? (info["CFBundleDisplayName"] as? String) ?? u.deletingPathExtension().lastPathComponent
-                    let source = identifySource(u, catalog: catalog)
-                    let immutable = source.channel == .system || u.path.hasPrefix("/System/") || !physical(u) || ident == applicationID
-                    result.append(MacApp(url: u, name: name, bundle: ident,
-                                         version: info["CFBundleShortVersionString"] as? String ?? "—",
-                                         modified: (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-                                         protected: immutable, source: source))
+                          let app = describe(u, catalog: catalog, stray: false) else { continue }
+                    result.append(app)
                 } else if e.level >= 6 || (try? u.resourceValues(forKeys: [.isPackageKey]).isPackage) == true {
                     e.skipDescendants()
                 }
             }
         }
+        for u in strayFinder() where seen.insert(u.standardizedFileURL.path).inserted {
+            if let app = describe(u, catalog: catalog, stray: true) { result.append(app) }
+        }
         return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    private func describe(_ u: URL, catalog: CaskCatalog, stray: Bool) -> MacApp? {
+        guard let b = Bundle(url: u), let ident = b.bundleIdentifier, safeComponent(ident) else { return nil }
+        let info = b.infoDictionary ?? [:]
+        let name = (b.localizedInfoDictionary?["CFBundleDisplayName"] as? String)
+            ?? (info["CFBundleDisplayName"] as? String) ?? u.deletingPathExtension().lastPathComponent
+        let source = identifySource(u, catalog: catalog)
+        let itself = u.resolvingSymlinksInPath().path == Bundle.main.bundleURL.resolvingSymlinksInPath().path
+        let immutable = source.channel == .system || u.path.hasPrefix("/System/") || u.path.hasPrefix("/Volumes/") || !physical(u) || itself
+        let system = source.channel == .system
+        return MacApp(url: u, name: name, bundle: ident,
+                      version: info["CFBundleShortVersionString"] as? String ?? "—",
+                      modified: (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      protected: immutable, source: source,
+                      placement: system ? .system : Placement.of(u, bundle: ident, stray: stray, home: home),
+                      groups: system ? [] : appGroups(for: u),
+                      embedded: system ? [] : embeddedIDs(in: u, owner: ident))
     }
 }
 enum Kind: String, CaseIterable {
-    case app = "앱 본체", cache = "캐시", temp = "임시 파일", log = "로그", history = "기록", data = "사용자 데이터", prefs = "설정", leftover = "잔여 후보"
+    case app = "앱 본체", cache = "캐시", temp = "임시 파일", log = "로그", history = "기록", data = "사용자 데이터", prefs = "설정", build = "빌드 결과", deps = "의존성", leftover = "잔여 후보"
     var symbol: String {
         switch self {
         case .app: return "app"
@@ -119,12 +144,14 @@ enum Kind: String, CaseIterable {
         case .history: return "text.bubble"
         case .data: return "folder"
         case .prefs: return "slider.horizontal.3"
+        case .build: return "hammer"
+        case .deps: return "cube.box"
         case .leftover: return "shippingbox"
         }
     }
     var disposable: Bool { self == .cache || self == .log || self == .temp }
 }
-enum Origin: Hashable { case app(String), ai, leftover }
+enum Origin: Hashable { case app(String), ai, dev, leftover }
 struct Candidate: Identifiable {
     var url: URL
     var title: String
@@ -134,8 +161,17 @@ struct Candidate: Identifiable {
     var size: Usage
     var origin: Origin
     var ownerID: String?
+    var group: String
+    var caution: String?
     var id: String { url.path }
-    var date: Date { Date(timeIntervalSince1970: TimeInterval(stamp.seconds)) }
+    var date: Date { Date(timeIntervalSince1970: TimeInterval(max(Int64(stamp.seconds), size.newest ?? 0))) }
+    // CLI agents reopen a transcript for each write and builds come and go, so "not open right now" is not "unused".
+    var recentUse: String? {
+        guard date > Date().addingTimeInterval(-86400) else { return nil }
+        if kind == .history { return "24시간 안에 사용한 기록" }
+        if origin == .dev && kind != .cache { return "24시간 안에 변경된 폴더" }
+        return nil
+    }
 }
 struct Rule {
     var url: URL
@@ -144,23 +180,51 @@ struct Rule {
     var kind: Kind
     var origin: Origin
     var ownerID: String?
+    var group: String?   // The software or project a person would name; owner when absent
+    var caution: String? // Why this one deserves a second look
     func item() -> Candidate? {
         guard let stamp = Stamp(url.path), stamp.regular || stamp.directory, physical(url) else { return nil }
         return Candidate(url: url, title: title, owner: owner, kind: kind, stamp: stamp,
-                         size: Usage(url), origin: origin, ownerID: ownerID)
+                         size: Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
+    }
+}
+struct CandidateGroup: Identifiable {
+    let id: String
+    let items: [Candidate]
+    var bytes: Int64 { items.reduce(0) { $0 + $1.size.bytes } }
+    var partial: Bool { items.contains { $0.size.partial } }
+    var newest: Date { items.map(\.date).max() ?? .distantPast }
+    var caution: String? { items.lazy.compactMap(\.caution).first }
+    /// "캐시 3 · 앱 데이터 1", most frequent first
+    func summary(by label: (Candidate) -> String) -> String {
+        let counts: [(name: String, count: Int)] = Dictionary(grouping: items, by: label).map { ($0.key, $0.value.count) }
+        let ordered = counts.sorted { a, b in a.count != b.count ? a.count > b.count : a.name < b.name }
+        return ordered.map { $0.name + " " + String($0.count) }.joined(separator: " · ")
+    }
+    static func make(_ items: [Candidate]) -> [CandidateGroup] {
+        let groups: [CandidateGroup] = Dictionary(grouping: items, by: \.group).map { name, members in
+            CandidateGroup(id: name, items: members.sorted { $0.size.bytes > $1.size.bytes })
+        }
+        return groups.sorted { a, b in a.bytes != b.bytes ? a.bytes > b.bytes : a.id < b.id }
     }
 }
 extension Layout {
     func appRules(_ app: MacApp, apps: [MacApp]) -> [Rule] {
         guard !app.protected else { return [] }
         func rule(_ url: URL, _ title: String, _ kind: Kind) -> Rule {
-            Rule(url: url, title: title, owner: app.name, kind: kind, origin: .app(app.id), ownerID: app.bundle)
+            Rule(url: url, title: title, owner: app.name, kind: kind, origin: .app(app.id),
+                 ownerID: kind == .app && app.placement.stray ? nil : app.bundle)
         }
         var list = app.source.cask == nil && !app.source.manual ? [rule(app.url, app.name, .app)] : []
-        guard apps.filter({ $0.bundle == app.bundle }).count == 1 else { return list }
+        // Data is shared by every copy of a bundle ID. A test build never owns it; an installed app does unless installed twice.
+        let same = apps.filter { $0.bundle == app.bundle }
+        let rivals = app.placement.stray ? same : same.filter { !$0.placement.stray }
+        guard rivals.count <= 1 else { return list }
         if home == userHome {
+            let known = Set(same.map { $0.url.resolvingSymlinksInPath().path } + [app.url.resolvingSymlinksInPath().path])
             let other = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundle).contains { url in
-                url.resolvingSymlinksInPath().path != app.url.resolvingSymlinksInPath().path && fm.fileExists(atPath: url.path)
+                !known.contains(url.resolvingSymlinksInPath().path) && fm.fileExists(atPath: url.path)
+                    && !url.path.hasPrefix(home.path + "/.Trash/")
             }
             if other { return list }
         }
@@ -170,7 +234,8 @@ extension Layout {
             ("Preferences/" + id + ".plist", .prefs), ("Application Support/" + id, .data),
             ("HTTPStorages/" + id, .data), ("HTTPStorages/" + id + ".binarycookies", .data),
             ("WebKit/" + id, .data), ("Saved Application State/" + id + ".savedState", .data),
-            ("Containers/" + id, .data)]
+            ("Containers/" + id, .data), ("Application Scripts/" + id, .data),
+            ("Caches/" + id + ".ShipIt", .cache)]
         for (rel, kind) in specs {
             let u = lib.appendingPathComponent(rel)
             list.append(rule(u, rel.components(separatedBy: "/")[0], kind))
@@ -182,7 +247,30 @@ extension Layout {
             list.append(rule(lib.appendingPathComponent("Application Support/" + profile), profile + " 로컬 프로필", .data))
         }
         list.append(rule(temp.appendingPathComponent(id), "앱 임시 파일", .temp))
-        return list
+        for part in app.embedded {
+            for (rel, kind) in [("Containers/" + part, Kind.data), ("Application Scripts/" + part, .data),
+                                ("Caches/" + part, .cache), ("Preferences/" + part + ".plist", .prefs)] {
+                list.append(rule(lib.appendingPathComponent(rel), "확장 · " + part, kind))
+            }
+        }
+        for group in app.groups where !apps.contains(where: { $0.bundle != id && $0.groups.contains(group) }) {
+            list.append(rule(lib.appendingPathComponent("Group Containers/" + group), "공유 데이터 · " + group, .data))
+        }
+        for agent in launchAgents() where agent.program.hasPrefix(app.url.path + "/") {
+            list.append(rule(agent.url, "로그인 시 자동 실행", .prefs))
+        }
+        // A folder named after the app counts only when no other app uses that name and it is not a vendor folder.
+        let vendors: Set<String> = ["google", "microsoft", "adobe", "jetbrains", "apple", "mozilla", "electron", "chromium", "openai"]
+        if app.placement != .web {
+            for name in Set([app.name, app.fileName]) where safeComponent(name) && !vendors.contains(name.lowercased()) {
+                guard !apps.contains(where: { $0.bundle != id && [$0.name.lowercased(), $0.fileName.lowercased()].contains(name.lowercased()) }) else { continue }
+                for (sub, kind) in [("Application Support", Kind.data), ("Caches", .cache), ("Logs", .log)] {
+                    list.append(rule(lib.appendingPathComponent(sub + "/" + name), sub + " · 앱과 같은 이름", kind))
+                }
+            }
+        }
+        var seen = Set<String>()
+        return list.filter { seen.insert($0.url.path).inserted }
     }
 
     func aiRules() -> [Rule] {
@@ -217,44 +305,31 @@ extension Layout {
                                                         options: [.skipsHiddenFiles], errorHandler: { _, _ in true }) else { continue }
             for case let u as URL in e {
                 if e.level > 8 { e.skipDescendants(); continue }
-                guard u.pathExtension == "jsonl" else { continue }
-                let stem = u.deletingPathExtension().lastPathComponent
+                // Codex compresses older sessions to .jsonl.zst.
+                let plain = !isClaude && u.pathExtension == "zst" ? u.deletingPathExtension() : u
+                guard plain.pathExtension == "jsonl" else { continue }
+                let stem = plain.deletingPathExtension().lastPathComponent
                 let isSession = isClaude ? (UUID(uuidString: stem) != nil ||
                     (stem.hasPrefix("agent-") && u.deletingLastPathComponent().lastPathComponent == "subagents"))
                     : (stem.hasPrefix("rollout-") && UUID(uuidString: String(stem.suffix(36))) != nil)
                 guard isSession else { continue }
-                let title: String
+                let title: String, group: String
                 if isClaude {
                     let project = String(u.path.dropFirst(base.path.count + 1)).components(separatedBy: "/").first ?? ""
                     let encodedHome = home.path.replacingOccurrences(of: "/", with: "-") + "-"
                     let label = project.hasPrefix(encodedHome) ? String(project.dropFirst(encodedHome.count)) : project
                     let sessionType = stem.hasPrefix("agent-") ? "하위 에이전트" : "세션"
+                    group = owner + " · " + label
                     title = label + " · " + sessionType + " " + String(stem.suffix(8))
                 } else {
                     let day = String(stem.dropFirst(8).prefix(10))
+                    group = owner + " · " + String(day.prefix(7))
                     let label = base.lastPathComponent == "archived_sessions" ? "보관 세션" : "세션"
                     title = day + " " + label + " · " + String(stem.suffix(8))
                 }
-                all.append(Rule(url: u, title: title, owner: owner, kind: .history, origin: .ai))
+                all.append(Rule(url: u, title: title, owner: owner, kind: .history, origin: .ai, group: group))
             }
         }
         return all
-    }
-
-    func leftovers(apps: [MacApp]) -> [Rule] {
-        let ids = Set(apps.map { $0.bundle.lowercased() } +
-                      NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
-        var result = [Rule]()
-        for sub in ["Caches", "Logs"] {
-            let root = home.appendingPathComponent("Library/" + sub)
-            for url in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [] {
-                let name = url.lastPathComponent, key = name.lowercased()
-                guard name.range(of: #"^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+){2,}$"#, options: .regularExpression) != nil,
-                      !["com.apple.", "org.swift.", "org.llvm."].contains(where: key.hasPrefix), !ids.contains(where: { key == $0 || key.hasPrefix($0 + ".") || $0.hasPrefix(key + ".") }),
-                      NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) == nil else { continue }
-                result.append(Rule(url: url, title: name, owner: sub, kind: .leftover, origin: .leftover))
-            }
-        }
-        return result
     }
 }

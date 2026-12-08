@@ -14,9 +14,23 @@ struct HouseApp: App {
             CommandGroup(after: .toolbar) {
                 Button("저장 공간") { model.switchPage(.overview) }.keyboardShortcut("1")
                 Button("설치 앱") { model.switchPage(.apps) }.keyboardShortcut("2")
-                Button("AI 저장 공간") { model.switchPage(.agents) }.keyboardShortcut("3")
-                Button("잔여 파일") { model.switchPage(.remains) }.keyboardShortcut("4")
+                Button("빌드 캐시") { model.switchPage(.dev) }.keyboardShortcut("3")
+                Button("AI 저장 공간") { model.switchPage(.agents) }.keyboardShortcut("4")
+                Button("잔여 파일") { model.switchPage(.remains) }.keyboardShortcut("5")
+                Button("휴지통") { model.switchPage(.trash) }.keyboardShortcut("6")
+            }
+            CommandGroup(replacing: .help) {
+                Link("DachsHouse GitHub", destination: ProjectLink.repository)
+                Link("문제 신고·제안", destination: ProjectLink.issues)
+                Divider()
+                Link("DachsHouse 후원하기", destination: ProjectLink.sponsor)
             }
         }
     }
+}
+
+enum ProjectLink {
+    static let repository = URL(string: "https://github.com/bananapanya/dachshouse")!
+    static let issues = repository.appendingPathComponent("issues")
+    static let sponsor = URL(string: "https://github.com/sponsors/splatoon-git")!
 }

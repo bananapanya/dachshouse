@@ -12,6 +12,20 @@ struct HouseArt: View {
     }
 }
 
+struct SniffingProgress: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var still
+    @HouseState private var step = false
+    var body: some View {
+        VStack(spacing: 14) {
+            PoseArt(pose: .sniff, height: 92).offset(x: step ? -14 : 14)
+                .animation(still ? nil : .easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: step)
+                .onAppear { if !still { step = true } }
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).font(.callout).foregroundStyle(.secondary) }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct SourcePill: View {
     let label: String
     let icon: String
@@ -51,6 +65,43 @@ struct SourceInfo: View {
                 Button("앱 위치 보기") { reveal(app.url) }.buttonStyle(ActionStyle())
             }
         }.padding(10).background(Ink.active.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
+    }
+}
+
+struct PlacementInfo: View {
+    let app: MacApp
+    @ObservedObject var model: HouseModel
+    var body: some View {
+        let copies = model.copies(of: app)
+        let opens = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundle)?.resolvingSymlinksInPath().path
+        let admin = adminComponents(of: app)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Label(app.placement.rawValue, systemImage: app.placement.icon).font(.caption.bold()).fixedSize()
+                    .foregroundStyle(app.placement.stray || app.placement == .web ? Ink.clay : Ink.accent)
+                Text(app.placement.explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !copies.isEmpty {
+                Text("같은 앱 \(copies.count + 1)개").font(.caption.bold()).foregroundStyle(Ink.clay)
+                ForEach([app] + copies) { copy in
+                    Button { model.selectApp(copy.id) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: copy.placement.icon).frame(width: 14)
+                            Text(copy.placement.rawValue + " v" + copy.version).fixedSize()
+                            Text(shortPath(copy.url)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                            Spacer(minLength: 2)
+                            if copy.id == opens { Text("macOS가 여는 앱").bold().fixedSize() }
+                        }.font(.system(size: 11)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).help(copy.id)
+                }
+                Text(app.placement.stray ? "이 사본만 지웁니다. 설정과 데이터는 남겨요." : copies.contains { !$0.placement.stray } ? "두 번 설치되어 있어 설정과 데이터는 표시하지 않아요. 한쪽을 먼저 지우세요." : "설정과 데이터를 함께 지우면 사본에서도 초기화됩니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !admin.isEmpty {
+                Text("관리자 권한으로 설치된 구성 요소 \(admin.count)개는 이 앱에서 지우지 않아요: " + admin.map(\.path).joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
+            }
+        }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Ink.active.opacity(0.4), in: RoundedRectangle(cornerRadius: 9))
     }
 }
 

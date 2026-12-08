@@ -14,17 +14,32 @@ struct AppLogo: View {
     }
     var body: some View { Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size) }
 }
+enum AppScope: String, CaseIterable {
+    case installed = "설치됨", stray = "설치 안 됨", duplicate = "중복", web = "웹 바로가기", system = "macOS 기본"
+    @MainActor func members(_ model: HouseModel) -> [MacApp] {
+        switch self {
+        case .installed: return model.apps.filter { $0.placement == .installed }
+        case .stray: return model.apps.filter { $0.placement.stray }
+        case .web: return model.apps.filter { $0.placement == .web }
+        case .system: return model.apps.filter { $0.placement == .system }
+        case .duplicate:
+            let counts = Dictionary(grouping: model.apps.filter { $0.placement != .system }, by: \.bundle)
+            return model.apps.filter { $0.placement != .system && (counts[$0.bundle]?.count ?? 0) > 1 }
+        }
+    }
+}
 struct AppsView: View {
     @ObservedObject var model: HouseModel
     @HouseState private var query = ""
     @HouseState private var sortSize = false
     @HouseState private var status = "전체"
     @HouseState private var channel: Channel?
+    @HouseState private var scope = AppScope.installed
     var filtered: [MacApp] {
-        let matches = model.apps.filter { app in
+        let matches = scope.members(model).filter { app in
             (channel == nil || app.source.channel == channel) &&
             (query.isEmpty || (app.name + app.bundle).localizedCaseInsensitiveContains(query)) &&
-            (status == "전체" || (status == "실행 중" ? model.running.contains(app.bundle) : !app.protected))
+            (status == "전체" || (status == "실행 중" ? model.isRunning(app) : !app.protected))
         }
         if sortSize { return matches.sorted { (model.appSizes[$0.id]?.bytes ?? -1) > (model.appSizes[$1.id]?.bytes ?? -1) } }
         return matches
@@ -38,15 +53,20 @@ struct AppsView: View {
                     .buttonStyle(ActionStyle())
                 Button { model.discover() } label: { Image(systemName: "arrow.clockwise") }.help("앱 목록 새로 고침")
             }.padding(.horizontal, 24).padding(.top, 22)
+            Picker("설치 상태", selection: $scope) {
+                ForEach(AppScope.allCases, id: \.self) { s in Text("\(s.rawValue) \(s.members(model).count)").tag(s) }
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 24)
+                .onChange(of: scope) { _, _ in channel = nil }
+            let inScope = scope.members(model)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     Button { channel = nil } label: {
-                        SourcePill(label: "전체", icon: "square.grid.2x2", active: channel == nil, count: model.apps.count)
+                        SourcePill(label: "전체", icon: "square.grid.2x2", active: channel == nil, count: inScope.count)
                     }.buttonStyle(.plain)
-                    ForEach(Channel.allCases, id: \.self) { source in
+                    ForEach(Channel.allCases.filter { c in inScope.contains { $0.source.channel == c } }, id: \.self) { source in
                         Button { channel = source } label: {
                             SourcePill(label: source.rawValue, icon: source.icon, active: channel == source,
-                                       count: model.apps.filter { $0.source.channel == source }.count)
+                                       count: inScope.filter { $0.source.channel == source }.count)
                         }.buttonStyle(.plain)
                     }
                 }
@@ -71,11 +91,12 @@ struct AppsView: View {
                                         AppLogo(url: app.url, size: 30)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(app.name).lineLimit(1).font(.system(size: 12, weight: .medium))
-                                            Text(app.source.channel.rawValue + "  ·  " + (model.appSizes[app.id]?.text ?? "계산 중"))
+                                            Text((app.placement == .installed ? app.source.channel.rawValue : app.placement.rawValue) + "  ·  " + (model.appSizes[app.id]?.text ?? "계산 중"))
                                                 .lineLimit(1).font(.system(size: 10)).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 1)
-                                        if model.running.contains(app.bundle) { Circle().fill(Ink.accent).frame(width: 6, height: 6).help("실행 중") }
+                                        if !model.copies(of: app).isEmpty { Image(systemName: "square.on.square").font(.caption2).foregroundStyle(Ink.clay).help("같은 앱이 여러 개 있음") }
+                                        if model.isRunning(app) { Circle().fill(Ink.accent).frame(width: 6, height: 6).help("실행 중") }
                                     }.padding(7).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
                                     .background(model.appID == app.id ? Ink.active : .clear, in: RoundedRectangle(cornerRadius: 7))
@@ -90,7 +111,7 @@ struct AppsView: View {
                             AppLogo(url: app.url, size: 44)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(app.name).font(.title3.bold()).lineLimit(1)
-                                Text("v" + app.version + "  ·  " + (model.running.contains(app.bundle) ? "실행 중" : "종료됨") + "  ·  " + (model.appSizes[app.id]?.text ?? "용량 계산 중"))
+                                Text("v" + app.version + "  ·  " + (model.isRunning(app) ? "실행 중" : "종료됨") + "  ·  " + (model.appSizes[app.id]?.text ?? "용량 계산 중"))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -99,12 +120,13 @@ struct AppsView: View {
                         Text(app.bundle + "\n" + shortPath(app.url)).font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
                         if let date = app.modified { Text("수정 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
-                        SourceInfo(app: app, model: model)
+                        PlacementInfo(app: app, model: model)
+                        if !app.placement.stray && app.placement != .web { SourceInfo(app: app, model: model) }
                         if app.protected {
                             EmptyBlock(icon: "lock", title: "보호된 앱", message: "시스템 앱, 링크로 설치된 앱, 닥스하우스 본체는 정보만 표시해요.")
                             Spacer()
                         } else {
-                            if model.running.contains(app.bundle) { Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay) }
+                            if model.isRunning(app) { Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay) }
                             RowsPanel(model: model, mode: .apps)
                         }
                     }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -124,18 +146,31 @@ struct AppsView: View {
 
 struct CleanupPage: View {
     @ObservedObject var model: HouseModel
+    var subtitle: String {
+        switch model.page {
+        case .dev: return "프로젝트 빌드 결과와 개발 도구 캐시입니다. 다시 빌드하거나 내려받으면 생깁니다."
+        case .agents: return "Claude와 Codex가 보관한 파일입니다."
+        default: return "지워진 앱이 남긴 것으로 보이는 파일입니다."
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                PageTitle(title: model.page.rawValue, subtitle: model.page == .agents ? "Claude와 Codex가 이 Mac에 보관한 파일입니다." : "설치 앱과 연결되지 않은 번들 ID의 캐시와 로그입니다.")
-                Spacer(); Button { model.reloadCandidates() } label: { Label("다시 검사", systemImage: "arrow.clockwise") }.buttonStyle(ActionStyle())
+                PageTitle(title: model.page.rawValue, subtitle: subtitle)
+                Spacer()
+                if model.page == .dev {
+                    Button { model.pickFolder(projectRoot: true) } label: { Label("프로젝트 폴더 추가", systemImage: "folder.badge.plus") }.buttonStyle(ActionStyle())
+                }
+                if let date = model.scannedAt[model.page] { Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
+                Button { model.reloadCandidates() } label: { Label("다시 검사", systemImage: "arrow.clockwise") }
+                    .buttonStyle(ActionStyle()).disabled(model.loading)
             }
-            if model.page == .agents {
+            if model.page != .remains {
                 HStack(spacing: 10) {
-                    ForEach([Kind.cache, .log, .history], id: \.self) { k in
+                    ForEach(model.page == .dev ? [Kind.build, .deps, .cache] : [.cache, .log, .history], id: \.self) { k in
                         VStack(alignment: .leading, spacing: 8) {
                             Label(k.rawValue, systemImage: k.symbol).font(.caption).foregroundStyle(.secondary)
-                            Text(model.loading ? "…" : diskText(model.candidates.filter { $0.kind == k }.reduce(0) { $0 + $1.size.bytes }))
+                            Text(model.loading ? "…" : model.scannedAt[model.page] == nil ? "–" : diskText(model.candidates.filter { $0.kind == k }.reduce(0) { $0 + $1.size.bytes }))
                                 .font(.system(size: 22, weight: .semibold, design: .rounded))
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
                     }
@@ -145,6 +180,80 @@ struct CleanupPage: View {
         }.padding(24)
     }
 }
+struct CandidateRow: View {
+    @ObservedObject var model: HouseModel
+    let row: Candidate
+    let mode: Page
+    var body: some View {
+        HStack(spacing: 9) {
+            Toggle("", isOn: Binding(get: { model.checked.contains(row.id) }, set: { _ in model.toggle(row) }))
+                .labelsHidden().toggleStyle(.checkbox).disabled(!model.eligible(row))
+                .accessibilityLabel(row.title + " 선택")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(row.kind.rawValue).font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(row.kind == .history || row.kind == .data ? Ink.clay : Ink.accent)
+                    Text(row.title).lineLimit(1).truncationMode(.middle).font(.system(size: 12, weight: .medium))
+                }
+                Text(shortPath(row.url)).font(.system(size: 10, design: .monospaced))
+                    .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(row.url.path)
+                if mode != .apps {
+                    Text(row.owner + "  ·  " + dayTime(row.date)).font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 4)
+            if let reason = model.lockReason(row) { Label(reason, systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
+            Text(row.size.text).font(.caption.monospacedDigit()).lineLimit(1)
+            Button { reveal(row.url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain).help("위치 보기")
+        }.padding(.vertical, 8).contentShape(Rectangle()).contextMenu {
+            Button("파일 위치 보기") { reveal(row.url) }
+            Button("폴더 열기") { showFolder(row.url) }
+        }
+    }
+}
+struct GroupHeader: View {
+    @ObservedObject var model: HouseModel
+    let group: CandidateGroup
+    let mode: Page
+    let open: Bool
+    let toggleOpen: () -> Void
+    var body: some View {
+        let usable = group.items.filter(model.eligible)
+        let count = group.items.filter { model.checked.contains($0.id) }.count
+        HStack(spacing: 9) {
+            Button { model.toggleSet(usable) } label: {
+                Image(systemName: count == 0 ? "square" : count >= usable.count ? "checkmark.square.fill" : "minus.square.fill")
+                    .font(.system(size: 15)).foregroundStyle(count == 0 ? Color.secondary : Ink.accent)
+            }.buttonStyle(.plain).disabled(usable.isEmpty).opacity(usable.isEmpty ? 0.35 : 1)
+                .accessibilityLabel(group.id + " 전체 선택")
+                .accessibilityValue(count == 0 ? "선택 안 됨" : count >= usable.count ? "선택됨" : "일부 선택됨")
+            Button(action: toggleOpen) {
+                HStack(spacing: 9) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(open ? 90 : 0)).frame(width: 12)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 7) {
+                            Text(group.id).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                            if let caution = group.caution {
+                                Label(caution, systemImage: "exclamationmark.triangle").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.clay).fixedSize()
+                            }
+                        }
+                        Text(group.summary { mode == .remains ? $0.owner : $0.kind.rawValue } + "  ·  마지막 변경 "
+                             + group.newest.formatted(.dateTime.year().month().day().locale(Locale(identifier: "ko_KR"))))
+                            .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if usable.count < group.items.count {
+                        Label("\(group.items.count - usable.count)개 잠김", systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                    }
+                    Text("\(group.items.count)개").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(diskText(group.bytes) + (group.partial ? "+" : "")).font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .frame(minWidth: 78, alignment: .trailing)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint(open ? "접기" : "파일 목록 펼치기")
+        }.padding(.vertical, 10)
+    }
+}
 struct RowsPanel: View {
     @ObservedObject var model: HouseModel
     let mode: Page
@@ -152,10 +261,11 @@ struct RowsPanel: View {
     @HouseState private var kind = "전체 항목"
     @HouseState private var owner = "모든 도구"
     @HouseState private var age = 0
+    @HouseState private var expanded = Set<String>()
     var rows: [Candidate] {
         let cutoff = Date().addingTimeInterval(-Double(age) * 86400)
         return model.candidates.filter { c in
-            let text = c.url.path + c.title + c.owner
+            let text = c.url.path + c.title + c.owner + c.group
             return (search.isEmpty || text.localizedCaseInsensitiveContains(search))
               && (kind == "전체 항목" || c.kind.rawValue == kind)
               && (owner == "모든 도구" || c.owner.hasPrefix(owner))
@@ -164,16 +274,20 @@ struct RowsPanel: View {
     }
     var body: some View {
         let visible = rows
+        let groups = mode == .apps ? [] : CandidateGroup.make(visible)
         return VStack(alignment: .leading, spacing: 8) {
-            if mode == .agents {
+            if mode == .agents || mode == .dev {
                 HStack {
-                    Picker("도구", selection: $owner) { ForEach(["모든 도구","Claude","Codex"], id: \.self) { Text($0) } }.labelsHidden()
-                    Picker("유형", selection: $kind) { ForEach(["전체 항목","캐시","로그","기록"], id: \.self) { Text($0) } }.labelsHidden()
+                    if mode == .agents {
+                        Picker("도구", selection: $owner) { ForEach(["모든 도구","Claude","Codex"], id: \.self) { Text($0) } }.labelsHidden()
+                    }
+                    Picker("유형", selection: $kind) { ForEach(mode == .dev ? ["전체 항목","빌드 결과","의존성","캐시"] : ["전체 항목","캐시","로그","기록"], id: \.self) { Text($0) } }.labelsHidden()
                     Picker("수정일", selection: $age) {
-                        Text("모든 날짜").tag(0); Text("7일 이전").tag(7); Text("30일 이전").tag(30); Text("90일 이전").tag(90)
+                        Text("모든 날짜").tag(0); Text("7일 이전").tag(7); Text("14일 이전").tag(14); Text("30일 이전").tag(30); Text("90일 이전").tag(90)
                     }.labelsHidden()
                 }.fixedSize()
-                Text("기록은 대화 재개에 쓰이는 로컬 원본입니다. 파일을 옮긴 후에도 앱의 목록이나 클라우드 기록은 남을 수 있어요.")
+                Text(mode == .dev ? "의존성(node_modules, 가상 환경 등)은 다시 설치해야 프로젝트가 실행됩니다. 최근 24시간 안에 바뀐 프로젝트 폴더는 잠깁니다."
+                    : "기록은 대화 재개에 쓰이는 로컬 원본입니다. 최근 24시간 안에 쓴 기록은 잠깁니다. 클라우드 기록은 남을 수 있어요.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if mode == .remains {
                 Text("도우미 프로그램이나 별도 설치 도구가 쓰는 파일일 수 있어요. 경로를 확인하고 선택하세요.")
@@ -181,9 +295,18 @@ struct RowsPanel: View {
             }
             if mode != .apps { TextField("이름 또는 경로 검색", text: $search).textFieldStyle(.roundedBorder) }
             HStack {
-                Text("\(visible.count)개 항목").font(.caption.bold()).foregroundStyle(.secondary)
+                Text(mode == .apps ? "\(visible.count)개 항목" : "\(mode == .remains ? "소프트웨어" : "묶음") \(groups.count)개 · 항목 \(visible.count)개").font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
-                if mode != .remains {
+                if mode != .apps && !groups.isEmpty {
+                    let allOpen = groups.allSatisfy { expanded.contains($0.id) }
+                    Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
+                }
+                if mode == .dev {
+                    Button("2주 지난 빌드·캐시 선택") {
+                        let cutoff = Date().addingTimeInterval(-14 * 86400)
+                        model.checked = Set(visible.filter { ($0.kind == .build || $0.kind == .cache) && $0.date < cutoff && model.eligible($0) }.map(\.id))
+                    }.font(.caption)
+                } else if mode != .remains {
                     Button("캐시·로그·임시만 선택") {
                         model.checked = Set(visible.filter { $0.kind.disposable && model.eligible($0) }.map(\.id))
                     }.font(.caption)
@@ -192,39 +315,41 @@ struct RowsPanel: View {
             }
             Divider()
             if model.loading {
-                ProgressView("파일 검사 중…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                if mode == .apps { ProgressView("파일 검사 중…").frame(maxWidth: .infinity, maxHeight: .infinity) }
+                else { SniffingProgress(text: mode == .dev ? "프로젝트를 뒤지는 중… 30초쯤 걸려요." : "파일을 찾는 중…") }
+            } else if mode == .dev && model.scannedAt[.dev] == nil {
+                VStack(spacing: 0) {
+                    EmptyBlock(icon: "hammer", title: "아직 검사하지 않았어요", message: "프로젝트 폴더를 모두 읽어서 30초쯤 걸려요. 결과는 앱을 끌 때까지 남아 있습니다.", pose: .listen)
+                    Button("검사 시작") { model.reloadCandidates() }.buttonStyle(ActionStyle(primary: true))
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if visible.isEmpty {
-                EmptyBlock(icon: "tray", title: "표시할 항목이 없어요", message: mode == .apps ? "연결된 파일을 찾지 못했어요." : "필터 또는 검색어를 확인하세요.")
-                    .frame(maxHeight: .infinity)
+                Group {
+                    if mode == .apps {
+                        EmptyBlock(icon: "tray", title: "표시할 항목이 없어요", message: "연결된 파일을 찾지 못했어요.")
+                    } else if model.candidates.isEmpty {
+                        EmptyBlock(icon: "tray", title: "정리할 게 없어요", message: "찾은 항목이 없습니다.", pose: .stretch)
+                    } else {
+                        EmptyBlock(icon: "tray", title: "맞는 항목이 없어요", message: "필터 또는 검색어를 확인하세요.", pose: .listen)
+                    }
+                }.frame(maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(visible) { row in
-                            HStack(spacing: 9) {
-                                Toggle("", isOn: Binding(get: { model.checked.contains(row.id) }, set: { _ in model.toggle(row) }))
-                                    .labelsHidden().toggleStyle(.checkbox).disabled(!model.eligible(row))
-                                    .accessibilityLabel(row.title + " 선택")
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(row.kind.rawValue).font(.system(size: 10, weight: .semibold))
-                                            .foregroundStyle(row.kind == .history || row.kind == .data ? Ink.clay : Ink.accent)
-                                        Text(row.title).lineLimit(1).truncationMode(.middle).font(.system(size: 12, weight: .medium))
-                                    }
-                                    Text(shortPath(row.url)).font(.system(size: 10, design: .monospaced))
-                                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(row.url.path)
-                                    if mode != .apps {
-                                        Text(row.owner + "  ·  " + dayTime(row.date)).font(.system(size: 10)).foregroundStyle(.secondary)
+                        if mode == .apps {
+                            ForEach(visible) { row in CandidateRow(model: model, row: row, mode: mode); Divider() }
+                        } else {
+                            ForEach(groups) { group in
+                                let open = expanded.contains(group.id)
+                                GroupHeader(model: model, group: group, mode: mode, open: open) {
+                                    if open { expanded.remove(group.id) } else { expanded.insert(group.id) }
+                                }
+                                if open {
+                                    ForEach(group.items) { row in
+                                        CandidateRow(model: model, row: row, mode: mode).padding(.leading, 46)
                                     }
                                 }
-                                Spacer(minLength: 4)
-                                if !model.eligible(row) { Image(systemName: "lock.fill").font(.caption2).help("사용 중인 앱을 종료한 뒤 정리할 수 있어요.") }
-                                Text(row.size.text).font(.caption.monospacedDigit()).lineLimit(1)
-                                Button { reveal(row.url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain).help("위치 보기")
-                            }.padding(.vertical, 8).contentShape(Rectangle()).contextMenu {
-                                Button("파일 위치 보기") { reveal(row.url) }
-                                Button("폴더 열기") { showFolder(row.url) }
+                                Divider()
                             }
-                            Divider()
                         }
                     }
                 }
@@ -254,11 +379,15 @@ struct ReviewSheet: View {
                 Label("설정, 사용자 데이터 또는 기록이 포함되어 있어요. 이동 후 작업을 이어가지 못할 수 있습니다.", systemImage: "exclamationmark.circle")
                     .foregroundStyle(Ink.clay).font(.callout)
             }
-            List(review.items) { c in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(c.kind.rawValue + "  ·  " + c.title).font(.headline)
-                    Text(shortPath(c.url)).font(.caption).textSelection(.enabled)
-                }.padding(.vertical, 3)
+            List(CandidateGroup.make(review.items)) { group in
+                Section(group.id + "  ·  \(group.items.count)개  ·  " + diskText(group.bytes)) {
+                    ForEach(group.items) { c in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(c.kind.rawValue + "  ·  " + c.title).font(.headline)
+                            Text(shortPath(c.url)).font(.caption).textSelection(.enabled)
+                        }.padding(.vertical, 3)
+                    }
+                }
             }
             Text("공간은 휴지통을 비우면 반환됩니다.").foregroundStyle(.secondary).font(.caption)
             HStack { Spacer(); Button("취소") { model.review = nil }.keyboardShortcut(.cancelAction)

@@ -85,7 +85,7 @@ extension Layout {
         try fm.trashItem(at: url, resultingItemURL: nil)
     }) -> TrashReport {
         var report = TrashReport()
-        let apps = selected.contains(where: { $0.origin != .ai }) ? inventory() : []
+        let apps = selected.contains(where: { $0.origin != .ai && $0.origin != .dev }) ? inventory() : []
         let groups = Dictionary(grouping: selected, by: \.origin)
         let running = { Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)) }
         let transcripts = selected.filter { $0.kind == .history && $0.stamp.regular }.map(\.id)
@@ -96,6 +96,7 @@ extension Layout {
             case .app(let path):
                 allowed = apps.first(where: { $0.id == path }).map { appRules($0, apps: apps) } ?? []
             case .ai: allowed = aiRules()
+            case .dev: allowed = devRules()
             case .leftover: allowed = leftovers(apps: apps)
             }
             let rules = Dictionary(allowed.map { ($0.url.path, $0) }, uniquingKeysWith: { first, _ in first })
@@ -109,9 +110,13 @@ extension Layout {
                 guard !failedBundle else { fail("앱 본체 이동 실패"); continue }
                 guard let rule = rules[path], item.kind == rule.kind, physical(item.url),
                       let stamp = Stamp(path), stamp == item.stamp else {
-                    fail("검사 후 변경되었거나 이동 대상에서 제외됨"); continue
+                    fail("검사 후 변경되었거나 이동 대상에서 제외됨. 다시 검사하세요"); continue
                 }
                 if let id = rule.ownerID, running().contains(id) { fail("앱을 종료한 뒤 다시 시도하세요"); continue }
+                if runsInside(path) { fail("이 위치에서 실행 중인 앱을 종료하세요"); continue }
+                var current = item
+                if item.origin == .dev { current.size = Usage(item.url) }
+                if let reason = current.recentUse { fail(reason); continue }
                 if openPaths.contains(path) {
                     fail("현재 사용 중인 기록"); continue
                 }

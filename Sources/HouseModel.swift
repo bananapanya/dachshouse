@@ -2,19 +2,22 @@ import AppKit
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "저장 공간", apps = "설치 앱", agents = "AI 저장 공간", remains = "잔여 파일"
+    case overview = "저장 공간", apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", trash = "휴지통"
     var id: Self { self }
+    var scans: Bool { self == .dev || self == .agents || self == .remains }
     var symbol: String {
         switch self {
         case .overview: return "chart.bar.xaxis"
         case .apps: return "square.grid.2x2"
+        case .dev: return "hammer"
         case .agents: return "bubble.left.and.text.bubble.right"
         case .remains: return "tray.2"
+        case .trash: return "trash"
         }
     }
 }
 struct Review: Identifiable { let id = UUID(); let items: [Candidate] }
-struct Notice: Identifiable { let id = UUID(); let title: String; let detail: String }
+struct Notice: Identifiable { let id = UUID(); let title: String; let detail: String; var trashed = false }
 
 @MainActor final class HouseModel: ObservableObject {
     private let preferences: UserDefaults
@@ -37,15 +40,23 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var apps = [MacApp]()
     @Published var appSizes = [String: Usage]()
     @Published var running = Set<String>()
+    @Published var runningPaths = Set<String>()
     @Published var appID: String?
     @Published var candidates = [Candidate]()
     @Published var checked = Set<String>()
     @Published var loading = false
     @Published var inventoryBusy = false
     @Published var moving = false
+    @Published var trash = TrashState.unknown
+    @Published var trashBusy = false
+    @Published var emptying = false
+    @Published var confirmEmpty = false
     @Published var caskReview: CaskReview?
     @Published var review: Review?
     @Published var notice: Notice?
+    @Published var scannedAt = [Page: Date]()
+    private var cache = [Page: [Candidate]]()
+    private var scanning = Set<Page>()
     private var request = UUID()
     private var inventoryJob: Task<Void, Never>?
     private var historyReadable = true
@@ -55,6 +66,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         let extra = UserDefaults.standard.stringArray(forKey: "appFolders") ?? []
         var l = Layout()
         l.appRoots += extra.map { URL(fileURLWithPath: $0) }
+        l.projectRoots += (UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
         return l
     }
     var currentApp: MacApp? { apps.first { $0.id == appID } }
@@ -76,9 +88,11 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             notice = Notice(title: "이전 측정 기록을 열 수 없어요", detail: error.localizedDescription)
         }
         tick()
-        clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        // Reading free space is nearly free. Anything that walks files waits for the user.
+        clock = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+        clock?.tolerance = 600
         refreshRunning()
     }
     func save() {
@@ -94,24 +108,33 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                 save()
             }
         }
-        for f in history.folders where Date().timeIntervalSince(f.last?.date ?? .distantPast) >= 900 {
-            if folderErrors[f.path] == nil { measure(f.url) }
-        }
+    }
+    func refreshOverview() {
+        tick()
+        history.folders.forEach { measure($0.url) }
     }
     func refreshRunning() {
         running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        runningPaths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
     }
-    func pickFolder(appRoot: Bool = false) {
+    func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundle) }
+    func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundle == app.bundle && $0.id != app.id } }
+    func pickFolder(appRoot: Bool = false, projectRoot: Bool = false) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = appRoot ? "검색 폴더 추가" : "모니터링 시작"
+        panel.prompt = appRoot || projectRoot ? "검색 폴더 추가" : "모니터링 시작"
         guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath().standardizedFileURL else { return }
         if appRoot {
             var paths = UserDefaults.standard.stringArray(forKey: "appFolders") ?? []
             if !layout.appRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
             UserDefaults.standard.set(paths, forKey: "appFolders")
             discover()
+        } else if projectRoot {
+            var paths = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
+            if !layout.projectRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
+            UserDefaults.standard.set(paths, forKey: "projectFolders")
+            reloadCandidates()
         } else {
             if !history.folders.contains(where: { $0.path == url.path }) { history.folders.append(Watched(path: url.path)) }
             save()
@@ -140,10 +163,83 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     func switchPage(_ p: Page) {
         page = p
+        checked.removeAll()
+        if p.scans {
+            request = UUID() // Drop a pending app lookup.
+            candidates = cache[p] ?? []
+            loading = scanning.contains(p)
+            // Results stay until the user asks again. The build scan reads whole projects, so it never starts by itself.
+            if cache[p] == nil && p != .dev { scan(p) }
+            return
+        }
         reloadCandidates()
         if p == .apps && apps.isEmpty { discover() }
+        if p == .trash, trash.summary == nil { refreshTrash() }
     }
-    func discover() {
+    private func scan(_ p: Page) {
+        if page == p { checked.removeAll(); candidates = []; loading = true }
+        guard scanning.insert(p).inserted else { return }
+        let locations = layout
+        Task {
+            let rows = await Task.detached(priority: .userInitiated) { () -> [Candidate] in
+                let rules: [Rule]
+                switch p {
+                case .dev: rules = locations.devRules()
+                case .agents: rules = locations.aiRules()
+                default: rules = locations.leftovers(apps: locations.inventory())
+                }
+                return parallelMap(rules, { $0.item() }).compactMap { $0 }.filter { p != .dev || $0.size.bytes >= 10_000_000 }
+                    .sorted { $0.size.bytes > $1.size.bytes }
+            }.value
+            scanning.remove(p)
+            cache[p] = rows
+            scannedAt[p] = Date()
+            if page == p { candidates = rows; loading = false }
+        }
+    }
+    /// Files just moved leave the lists without another scan.
+    func forget(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        let gone = Set(ids)
+        for (p, rows) in cache { cache[p] = rows.filter { !gone.contains($0.id) } }
+        candidates.removeAll { gone.contains($0.id) }
+        checked.subtract(gone)
+        staleTrash()
+    }
+    private func staleTrash() {
+        trash = TrashState.unknown
+        if page == .trash { refreshTrash() }
+    }
+    func refreshTrash() {
+        guard !trashBusy else { return }
+        trashBusy = true
+        Task {
+            trash = await Task.detached(priority: .userInitiated) { TrashBin.scan() }.value
+            trashBusy = false
+        }
+    }
+    func emptyTrash() {
+        guard !moving else { return }
+        confirmEmpty = false
+        moving = true // Nothing may be moved into the trash while it is being emptied.
+        emptying = true
+        let before = VolumePoint.read()
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { Result { try TrashBin.empty() } }.value
+            moving = false
+            emptying = false
+            tick()
+            refreshTrash()
+            switch result {
+            case .success:
+                let after = VolumePoint.read()
+                let space = before.flatMap { b in after.map { "여유 공간 " + diskText(b.free) + " → " + diskText($0.free) + "\n" } } ?? ""
+                notice = Notice(title: "휴지통을 비웠어요", detail: space + "macOS가 공간을 정리하는 데 몇 분 걸릴 수 있어요.")
+            case .failure(let error): notice = Notice(title: "휴지통 비우기 확인", detail: error.localizedDescription)
+            }
+        }
+    }
+    func discover(remeasure: Bool = true) {
         inventoryJob?.cancel()
         let locations = layout
         inventoryBusy = true
@@ -157,9 +253,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             }
             inventoryBusy = false
             if page == .apps { reloadCandidates() }
-            for group in stride(from: 0, to: found.count, by: 6) {
+            let unsized = remeasure ? found : found.filter { appSizes[$0.id] == nil }
+            for group in stride(from: 0, to: unsized.count, by: 6) {
                 guard !Task.isCancelled else { return }
-                let batch = Array(found[group..<min(group + 6, found.count)])
+                let batch = Array(unsized[group..<min(group + 6, unsized.count)])
                 let sizes = await Task.detached(priority: .utility) {
                     Dictionary(uniqueKeysWithValues: batch.map { ($0.id, Usage($0.url)) })
                 }.value
@@ -170,25 +267,19 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     func selectApp(_ id: String) { appID = id; reloadCandidates() }
     func reloadCandidates() {
+        if page.scans { scan(page); return }
         let token = UUID()
         request = token
         checked.removeAll()
         candidates = []
         let target = page, app = currentApp, known = apps, locations = layout
-        if target == .overview || (target == .apps && app == nil) { loading = false; return }
+        if target == .overview || target == .trash || (target == .apps && app == nil) { loading = false; return }
         loading = true
         Task {
             let rows: [Candidate] = await Task.detached(priority: .userInitiated) {
-                let rules: [Rule]
-                switch target {
-                case .apps: rules = app.map { locations.appRules($0, apps: known) } ?? []
-                case .agents: rules = locations.aiRules()
-                case .remains: rules = locations.leftovers(apps: locations.inventory())
-                case .overview: rules = []
-                }
-                return rules.compactMap { $0.item() }.sorted {
-                    if $0.kind == .app { return true }
-                    if $1.kind == .app { return false }
+                let rules = app.map { locations.appRules($0, apps: known) } ?? []
+                return parallelMap(rules, { $0.item() }).compactMap { $0 }.sorted {
+                    if ($0.kind == .app) != ($1.kind == .app) { return $0.kind == .app }
                     return $0.size.bytes > $1.size.bytes
                 }
             }.value
@@ -197,7 +288,12 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             candidates = rows
         }
     }
-    func eligible(_ item: Candidate) -> Bool { !moving && !(item.ownerID.map(running.contains) ?? false) }
+    func lockReason(_ item: Candidate) -> String? {
+        if item.ownerID.map(running.contains) ?? false { return "앱 실행 중" }
+        if runningPaths.contains(where: { $0 == item.id || $0.hasPrefix(item.id + "/") }) { return "이 위치의 앱 실행 중" }
+        return item.recentUse
+    }
+    func eligible(_ item: Candidate) -> Bool { !moving && lockReason(item) == nil }
     func toggle(_ c: Candidate) {
         guard eligible(c) else { return }
         if !checked.insert(c.id).inserted { checked.remove(c.id) }
@@ -221,10 +317,12 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try await locations.removeCask(plan) }.value
                 let details = "Cask 제거 완료. 추가로 휴지통에 옮긴 파일 " + String(result.moved.count) + "개."
-                notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.failed).joined(separator: "\n"))
+                notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
             moving = false
-            discover()
+            cache[.remains] = nil
+            staleTrash()
+            discover(remeasure: false)
             tick()
         }
     }
@@ -237,9 +335,12 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             let report = await Task.detached(priority: .userInitiated) { locations.moveToTrash(items) }.value
             moving = false
             notice = Notice(title: "휴지통으로 \(report.moved.count)개 이동",
-                            detail: report.failed.isEmpty ? "휴지통을 비우기 전에는 Finder에서 복구할 수 있어요."
-                                : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"))
-            if page == .apps { discover() } else { reloadCandidates() }
+                            detail: report.failed.isEmpty ? "휴지통을 비워야 저장 공간이 늘어납니다. 비우기 전에는 되돌릴 수 있어요."
+                                : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"),
+                            trashed: !report.moved.isEmpty)
+            forget(report.moved)
+            if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil }
+            if page == .apps { discover(remeasure: false) }
             tick()
         }
     }

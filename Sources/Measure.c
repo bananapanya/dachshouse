@@ -6,14 +6,17 @@
 
 // Count allocated disk blocks. Physical traversal keeps links inside a bundle opaque.
 DSMeasure ds_measure(const char *path) {
-    DSMeasure result = {0, 0};
+    DSMeasure result = {0, 0, 0};
     char *copy = strdup(path);
-    if (!copy) return (DSMeasure){0, 1};
+    if (!copy) return (DSMeasure){0, 1, 0};
     char *paths[] = {copy, NULL};
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
-    if (!tree) { free(copy); return (DSMeasure){0, 1}; }
+    if (!tree) { free(copy); return (DSMeasure){0, 1, 0}; }
     FTSENT *node;
     while ((node = fts_read(tree))) {
+        // A folder's own date does not move when nested files change, so track the newest entry.
+        if ((node->fts_info == FTS_F || node->fts_info == FTS_D) && node->fts_statp->st_mtimespec.tv_sec > result.newest)
+            result.newest = node->fts_statp->st_mtimespec.tv_sec;
         switch (node->fts_info) {
             case FTS_F: case FTS_SL: case FTS_SLNONE:
                 result.bytes += (int64_t)node->fts_statp->st_blocks * 512;

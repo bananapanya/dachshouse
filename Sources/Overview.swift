@@ -12,6 +12,8 @@ struct Overview: View {
                         Label(p.date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Button { model.refreshOverview() } label: { Label(model.scanningFolders.isEmpty ? "새로 고침" : "측정 중…", systemImage: "arrow.clockwise") }
+                        .buttonStyle(ActionStyle()).disabled(!model.scanningFolders.isEmpty)
                 }
                 if let p = model.disk { CapacityTile(p: p) }
                 TrendTile(points: model.history.points)
@@ -23,7 +25,7 @@ struct Overview: View {
                         Button { model.pickFolder() } label: { Label("폴더 추가", systemImage: "plus") }
                             .buttonStyle(ActionStyle())
                     }
-                    Text("앱이 실행 중일 때 15분마다 측정합니다. 폴더를 열면 하위 항목의 크기와 증감을 볼 수 있어요.")
+                    Text("새로 고침을 누를 때만 측정합니다. 폴더를 열면 하위 항목의 크기와 증감을 볼 수 있어요.")
                         .font(.caption).foregroundStyle(.secondary)
                     VStack(spacing: 0) {
                         if model.history.folders.isEmpty {
@@ -75,13 +77,13 @@ struct CapacityTile: View {
         let fraction = min(1, Double(used) / Double(max(p.total, 1)))
         HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
-                Label("내 Mac의 여유 공간", systemImage: "internaldrive").font(.system(size: 12, weight: .semibold))
+                Label("여유 공간", systemImage: "internaldrive").font(.system(size: 12, weight: .semibold))
                 Text(diskText(p.free)).font(.system(size: 47, weight: .semibold, design: .rounded))
                     .tracking(-2).minimumScaleFactor(0.74).lineLimit(1)
                 Text("전체 " + diskText(p.total)).font(.subheadline)
                 GeometryReader { geo in
-                    Capsule().fill(.black.opacity(0.09)).overlay(alignment: .leading) {
-                        Capsule().fill(Ink.walnut).frame(width: geo.size.width * fraction)
+                    Capsule().fill(Color.primary.opacity(0.12)).overlay(alignment: .leading) {
+                        Capsule().fill(Ink.accent).frame(width: geo.size.width * fraction)
                     }
                 }.frame(height: 7).padding(.top, 6)
                 HStack { Text("사용 중 " + diskText(used)); Spacer(); Text("\(Int(fraction * 100))%") }
@@ -89,9 +91,8 @@ struct CapacityTile: View {
             }.frame(minWidth: 185, maxWidth: .infinity, alignment: .leading)
             HouseArt().frame(maxWidth: .infinity, maxHeight: 158)
         }.padding(.horizontal, 24).padding(.vertical, 15).frame(height: 187)
-            .foregroundStyle(Color(red: 0.265, green: 0.176, blue: 0.113))
-            .background(LinearGradient(colors: [Color(red: 0.988, green: 0.948, blue: 0.851),
-                                                Color(red: 0.925, green: 0.843, blue: 0.721)], startPoint: .leading, endPoint: .trailing),
+            .foregroundStyle(Ink.heroText)
+            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
                         in: RoundedRectangle(cornerRadius: 16))
 
     }

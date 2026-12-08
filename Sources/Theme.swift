@@ -37,6 +37,12 @@ enum Ink {
                               dark: NSColor(red: 0.31, green: 0.242, blue: 0.188, alpha: 1))
     static let accent = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
                               dark: NSColor(red: 0.92, green: 0.75, blue: 0.54, alpha: 1))
+    static let heroText = Color(light: NSColor(red: 0.265, green: 0.176, blue: 0.113, alpha: 1),
+                                dark: NSColor(red: 0.965, green: 0.912, blue: 0.835, alpha: 1))
+    static let heroStart = Color(light: NSColor(red: 0.988, green: 0.948, blue: 0.851, alpha: 1),
+                                 dark: NSColor(red: 0.232, green: 0.178, blue: 0.143, alpha: 1))
+    static let heroEnd = Color(light: NSColor(red: 0.925, green: 0.843, blue: 0.721, alpha: 1),
+                               dark: NSColor(red: 0.345, green: 0.258, blue: 0.195, alpha: 1))
     static let colors = [Color(red: 0.17, green: 0.44, blue: 0.35), Color(red: 0.81, green: 0.51, blue: 0.28),
                          Color(red: 0.41, green: 0.55, blue: 0.68), Color(red: 0.69, green: 0.64, blue: 0.39),
                          Color(red: 0.61, green: 0.47, blue: 0.60)]
@@ -74,13 +80,32 @@ struct PageTitle: View {
         }
     }
 }
+/// Mascot poses. Originals and unused poses are in Artwork/poses.
+enum Pose: String { case sniff, stretch, listen, retrieve, peek }
+struct PoseArt: View {
+    let pose: Pose
+    let height: CGFloat
+    private static let cache = NSCache<NSString, NSImage>()
+    private var image: NSImage? {
+        let key = "Dachs-" + pose.rawValue
+        if let hit = Self.cache.object(forKey: key as NSString) { return hit }
+        guard let image = Bundle.main.url(forResource: key, withExtension: "png").flatMap(NSImage.init(contentsOf:)) else { return nil }
+        Self.cache.setObject(image, forKey: key as NSString)
+        return image
+    }
+    var body: some View {
+        if let image { Image(nsImage: image).resizable().interpolation(.high).scaledToFit().frame(height: height).accessibilityHidden(true) }
+    }
+}
 struct EmptyBlock: View {
     let icon: String
     let title: String
     let message: String
+    var pose: Pose?
     var body: some View {
         VStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Ink.accent)
+            if let pose { PoseArt(pose: pose, height: 120).padding(.bottom, 4) }
+            else { Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Ink.accent) }
             Text(title).font(.headline)
             Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.frame(maxWidth: .infinity).padding(26)
