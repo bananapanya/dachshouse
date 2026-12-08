@@ -33,7 +33,8 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Disk.swift` | 용량 이력 저장, **휴지통 이동과 직전 재확인(`moveToTrash`)** |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
 | `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
-| `Updates.swift` | 자동 업데이트(Sparkle). 소스 빌드에서는 아무 일도 하지 않는다 |
+| `Updates.swift` | 자동 업데이트(Sparkle)와 사이드바의 새 버전 표시. 소스 빌드에서는 아무 일도 하지 않는다 |
+| `Relocation.swift` | 디스크 이미지·다운로드 폴더에서 실행하면 응용 프로그램 폴더로 옮기기(배포본만) |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
 | `Content.swift` | 사이드바, 화면 전환, 시트 |
 | `Overview` · `CleanupView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
@@ -52,11 +53,11 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 28일 보관한다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
-- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`
+- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기")
 
 ## 작업 규칙
 
-- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(하루)뿐이다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
+- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(실행할 때와 하루에 한 번. 피드만 읽는다)뿐이다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.
@@ -73,6 +74,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 업데이트 주소(`SUFeedURL`)는 사이트의 `public/_redirects`를 거쳐 최신 GitHub 릴리스의 `appcast.xml`로 간다. 이 주소는 설치된 앱 안에 들어 있다. 옮기면 이전 버전이 업데이트를 못 찾는다.
 - 공증은 키체인의 notarytool 프로필 `dachsniff`를 쓴다(`NOTARY_PROFILE`로 바꾼다). 업데이트 서명 키는 로그인 키체인의 Sparkle 항목 `bananapanya`다. 둘 다 레포에 두지 않는다.
 - Sparkle은 `release.sh`에 버전과 체크섬을 고정해 두고 내려받는다. `build/`에만 둔다.
+- 릴리스에는 zip(업데이트용, `appcast.xml`이 가리킨다)과 DMG(사이트 다운로드용) 둘이 올라간다. DMG 창 모양은 `Installer/settings.py`, 배경은 `Installer/background.swift`로 그린 `background.tiff`다. 아이콘 위치는 두 파일이 같아야 한다. DMG를 만드는 dmgbuild는 `Installer/requirements.txt`에 버전을 고정하고 `build/dmgbuild`에 설치한다.
 
 ## 그림
 
