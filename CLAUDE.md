@@ -1,22 +1,23 @@
 # DachsHouse 개발 안내
 
-맥의 저장 공간을 보고 앱·캐시·AI 기록을 휴지통으로 옮기는 macOS 앱. SwiftUI, 외부 의존성 없음. 화면은 한국어.
+맥의 저장 공간을 보고 앱·캐시·AI 기록을 휴지통으로 옮기는 macOS 앱. SwiftUI. 소스 빌드에는 외부 의존성이 없고, 배포본에만 Sparkle(자동 업데이트)이 들어간다. 화면은 한국어.
 
 사용자 파일을 옮기는 앱이다. **정리 코드를 고치기 전에 [.claude/rules/cleanup.md](.claude/rules/cleanup.md)를, 화면을 고치기 전에 [.claude/rules/ui.md](.claude/rules/ui.md)를 읽는다.**
 
 ## 명령
 
 ```sh
-./build.sh                 # build/DachsHouse.app 생성 (현재 CPU 아키텍처, ad-hoc 서명)
+./build.sh                 # build/DachsHouse.app 생성 (현재 CPU 아키텍처, Developer ID가 있으면 그것으로 서명)
 open build/DachsHouse.app
 ./test.sh                  # 전체 검사. 성공하면 PASS 한 줄
 ./test.sh --audit          # 위 검사 + 현재 Mac의 앱·AI 파일 수 집계 (읽기 전용)
+bash release.sh            # 배포본. Apple에 공증을 요청하고 build/release/site에 올릴 파일을 만든다
 ```
 
 - Xcode 프로젝트도 Package.swift도 없다. `build.sh`는 `Sources/*.swift`를 모두 컴파일한다.
 - `test.sh`는 파일을 **하나씩 나열한다**. 화면이 아닌 Swift 파일을 새로 만들면 `test.sh`에도 넣는다.
 - 실행 중인 앱은 빌드해도 바뀌지 않는다. 끄고 다시 연다.
-- ad-hoc 서명이라 다시 빌드하면 전체 디스크 접근 권한을 다시 켜야 할 수 있다.
+- Developer ID 인증서가 없는 Mac에서는 ad-hoc으로 서명한다. 그때는 다시 빌드하면 전체 디스크 접근 권한을 다시 켜야 할 수 있다.
 
 ## 구조
 
@@ -32,6 +33,7 @@ open build/DachsHouse.app
 | `Disk.swift` | 용량 이력 저장, **휴지통 이동과 직전 재확인(`moveToTrash`)** |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
 | `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
+| `Updates.swift` | 자동 업데이트(Sparkle). 소스 빌드에서는 아무 일도 하지 않는다 |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
 | `Content.swift` | 사이드바, 화면 전환, 시트 |
 | `Overview` · `CleanupView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
@@ -54,13 +56,23 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 
 ## 작업 규칙
 
-- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)뿐이다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
+- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(하루)뿐이다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.
 - 정리 규칙을 바꾸면 `Tests/Checks.swift`에 검사를 추가한다. **지워야 할 것을 찾는지와 남겨야 할 것을 남기는지를 둘 다** 확인한다.
 - 사용자가 보는 동작이 바뀌면 `README.md`도 고친다. README는 사용자용이다. 구현 설명은 여기와 `.claude/rules/`에 둔다.
-- 번들 ID `local.dachshouse.DachsHouse`는 `Info.plist`, `build.sh`, `Files.swift` 세 곳에 있다. 함께 바꾼다.
+- 번들 ID `com.bananapanya.dachshouse`는 `Info.plist`와 `Files.swift`에 있다. **배포한 뒤에는 바꾸지 않는다.** 사용자의 권한과 설정이 초기화된다.
+
+## 배포
+
+1. `Resources/Info.plist`의 `CFBundleShortVersionString`과 `CFBundleVersion`을 올린다. `CFBundleVersion`이 그대로면 설치된 앱이 새 버전을 알아채지 못한다.
+2. `bash release.sh`를 실행한다. 웹에는 올리지 않는다.
+3. `build/release/site`의 zip과 `appcast.xml`을 `https://bananapanya.com/apps/dachshouse/`에 올린다. **zip을 먼저 올린다.** `appcast.xml`이 올라가는 순간 설치된 앱이 업데이트를 받기 시작한다.
+
+- 주소(`SUFeedURL`)는 설치된 앱 안에 들어 있다. 옮기면 이전 버전이 업데이트를 못 찾는다.
+- 공증은 키체인의 notarytool 프로필 `dachsniff`를 쓴다(`NOTARY_PROFILE`로 바꾼다). 업데이트 서명 키는 로그인 키체인의 Sparkle 항목 `bananapanya`다. 둘 다 레포에 두지 않는다.
+- Sparkle은 `release.sh`에 버전과 체크섬을 고정해 두고 내려받는다. `build/`에만 둔다.
 
 ## 그림
 

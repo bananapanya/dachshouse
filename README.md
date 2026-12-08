@@ -141,7 +141,11 @@ open build/DachsHouse.app
   <a href="https://github.com/sponsors/splatoon-git"><img src="https://img.shields.io/badge/GitHub%20Sponsors-%ED%9B%84%EC%9B%90%ED%95%98%EA%B8%B0-65432b?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors에서 후원하기"></a>
 </p>
 
-버그를 찾았거나 필요한 기능이 있으면 [이슈](https://github.com/bananapanya/dachshouse/issues)에 남겨 주세요. 코드를 고치려면 [CLAUDE.md](CLAUDE.md)의 개발 안내를 먼저 읽어 주세요.
+## 문의
+
+버그를 찾았거나 필요한 기능이 있으면 [이슈](https://github.com/bananapanya/dachshouse/issues)에 남겨 주세요. 그 밖의 문의는 [contact@bananapanya.com](mailto:contact@bananapanya.com)으로 보내 주세요.
+
+코드를 고치려면 [CLAUDE.md](CLAUDE.md)의 개발 안내를 먼저 읽어 주세요.
 
 ## 라이선스
 

@@ -1,11 +1,41 @@
 #!/bin/bash
+# release.sh sets OUT, ARCHS, SPARKLE and TIMESTAMP. A plain build needs none of them.
 set -euo pipefail
 cd "$(dirname "$0")"
-app="build/DachsHouse.app/Contents"
-mkdir -p "$app/MacOS" "$app/Resources"
-arch="$(uname -m)"
-clang -O2 -arch "$arch" -mmacosx-version-min=14.0 -c Sources/Measure.c -o build/Measure.o
-swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" -import-objc-header Sources/Measure.h Sources/*.swift build/Measure.o -o "$app/MacOS/DachsHouse"
+out="${OUT:-build}"
+bundle="$out/DachsHouse.app"
+app="$bundle/Contents"
+rm -rf "$bundle"
+mkdir -p build "$app/MacOS" "$app/Resources"
+
+flags=()
+[ -z "${SPARKLE:-}" ] || flags=(-F "$SPARKLE" -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks)
+binaries=()
+for arch in ${ARCHS:-$(uname -m)}; do
+    clang -O2 -arch "$arch" -mmacosx-version-min=14.0 -c Sources/Measure.c -o "build/Measure-$arch.o"
+    swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" -import-objc-header Sources/Measure.h ${flags[@]+"${flags[@]}"} \
+        Sources/*.swift "build/Measure-$arch.o" -o "$out/DachsHouse-$arch"
+    binaries+=("$out/DachsHouse-$arch")
+done
+lipo -create "${binaries[@]}" -output "$app/MacOS/DachsHouse"
+rm "${binaries[@]}"
 cp Resources/Info.plist "$app/Info.plist"
 cp Resources/DachsHouse.icns Resources/House.png Resources/Dachs-*.png "$app/Resources/"
-codesign --force --sign - --identifier local.dachshouse.DachsHouse "build/DachsHouse.app"
+
+# A Developer ID keeps privacy permissions across rebuilds. Without one, sign ad hoc.
+identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sed -n 1p)}"
+sign() { codesign --force --options runtime "${TIMESTAMP:---timestamp=none}" --sign "${identity:--}" "$@"; }
+
+if [ -n "${SPARKLE:-}" ]; then
+    framework="$app/Frameworks/Sparkle.framework"
+    mkdir -p "$app/Frameworks"
+    ditto "$SPARKLE/Sparkle.framework" "$framework"
+    cp "$SPARKLE/LICENSE" "$app/Resources/Sparkle-LICENSE.txt"
+    # The XPC services only serve sandboxed apps, and headers only serve the compiler.
+    for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "$framework/$part" "$framework/Versions/B/$part"; done
+    sign "$framework/Versions/B/Autoupdate"
+    sign "$framework/Versions/B/Updater.app"
+    sign "$framework"
+fi
+sign --entitlements Resources/DachsHouse.entitlements "$bundle"
+codesign --verify --deep --strict "$bundle"

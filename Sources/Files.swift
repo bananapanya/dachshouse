@@ -4,7 +4,7 @@ import Foundation
 
 let fm = FileManager.default
 let userHome = fm.homeDirectoryForCurrentUser.standardizedFileURL
-let applicationID = "local.dachshouse.DachsHouse"
+let applicationID = "com.bananapanya.dachshouse"
 func shortPath(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
 func diskText(_ n: Int64) -> String {
     n == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: n, countStyle: .decimal)
