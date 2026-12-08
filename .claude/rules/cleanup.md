@@ -1,0 +1,83 @@
+---
+paths:
+  - "Sources/Files.swift"
+  - "Sources/Disk.swift"
+  - "Sources/DevCache.swift"
+  - "Sources/Placement.swift"
+  - "Sources/InstallSource.swift"
+  - "Sources/CaskRemoval.swift"
+  - "Sources/TrashBin.swift"
+  - "Sources/HouseModel.swift"
+  - "Sources/Measure.*"
+  - "Tests/**"
+---
+
+# 정리 코드 규칙
+
+확실하지 않으면 남긴다. 덜 지우는 것은 불편이고 더 지우는 것은 사고다.
+
+## 반드시 지킬 것
+
+1. **직접 삭제하지 않는다.** 사용자 파일은 `fm.trashItem`으로만 옮긴다. 예외는 사용자가 확인한 `brew uninstall`과 Finder의 휴지통 비우기 둘뿐이다.
+2. **화면에서 넘어온 경로를 믿지 않는다.** `moveToTrash`는 이동 직전에 규칙을 새로 만들어 그 경로가 여전히 대상인지 확인한다. 새 `Origin`을 만들면 이 `switch`에도 넣는다.
+3. **검사 후 바뀐 파일은 건너뛴다.** `Stamp`(장치, inode, 수정 시각, 종류)가 검사 때와 같아야 한다.
+4. **심볼릭 링크를 따라가지 않는다.** `Stamp`는 `lstat`, 크기 측정은 `FTS_PHYSICAL | FTS_XDEV`, 대상 경로는 `physical()`을 통과해야 한다.
+5. **확인에 실패하면 사용 중으로 본다.** `lsof`가 실패하면 열린 파일, `git`을 실행하지 못하면 커밋된 폴더로 취급한다.
+6. **앱 본체를 못 옮기면 데이터도 남긴다.** 본체를 먼저 옮기고, 실패하면 그 앱의 나머지 항목을 모두 건너뛴다(`failedBundle`).
+
+## 잠금
+
+| 조건 | 코드 |
+| --- | --- |
+| 데이터의 주인 앱이 실행 중 | `Candidate.ownerID` |
+| 그 경로 안의 앱이 실행 중 | `runsInside` |
+| 24시간 안에 쓴 AI 기록 | `Candidate.recentUse` |
+| 24시간 안에 바뀐 프로젝트 폴더(캐시 제외) | `Candidate.recentUse`, 이동 직전 다시 측정 |
+| 프로세스가 열어 둔 AI 기록 | `openFiles` |
+
+CLI 에이전트는 쓸 때마다 파일을 열고 닫는다. 지금 열려 있지 않다고 안 쓰는 파일은 아니어서 24시간 규칙이 따로 있다. 폴더의 수정 시각은 안쪽 파일이 바뀌어도 그대로라서 `Measure.c`가 가장 최근 시각을 따로 구한다.
+
+## 앱 (`appRules`)
+
+- 설정과 데이터는 번들 ID가 같은 사본끼리 공유한다. 빌드 사본이나 설치되지 않은 사본은 설치된 앱의 데이터를 가져가지 않고, 두 번 설치된 앱은 본체만 보여 준다.
+- Homebrew 앱은 본체를 목록에 넣지 않는다. `removeCask`가 따로 처리하고, 광범위한 `zap`은 쓰지 않는다.
+- pkg로 설치했거나 제거 도구가 있는 앱(`source.manual`)은 본체를 목록에 넣지 않는다. 휴지통으로 옮기면 서비스와 드라이버가 남는다.
+- 앱 이름과 같은 폴더는 다른 앱이 그 이름을 쓰지 않고 제작사 폴더(`vendors`)가 아닐 때만 연결한다.
+- App Group 폴더는 다른 앱이 같은 그룹을 쓰지 않을 때만 연결한다.
+- `/Library`의 root 소유 구성 요소는 보여 주기만 한다(`adminComponents`).
+
+## 설치 출처 (`identifySource`)
+
+위에서부터 먼저 맞는 것을 쓴다. 순서를 바꾸면 제거 방법이 바뀐다.
+
+1. 시스템 볼륨 경로 → macOS 기본
+2. Caskroom 링크가 가리키는 앱 → Homebrew
+3. pkg ID가 Caskroom 영수증과 일치 → Homebrew
+4. `_MASReceipt/receipt` → App Store
+5. `pkgutil` 영수증 → 설치 패키지
+6. Developer ID 서명 → 외부 배포
+7. 그 외 → 출처 미확인
+
+Cask의 제거 작업이 `quit`·`login_item`뿐이면 앱이 직접 실행하고, 그 밖의 작업이 있으면 터미널에서 실행한다(`Cask.attention`).
+
+## 빌드 캐시 (`devRules`)
+
+- 폴더 이름만으로 판단하지 않는다. `target`은 옆에 `pom.xml`이, `node_modules`는 옆에 `package.json`이 있어야 한다. `dist`는 근거가 없어 대상이 아니다.
+- Git에 커밋된 파일이 있는 폴더, `.xcarchive`·`.ipa`가 든 Xcode 결과 폴더는 제외한다. 결과물이기 때문이다.
+- 10MB 미만은 목록에서 뺀다(`HouseModel.scan`).
+
+## AI 기록 (`aiRules`)
+
+- 파일 이름이 세션 형식(UUID, `agent-`, `rollout-`)과 정확히 맞는 `.jsonl`(Codex는 `.jsonl.zst` 포함)만 다룬다. 계정, 설정, 상태 DB는 대상이 아니다.
+- `CLAUDE_CONFIG_DIR`과 `CODEX_HOME`을 따른다.
+
+## 잔여 파일 (`leftovers`)
+
+- 설치됐거나 실행 중인 앱과 번들 ID가 이어지면 제외한다.
+- 캐시·로그가 아닌 데이터는 같은 제작사의 앱이 하나라도 남아 있으면 제외한다. 캐시·로그는 보여 주되 주의 문구를 붙인다.
+- 제작사 이름으로 된 캐시 폴더는 100MB 이상만 보여 준다.
+
+## 검사
+
+- `Tests/Checks.swift`는 실행 파일 하나다. `expect`가 처음 실패한 곳에서 멈춘다.
+- 이동은 `moveToTrash(_:move:)`에, Homebrew는 `removeCask(_:execute:)`에 가짜 동작을 넣어 검사한다. 실제 휴지통은 검사가 직접 만든 파일로만 확인한다.

@@ -1,0 +1,54 @@
+---
+paths:
+  - "Sources/HouseApp.swift"
+  - "Sources/Content.swift"
+  - "Sources/Overview.swift"
+  - "Sources/CleanupView.swift"
+  - "Sources/TrashView.swift"
+  - "Sources/SourceViews.swift"
+  - "Sources/Theme.swift"
+---
+
+# 화면 규칙
+
+## 스타일
+
+크림색 라이트와 월넛색 다크. 공용 스타일은 `Theme.swift`에 있다. 새로 만들기 전에 먼저 찾아본다.
+
+| 쓸 것 | 용도 |
+| --- | --- |
+| `Ink.accent` / `Ink.clay` | 강조 / 주의·증가 |
+| `Ink.paper` / `Ink.card` / `Ink.active` | 바탕 / 카드 / 버튼·선택 배경 |
+| `.panelStyle()` | 카드 |
+| `ActionStyle(primary:)` | 버튼. 주 동작만 `primary` |
+| `PageTitle` | 화면 제목과 한 줄 설명 |
+| `EmptyBlock(pose:)` | 빈 화면 |
+| `SniffingProgress` | 검사 중 |
+
+- 색을 더할 때는 `Color(light:dark:)`로 두 테마 값을 함께 정하고, 두 테마에서 모두 확인한다.
+- 테마 선택은 `preferredColorScheme`과 `NSApp.appearance`에 같이 적용된다. 하나만 바꾸면 메뉴나 선택 창이 다른 테마로 뜬다.
+- 움직이는 그림은 `accessibilityReduceMotion`을 따른다.
+- 최소 창 크기는 940×590.
+
+## 문구
+
+- 할 일과 결과를 쉬운 말로 쓴다. 되돌릴 수 없는 일은 그렇다고 적는다.
+- 못 읽은 값을 0으로 보여 주지 않는다. 일부만 읽었으면 용량 뒤에 `+`를 붙인다(`Usage.text`).
+- 날짜는 `dayTime`, 용량은 `diskText`, 경로는 `shortPath`로 표시한다.
+
+## 확인 창
+
+- 휴지통 이동은 `ReviewSheet`, Homebrew 제거는 `CaskSheet`, 비우기는 `EmptyTrashSheet`를 거친다. 건너뛰는 길을 만들지 않는다.
+- 되돌릴 수 없는 버튼에 `.defaultAction`을 주지 않는다. 비우기 창에서 Return은 취소다.
+
+## 화면을 추가할 때
+
+1. `HouseModel.swift`의 `Page`에 이름과 아이콘을 넣는다. 정리 목록이면 `scans`에도 넣는다.
+2. 정리 목록이면 `HouseModel.scan`에 규칙을 연결하고, 자동으로 검사해도 될 만큼 가벼운지 정한다(`switchPage`).
+3. `Content.swift`의 화면 `switch`에 뷰를 넣는다.
+4. `HouseApp.swift`에 ⌘숫자 단축키를 넣는다.
+5. `README.md`의 화면 표에 한 줄 더한다.
+
+## 마스코트를 추가할 때
+
+줄인 PNG를 `Resources/Dachs-이름.png`로 넣고 `Theme.swift`의 `Pose`에 이름을 더한다. `build.sh`가 `Dachs-*.png`를 앱에 복사한다.

@@ -1,54 +1,142 @@
-# DachsHouse · 닥스하우스
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
+    <img src="docs/images/banner-light.png" width="100%" alt="DachsHouse 닥스하우스. 맥에 쌓인 파일을 찾아 골라서 치우는 디스크 정리 앱">
+  </picture>
+</p>
 
-맥의 디스크 용량을 모니터링하고 앱, 캐시, 로컬 AI 기록을 골라 휴지통으로 옮기는 한국어 macOS 앱입니다.
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-65432b?logo=apple&logoColor=white" alt="macOS 14 이상">
+  <img src="https://img.shields.io/badge/Swift-SwiftUI-cf8347?logo=swift&logoColor=white" alt="Swift와 SwiftUI">
+  <a href="https://github.com/sponsors/splatoon-git"><img src="https://img.shields.io/badge/Sponsor-%E2%99%A5-b5651d?logo=githubsponsors&logoColor=white" alt="GitHub Sponsors로 후원하기"></a>
+</p>
 
-## 실행
+<p align="center">
+  <a href="#할-수-있는-일">할 수 있는 일</a> ·
+  <a href="#설치">설치</a> ·
+  <a href="#안전하게-지우는-방법">안전하게 지우는 방법</a> ·
+  <a href="#자주-묻는-질문">자주 묻는 질문</a> ·
+  <a href="#후원">후원</a>
+</p>
 
-macOS 14 이상에서 Xcode Command Line Tools를 설치한 뒤 프로젝트 폴더에서 실행합니다. 빌드는 현재 Mac의 CPU 아키텍처를 사용하며 외부 패키지를 내려받지 않습니다.
+DachsHouse는 맥의 저장 공간을 살펴보고 안 쓰는 앱, 빌드 캐시, AI 대화 기록을 골라 휴지통으로 옮기는 앱입니다. 무엇을 지울지는 직접 고릅니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img src="docs/images/overview-light.png" alt="저장 공간 화면. 여유 공간과 24시간 사용량 그래프, 모니터링 중인 폴더의 크기 변화를 보여 준다.">
+</picture>
+
+<p align="center"><sub>저장 공간 화면입니다. 화면 속 수치와 폴더는 예시입니다.</sub></p>
+
+## 할 수 있는 일
+
+| 화면 | 단축키 | 하는 일 |
+| --- | :---: | --- |
+| **저장 공간** | ⌘1 | 여유 공간과 24시간 사용량을 보고, 폴더를 등록해 얼마나 커졌는지 확인합니다. |
+| **설치 앱** | ⌘2 | 앱과 설정·캐시를 함께 정리합니다. 중복 설치된 앱, 다운로드 폴더에서 실행만 한 앱, 웹 바로가기도 구분합니다. |
+| **빌드 캐시** | ⌘3 | Xcode·Swift·Cargo·Gradle·Maven·Node의 빌드 결과와 의존성, 개발 도구 캐시를 프로젝트별로 찾습니다. |
+| **AI 저장 공간** | ⌘4 | Claude와 Codex가 남긴 캐시, 로그, 대화 기록을 찾습니다. |
+| **잔여 파일** | ⌘5 | 지운 앱이 남긴 것으로 보이는 파일과 실행할 앱이 사라진 자동 실행 항목을 찾습니다. |
+| **휴지통** | ⌘6 | 버린 파일의 크기를 확인하고 비웁니다. |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cache-dark.png">
+  <img src="docs/images/cache-light.png" alt="빌드 캐시 화면. 프로젝트별로 묶인 빌드 결과와 캐시를 골라 정리한다. 오늘 바뀐 프로젝트는 잠겨 있다.">
+</picture>
+
+<p align="center"><sub>빌드 캐시 화면입니다. 24시간 안에 바뀐 프로젝트 폴더는 잠깁니다.</sub></p>
+
+라이트·다크 테마를 지원하고, [Dachsniff](https://github.com/bananapanya/dachsniff)가 설치되어 있으면 폴더를 Dachsniff로 엽니다.
+
+## 설치
+
+지금은 소스에서 직접 빌드합니다. macOS 14 이상과 Xcode Command Line Tools가 필요합니다. 외부 패키지는 내려받지 않습니다.
 
 ```sh
+xcode-select --install   # 이미 설치했다면 건너뜁니다
+git clone https://github.com/bananapanya/dachshouse.git
+cd dachshouse
 ./build.sh
 open build/DachsHouse.app
 ```
 
-## 화면
+두 가지 권한은 휴지통 화면을 쓸 때만 필요합니다.
 
-사이드바 아래의 **시스템 · 라이트 · 다크**에서 테마를 선택합니다. 시스템 모드는 macOS 모양 설정을 따르며 직접 선택한 테마는 재실행해도 유지됩니다.
-
-- **저장 공간**에서는 홈 볼륨의 전체·사용·여유 공간과 24시간 사용량 차트를 봅니다. 앱 실행 중 디스크는 1분마다, 등록한 폴더는 15분마다 측정합니다. 처음에는 응용 프로그램과 발견한 Claude Code 프로젝트·Codex 세션 폴더를 등록합니다. 폴더를 눌러 하위 항목을 크기순으로 보고, 메뉴에서 즉시 측정하거나 추적을 해제할 수 있습니다.
-- **설치 앱**에서는 응용 프로그램·시스템 응용 프로그램·사용자 Applications·사용자 App 폴더를 검색합니다. 다른 위치는 ‘검색 폴더 추가’로 지정합니다. 이름·번들 ID 검색, 실행 상태·설치 출처 필터, 용량 정렬을 지원합니다. 앱 본체, 번들 ID에 대응하는 캐시·로그·설정·사용자 데이터와 일부 알려진 제품 프로필을 각각 선택할 수 있습니다.
-- **AI 저장 공간**에서는 Claude와 Codex의 데스크톱 캐시, 로그, 지원되는 CLI의 입력 기록과 세션 파일을 표시합니다. 도구·유형·수정일·경로로 필터링합니다. ‘캐시·로그·임시만 선택’으로 일괄 선택할 수 있습니다. 기록 이동은 로컬 파일에만 적용되고 앱의 검색 색인과 서버의 대화는 별도로 관리됩니다.
-- **잔여 파일**에서는 검색한 앱, 실행 중인 앱 및 macOS의 앱 등록 정보와 연결되지 않은 사용자 Library의 캐시·로그를 후보로 보여줍니다. 별도 도우미가 사용하는 경로일 수 있어 선택 전에 확인이 필요합니다.
-- **폴더 열기**는 설치된 Dachsniff로 연결됩니다. Dachsniff가 없으면 macOS 기본 파일 관리자를 사용합니다.
-
-## 설치 출처와 제거 방식
-
-| 앱 목록의 분류 | 확인 근거 | 제거 방식 |
+| 권한 | 필요한 때 | 켜는 곳 |
 | --- | --- | --- |
-| macOS 기본 | 시스템 볼륨의 앱 경로 | 조회 전용 |
-| App Store | 번들 안의 App Store 영수증 파일 | 앱과 사용자가 선택한 관련 파일을 휴지통으로 이동 |
-| Homebrew | Apple Silicon 또는 Intel 기본 prefix의 Caskroom 설치 영수증과 실제 앱 대상 경로, 또는 일치하는 PKG ID | 해당 prefix의 `brew uninstall --cask` 실행 |
-| 설치 패키지 | 앱 Info.plist의 소유권을 기록한 macOS 패키지 영수증 | 제작사 제거 절차 안내 |
-| 외부 배포 | Developer ID Application 서명 | 휴지통으로 이동하거나 발견한 제작사 제거기 안내 |
-| 출처 미확인 | 식별할 영수증과 배포 서명이 부족함 | 경로와 앱 정보를 검토한 뒤 선택 |
+| 전체 디스크 접근 | 휴지통 목록 보기 | 시스템 설정 › 개인정보 보호 및 보안 › 전체 디스크 접근 권한 |
+| Finder 제어 | 휴지통 비우기 | 처음 비울 때 뜨는 창에서 허용 |
 
-Homebrew 표시에는 로컬 설치 기록을 사용합니다. 하나의 Cask에 여러 앱이 포함될 수 있으며 검토 창에 앱 이름과 제거 작업을 표시합니다. 인증이 필요한 제거 절차는 터미널에서 진행합니다. 관련 파일은 명시적으로 선택한 항목만 Homebrew 제거 성공 후 휴지통에 옮깁니다. 광범위한 zap 옵션은 사용하지 않습니다.
+## 안전하게 지우는 방법
 
-서명과 영수증은 현재 파일의 배포 또는 관리 근거입니다. DMG·ZIP·다른 Mac에서의 복사 등 최초 설치 이력은 이런 근거만으로 재구성하기 어렵습니다. [Apple의 앱 제거 안내](https://support.apple.com/en-us/102610) · [Homebrew Cask Cookbook](https://docs.brew.sh/Cask-Cookbook).
+- **휴지통으로만 옮깁니다.** 비우기 전에는 되돌릴 수 있습니다.
+- **옮기기 전에 다시 확인합니다.** 고른 항목을 한 번 더 보여 주고, 검사한 뒤 바뀐 파일은 건너뜁니다.
+- **쓰고 있는 것은 잠급니다.** 실행 중인 앱의 데이터, 열려 있거나 24시간 안에 쓴 대화 기록, 24시간 안에 바뀐 프로젝트 폴더가 해당합니다.
+- **이름만 보고 고르지 않습니다.** 빌드 폴더는 빌드 도구가 남긴 파일로 판별하고, Git에 커밋된 폴더는 제외합니다.
 
-## 정리 범위
+> [!WARNING]
+> **Homebrew 제거**와 **휴지통 비우기**는 되돌릴 수 없습니다. 둘 다 확인 창을 거친 뒤에만 실행합니다.
 
-선택한 경로를 한 번 더 보여주고 macOS 휴지통으로 옮깁니다. 작업 직전에 대상 규칙과 파일 ID, 수정 시각을 다시 확인합니다. 실행 중인 데스크톱 앱의 데이터와 열려 있는 세션 파일은 건너뜁니다. 같은 번들 ID의 사본이 여러 개 발견되면 앱 본체만 표시합니다. 시스템 서비스, 드라이버, 패키지 영수증의 제거는 제작사 제거 도구의 영역입니다.
+앱은 설치한 방법에 맞춰 제거합니다.
 
-용량은 읽을 수 있는 파일이 차지한 디스크 블록의 추정치입니다. APFS 복제·하드 링크 때문에 실제 확보량과 차이가 있을 수 있고 일부 접근 제한이 있는 값에는 +가 붙습니다. 휴지통을 비우면 해당 공간이 반환될 수 있습니다. 측정 이력은 사용자 Library의 Application Support/DachsHouse에 로컬로 저장됩니다.
+| 설치 방법 | 제거 방법 |
+| --- | --- |
+| App Store, 웹에서 받은 앱 | 앱과 직접 고른 관련 파일을 휴지통으로 옮깁니다. |
+| Homebrew | `brew uninstall --cask`를 실행합니다. 관리자 인증이 필요하면 터미널에서 진행합니다. |
+| 설치 패키지(pkg), 전용 제거 도구가 있는 앱 | 제작사의 제거 도구를 안내합니다. |
+| macOS 기본 앱 | 정보만 보여 줍니다. |
 
-## 검증
+## 자주 묻는 질문
 
-```sh
-./test.sh
-./test.sh --audit
-```
+<details>
+<summary><b>파일을 옮겼는데 여유 공간이 그대로예요.</b></summary>
 
-검사는 임시 앱과 예제 파일로 실행합니다. 휴지통 테스트는 자체 생성한 파일만 옮겼다가 되돌립니다. `--audit`은 현재 Mac에서 읽기 전용으로 앱과 AI 파일의 수를 추가 집계합니다.
+휴지통을 비워야 공간이 늘어납니다. 비운 뒤에도 macOS가 공간을 정리하는 데 몇 분 걸릴 수 있습니다. 표시되는 용량은 추정치여서 실제로 늘어나는 공간과 다를 수 있습니다.
+</details>
 
-기능을 비교한 공개 프로젝트로 [Pearcleaner](https://github.com/alienator88/Pearcleaner)와 [CleanMate](https://github.com/homielab/cleanmate-macos/blob/main/docs/FEATURES.md)가 있습니다.
+<details>
+<summary><b>용량 뒤에 붙은 +는 무엇인가요?</b></summary>
+
+권한이 없어 읽지 못한 파일이 있다는 뜻입니다. 실제 크기는 더 클 수 있습니다.
+</details>
+
+<details>
+<summary><b>AI 대화 기록을 지우면 어떻게 되나요?</b></summary>
+
+이 Mac에 저장된 원본이 휴지통으로 가므로 그 대화를 이어갈 수 없습니다. 서버에 저장된 대화는 그대로 남습니다.
+</details>
+
+<details>
+<summary><b>잔여 파일은 전부 지워도 되나요?</b></summary>
+
+아니요. 다른 도우미 프로그램이 쓰는 파일일 수 있으니 경로를 보고 고르세요.
+</details>
+
+<details>
+<summary><b>프로젝트나 앱이 목록에 없어요.</b></summary>
+
+프로젝트는 홈의 `Work`, `Projects`, `Developer`, `dev`, `Code`, `src`, `repos`, `Documents/GitHub`에서 찾습니다. 다른 위치는 **프로젝트 폴더 추가**로, 앱은 **검색 폴더 추가**로 등록하세요. 10MB보다 작은 빌드 캐시는 표시하지 않습니다.
+</details>
+
+<details>
+<summary><b>측정 기록은 어디에 저장되나요?</b></summary>
+
+이 Mac의 `~/Library/Application Support/DachsHouse`에만 저장합니다.
+</details>
+
+## 후원
+
+<p align="center">
+  <img src="Resources/Dachs-peek.png" width="190" alt="빼꼼 인사하는 닥스">
+</p>
+
+<p align="center">
+  DachsHouse가 도움이 되었다면 닥스에게 간식을 주세요.<br><br>
+  <a href="https://github.com/sponsors/splatoon-git"><img src="https://img.shields.io/badge/GitHub%20Sponsors-%ED%9B%84%EC%9B%90%ED%95%98%EA%B8%B0-65432b?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors에서 후원하기"></a>
+</p>
+
+버그를 찾았거나 필요한 기능이 있으면 [이슈](https://github.com/bananapanya/dachshouse/issues)에 남겨 주세요. 코드를 고치려면 [CLAUDE.md](CLAUDE.md)의 개발 안내를 먼저 읽어 주세요.
+
+## 라이선스
+
+[MIT](LICENSE) © 2026 BananaPanya
