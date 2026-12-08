@@ -134,6 +134,8 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(both.count == 2 && copy != nil && real != nil, "Installed app and build copy are told apart")
         try expect(mixed.appRules(copy!, apps: both).map(\.kind) == [.app], "A build copy never owns the installed app's data")
         try expect(mixed.appRules(real!, apps: both).contains { $0.kind == .prefs }, "A build copy does not hide the installed app's data")
+        let bundles = mixed.bodies(of: both, apps: both)
+        try expect(Set(bundles.map(\.id)) == Set(both.map(\.id)) && bundles.allSatisfy { $0.kind == .app }, "Several copies at once move their bundles and nothing else")
         // Copies macOS knows about that the inventory does not list, such as a mounted installer image
         try write("Mount/Sample.app/Contents/Info.plist", plist)
         try fm.createDirectory(at: url("Mount/Sample.app/Contents/MacOS"), withIntermediateDirectories: true)
@@ -226,6 +228,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let source = managedApp.source
         try expect(source.channel == .brew && source.cask?.token == "sample", "Cask installed symlink attribution")
         try expect(!managed.appRules(managedApp, apps: [managedApp]).contains { $0.kind == .app }, "Block direct Trash for a cask")
+        try expect(managed.bodies(of: [managedApp], apps: [managedApp]).isEmpty && !managedApp.bodyMovable, "A cask is never moved in a batch")
         let catalog = CaskCatalog(prefixes: [prefix])
         let unrelated = url("Other.app")
         try expect(identifySource(unrelated, catalog: catalog, pkg: { _ in ["org.example.package"] }, signing: { _ in nil }).channel == .brew, "Cask via pkg receipt")

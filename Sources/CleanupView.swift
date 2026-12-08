@@ -35,6 +35,8 @@ struct AppsView: View {
     @HouseState private var status = "전체"
     @HouseState private var channel: Channel?
     @HouseState private var scope = AppScope.installed
+    @AppStorage("appListWidth") private var listWidth = 270.0
+    private var bulk: Bool { scope == .stray || scope == .duplicate }
     var filtered: [MacApp] {
         let matches = scope.members(model).filter { app in
             (channel == nil || app.source.channel == channel) &&
@@ -56,7 +58,7 @@ struct AppsView: View {
             Picker("설치 상태", selection: $scope) {
                 ForEach(AppScope.allCases, id: \.self) { s in Text("\(s.rawValue) \(s.members(model).count)").tag(s) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 24)
-                .onChange(of: scope) { _, _ in channel = nil }
+                .onChange(of: scope) { _, _ in channel = nil; model.checkedApps.removeAll() }
             let inScope = scope.members(model)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -81,11 +83,26 @@ struct AppsView: View {
                         Button { sortSize.toggle() } label: { Label(sortSize ? "용량순" : "이름순", systemImage: "arrow.up.arrow.down") }
                             .buttonStyle(.plain).font(.caption)
                     }
-                    Text("\(filtered.count)개 앱").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Text("\(filtered.count)개 앱").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        if bulk {
+                            Button("모두 선택/해제") { model.toggleApps(filtered) }.buttonStyle(.plain).font(.caption)
+                                .foregroundStyle(Ink.accent).disabled(model.moving || !filtered.contains { model.appLock($0) == nil })
+                        }
+                    }
                     if model.inventoryBusy { ProgressView().controlSize(.small) }
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(filtered) { app in
+                                HStack(spacing: 4) {
+                                if bulk {
+                                    let lock = model.appLock(app)
+                                    Toggle("", isOn: Binding(get: { model.checkedApps.contains(app.id) }, set: { on in
+                                        if on { model.checkedApps.insert(app.id) } else { model.checkedApps.remove(app.id) }
+                                    })).labelsHidden().toggleStyle(.checkbox).disabled(lock != nil || model.moving)
+                                        .help(lock ?? "선택").accessibilityLabel(app.name + " 선택").padding(.leading, 5)
+                                }
                                 Button { model.selectApp(app.id) } label: {
                                     HStack(spacing: 8) {
                                         AppLogo(url: app.url, size: 30)
@@ -99,12 +116,14 @@ struct AppsView: View {
                                         if model.isRunning(app) { Circle().fill(Ink.accent).frame(width: 6, height: 6).help("실행 중") }
                                     }.padding(7).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
+                                }
                                     .background(model.appID == app.id ? Ink.active : .clear, in: RoundedRectangle(cornerRadius: 7))
                             }
                         }
                     }
-                }.padding(11).frame(width: 208)
-                Divider()
+                    if bulk { BulkAppBar(model: model) }
+                }.padding(11).frame(width: listWidth)
+                SplitHandle(width: $listWidth, range: 220...440, standard: 270).zIndex(1)
                 if let app = model.currentApp {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 10) {
@@ -140,6 +159,53 @@ struct AppsView: View {
                 model.appID = nil
                 model.reloadCandidates()
             }
+        }
+    }
+}
+
+/// Bundles of the checked apps go to the Trash together; their data stays because another copy may use it.
+struct BulkAppBar: View {
+    @ObservedObject var model: HouseModel
+    var body: some View {
+        let chosen = model.apps.filter { model.checkedApps.contains($0.id) }
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            Text("\(chosen.count)개 선택 · " + diskText(chosen.reduce(0) { $0 + (model.appSizes[$1.id]?.bytes ?? 0) }))
+                .font(.caption.monospacedDigit())
+            Text("앱 본체만 옮겨요. 설정과 데이터는 남습니다.").font(.system(size: 10)).foregroundStyle(.secondary)
+            Button { model.reviewApps() } label: { Label("선택한 앱 정리 검토", systemImage: "trash").frame(maxWidth: .infinity) }
+                .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving).opacity(chosen.isEmpty ? 0.48 : 1)
+        }
+    }
+}
+/// A divider that resizes the column on its left. Double-click restores the standard width.
+struct SplitHandle: View {
+    @Binding var width: Double
+    let range: ClosedRange<Double>
+    let standard: Double
+    @HouseState private var origin: Double?
+    @HouseState private var hovering = false
+    var body: some View {
+        Divider().overlay {
+            Color.clear.frame(width: 10).contentShape(Rectangle())
+                .onHover { inside in
+                    guard inside != hovering else { return }
+                    hovering = inside
+                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                }
+                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { drag in
+                        let start = origin ?? width
+                        origin = start
+                        width = min(max(start + drag.translation.width, range.lowerBound), range.upperBound)
+                    }
+                    .onEnded { _ in origin = nil })
+                .onTapGesture(count: 2) { width = standard }
+                .onDisappear { if hovering { NSCursor.pop(); hovering = false } }
+        }
+        .accessibilityElement().accessibilityLabel("목록 너비 조절")
+        .accessibilityAdjustableAction { step in
+            width = min(max(width + (step == .increment ? 20 : -20), range.lowerBound), range.upperBound)
         }
     }
 }
@@ -397,7 +463,7 @@ struct ReviewSheet: View {
                     }
                 }
             }
-            if let body = review.items.first(where: { $0.kind == .app }), let app = model.resettable(model.apps.first { $0.id == body.id }) {
+            if review.items.filter({ $0.kind == .app }).count == 1, let body = review.items.first(where: { $0.kind == .app }), let app = model.resettable(model.apps.first { $0.id == body.id }) {
                 PermissionToggle(app: app, on: $clearPermissions)
             }
             Text("공간은 휴지통을 비우면 반환됩니다.").foregroundStyle(.secondary).font(.caption)

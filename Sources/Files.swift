@@ -62,6 +62,8 @@ struct MacApp: Identifiable, Hashable {
     var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
     var id: String { url.path }
     var fileName: String { url.deletingPathExtension().lastPathComponent }
+    /// Homebrew and pkg installs need their own removal; moving the bundle alone would leave services behind.
+    var bodyMovable: Bool { !protected && source.cask == nil && !source.manual }
 }
 struct Layout {
     var home = userHome
@@ -224,13 +226,17 @@ extension Layout {
         unlistedCopies(of: app, known: apps.filter { $0.bundle == app.bundle })
             .filter { app.placement.stray || !isStrayLocation($0.path, home: home) }
     }
+    /// Bundles only, for removing several copies at once. Their data stays: it may belong to another copy.
+    func bodies(of chosen: [MacApp], apps: [MacApp]) -> [Candidate] {
+        chosen.compactMap { app in appRules(app, apps: apps).first { $0.kind == .app }?.item() }
+    }
     func appRules(_ app: MacApp, apps: [MacApp]) -> [Rule] {
         guard !app.protected else { return [] }
         func rule(_ url: URL, _ title: String, _ kind: Kind) -> Rule {
             Rule(url: url, title: title, owner: app.name, kind: kind, origin: .app(app.id),
                  ownerID: kind == .app && app.placement.stray ? nil : app.bundle)
         }
-        var list = app.source.cask == nil && !app.source.manual ? [rule(app.url, app.name, .app)] : []
+        var list = app.bodyMovable ? [rule(app.url, app.name, .app)] : []
         // Data is shared by every copy of a bundle ID. A test build never owns it; an installed app does unless installed twice.
         let same = apps.filter { $0.bundle == app.bundle }
         let rivals = app.placement.stray ? same : same.filter { !$0.placement.stray }

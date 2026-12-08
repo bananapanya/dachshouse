@@ -53,7 +53,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 28일 보관한다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
-- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기")
+- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비)
 
 ## 작업 규칙
 

@@ -46,6 +46,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var candidates = [Candidate]()
     @Published var outsideOwners = [URL]()
     @Published var checked = Set<String>()
+    @Published var checkedApps = Set<String>()
     @Published var loading = false
     @Published var inventoryBusy = false
     @Published var moving = false
@@ -286,6 +287,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             let found = await Task.detached(priority: .utility) { locations.inventory() }.value
             guard !Task.isCancelled else { return }
             apps = found
+            checkedApps.formIntersection(found.map(\.id))
             if !found.contains(where: { $0.id == appID }) {
                 appID = found.first(where: { !$0.protected })?.id ?? found.first?.id
             }
@@ -342,6 +344,24 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     func toggleSet(_ items: [Candidate]) {
         let ids = Set(items.filter(eligible).map(\.id))
         if ids.isSubset(of: checked) { checked.subtract(ids) } else { checked.formUnion(ids) }
+    }
+    func appLock(_ app: MacApp) -> String? {
+        if !app.bodyMovable { return app.protected ? "보호된 앱" : "앱을 열어 하나씩 제거하세요" }
+        return isRunning(app) ? "실행 중" : nil
+    }
+    func toggleApps(_ list: [MacApp]) {
+        let ids = Set(list.filter { appLock($0) == nil }.map(\.id))
+        if ids.isSubset(of: checkedApps) { checkedApps.subtract(ids) } else { checkedApps.formUnion(ids) }
+    }
+    func reviewApps() {
+        let chosen = apps.filter { checkedApps.contains($0.id) && appLock($0) == nil }
+        guard !moving, !chosen.isEmpty else { return }
+        let known = apps, locations = layout
+        Task {
+            let items = await Task.detached(priority: .userInitiated) { locations.bodies(of: chosen, apps: known) }.value
+            if items.isEmpty { notice = Notice(title: "옮길 앱이 없어요", detail: "선택한 앱이 이미 옮겨졌거나 바뀌었어요. 목록을 새로 고치세요.") }
+            else { review = Review(items: items) }
+        }
     }
     func reviewCask(_ app: MacApp) {
         guard !moving, let cask = app.source.cask, let stamp = Stamp(app.id) else { return }
