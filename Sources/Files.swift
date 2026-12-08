@@ -72,6 +72,7 @@ struct Layout {
     var codex: URL
     var projectRoots: [URL] = []
     var strayFinder: () -> [URL] = { [] }
+    var registeredCopies: (String) -> [URL] = { _ in [] }
     init(home: URL = userHome, roots: [URL]? = nil, temp: URL? = nil) {
         self.home = home
         brewPrefixes = home.path == userHome.path ? CaskCatalog.standard : []
@@ -90,6 +91,7 @@ struct Layout {
             projectRoots = ["Work", "Projects", "Developer", "dev", "Code", "src", "repos", "Documents/GitHub"]
                 .map { home.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
             strayFinder = { spotlightApps(home: home) }
+            registeredCopies = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
         }
     }
     func inventory() -> [MacApp] {
@@ -209,14 +211,18 @@ struct CandidateGroup: Identifiable {
     }
 }
 extension Layout {
-    /// A copy macOS knows about in a folder the inventory does not cover.
-    func unlistedCopy(of app: MacApp, known: [MacApp]) -> Bool {
-        guard home == userHome else { return false }
+    /// Copies macOS knows about in folders the inventory does not cover.
+    func unlistedCopies(of app: MacApp, known: [MacApp]) -> [URL] {
         let paths = Set((known + [app]).map { $0.url.resolvingSymlinksInPath().path })
-        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundle).contains { url in
+        return registeredCopies(app.bundle).filter { url in
             !paths.contains(url.resolvingSymlinksInPath().path) && fm.fileExists(atPath: url.path)
                 && !url.path.hasPrefix(home.path + "/.Trash/")
         }
+    }
+    /// Unlisted copies that keep the app's data. A loose one, such as a mounted installer image, does not, as with listed copies.
+    func outsideOwners(of app: MacApp, apps: [MacApp]) -> [URL] {
+        unlistedCopies(of: app, known: apps.filter { $0.bundle == app.bundle })
+            .filter { app.placement.stray || !isStrayLocation($0.path, home: home) }
     }
     func appRules(_ app: MacApp, apps: [MacApp]) -> [Rule] {
         guard !app.protected else { return [] }
@@ -229,7 +235,7 @@ extension Layout {
         let same = apps.filter { $0.bundle == app.bundle }
         let rivals = app.placement.stray ? same : same.filter { !$0.placement.stray }
         guard rivals.count <= 1 else { return list }
-        if unlistedCopy(of: app, known: same) { return list }
+        if !outsideOwners(of: app, apps: apps).isEmpty { return list }
         let lib = home.appendingPathComponent("Library")
         let id = app.bundle
         let specs: [(String, Kind)] = [("Caches/" + id, .cache), ("Logs/" + id, .log),

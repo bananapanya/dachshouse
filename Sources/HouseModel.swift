@@ -44,6 +44,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var runningPaths = Set<String>()
     @Published var appID: String?
     @Published var candidates = [Candidate]()
+    @Published var outsideOwners = [URL]()
     @Published var checked = Set<String>()
     @Published var loading = false
     @Published var inventoryBusy = false
@@ -309,20 +310,23 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         request = token
         checked.removeAll()
         candidates = []
+        outsideOwners = []
         let target = page, app = currentApp, known = apps, locations = layout
         if target == .overview || target == .trash || (target == .apps && app == nil) { loading = false; return }
         loading = true
         Task {
-            let rows: [Candidate] = await Task.detached(priority: .userInitiated) {
+            let (rows, owners): ([Candidate], [URL]) = await Task.detached(priority: .userInitiated) {
                 let rules = app.map { locations.appRules($0, apps: known) } ?? []
-                return parallelMap(rules, { $0.item() }).compactMap { $0 }.sorted {
+                let rows = parallelMap(rules, { $0.item() }).compactMap { $0 }.sorted {
                     if ($0.kind == .app) != ($1.kind == .app) { return $0.kind == .app }
                     return $0.size.bytes > $1.size.bytes
                 }
+                return (rows, app.map { locations.outsideOwners(of: $0, apps: known) } ?? [])
             }.value
             guard token == request else { return }
             loading = false
             candidates = rows
+            outsideOwners = owners
         }
     }
     func lockReason(_ item: Candidate) -> String? {

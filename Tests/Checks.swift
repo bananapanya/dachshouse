@@ -134,6 +134,17 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(both.count == 2 && copy != nil && real != nil, "Installed app and build copy are told apart")
         try expect(mixed.appRules(copy!, apps: both).map(\.kind) == [.app], "A build copy never owns the installed app's data")
         try expect(mixed.appRules(real!, apps: both).contains { $0.kind == .prefs }, "A build copy does not hide the installed app's data")
+        // Copies macOS knows about that the inventory does not list, such as a mounted installer image
+        try write("Mount/Sample.app/Contents/Info.plist", plist)
+        try fm.createDirectory(at: url("Mount/Sample.app/Contents/MacOS"), withIntermediateDirectories: true)
+        try write("Library/Shared/Sample.app/Contents/Info.plist", plist)
+        var mounted = l
+        mounted.registeredCopies = { _ in [url("Mount/Sample.app"), url("Apps/Tools/Sample.app")] }
+        try expect(mounted.appRules(app, apps: apps).contains { $0.kind == .prefs }, "A loose unlisted copy does not hide the installed app's data")
+        try expect(mounted.clearPermissions(of: app, apps: apps, using: recorder).contains("사본") && resets == [appID], "A loose unlisted copy keeps permissions")
+        var hidden = l
+        hidden.registeredCopies = { _ in [url("Library/Shared/Sample.app"), url("Gone/Sample.app")] }
+        try expect(hidden.appRules(app, apps: apps).map(\.kind) == [.app] && hidden.outsideOwners(of: app, apps: apps) == [url("Library/Shared/Sample.app")], "An installed unlisted copy keeps the data")
         try expect(isStrayLocation(url("Work/proj/build/Sample.app").path, home: base) && !isStrayLocation(url("Work/node_modules/x/Sample.app").path, home: base), "Stray locations")
         try expect(Placement.of(url("Apps/Claude.app"), bundle: "com.google.Chrome.app.abc", stray: false, home: base) == .web, "Web shortcut")
         // Login items, leftovers

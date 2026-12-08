@@ -207,7 +207,7 @@ extension Layout {
     func clearPermissions(of app: MacApp, apps: [MacApp], using reset: PermissionReset) -> String {
         guard !app.protected, PermissionReset.arguments(app.bundle) != nil else { return app.name + "의 권한은 초기화할 수 없어 남겼어요." }
         let same = apps.filter { $0.bundle.lowercased() == app.bundle.lowercased() }
-        guard !same.contains(where: { $0.id != app.id }), !unlistedCopy(of: app, known: same) else {
+        guard !same.contains(where: { $0.id != app.id }), unlistedCopies(of: app, known: same).isEmpty else {
             return "같은 앱의 사본이 있어 " + app.name + "의 권한은 남겼어요."
         }
         do { try reset.execute(app.bundle); return app.name + "의 권한을 초기화했어요." }
