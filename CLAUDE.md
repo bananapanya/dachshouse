@@ -11,7 +11,7 @@
 open build/DachsHouse.app
 ./test.sh                  # 전체 검사. 성공하면 PASS 한 줄
 ./test.sh --audit          # 위 검사 + 현재 Mac의 앱·AI 파일 수 집계 (읽기 전용)
-bash release.sh            # 배포본. Apple에 공증을 요청하고 build/release/site에 올릴 파일을 만든다
+bash release.sh            # 배포본. Apple에 공증을 요청하고 build/release/files에 올릴 파일을 만든다
 ```
 
 - Xcode 프로젝트도 Package.swift도 없다. `build.sh`는 `Sources/*.swift`를 모두 컴파일한다.
@@ -67,10 +67,10 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 ## 배포
 
 1. `Resources/Info.plist`의 `CFBundleShortVersionString`과 `CFBundleVersion`을 올린다. `CFBundleVersion`이 그대로면 설치된 앱이 새 버전을 알아채지 못한다.
-2. `bash release.sh`를 실행한다. 웹에는 올리지 않는다.
-3. `build/release/site`의 zip과 `appcast.xml`을 `https://bananapanya.com/apps/dachshouse/`에 올린다. **zip을 먼저 올린다.** `appcast.xml`이 올라가는 순간 설치된 앱이 업데이트를 받기 시작한다.
+2. 커밋하지 않은 변경이 없는지 확인하고 `bash release.sh`를 실행한다. 공개하지는 않는다.
+3. `release.sh`가 끝에 보여 주는 `gh release create` 명령으로 zip과 `appcast.xml`을 한 릴리스에 올린다. **공개하는 순간 설치된 앱이 업데이트를 받기 시작한다.** 사이트의 다운로드 페이지는 하루에 한 번 새 버전을 읽어 간다.
 
-- 주소(`SUFeedURL`)는 설치된 앱 안에 들어 있다. 옮기면 이전 버전이 업데이트를 못 찾는다.
+- 업데이트 주소(`SUFeedURL`)는 사이트의 `public/_redirects`를 거쳐 최신 GitHub 릴리스의 `appcast.xml`로 간다. 이 주소는 설치된 앱 안에 들어 있다. 옮기면 이전 버전이 업데이트를 못 찾는다.
 - 공증은 키체인의 notarytool 프로필 `dachsniff`를 쓴다(`NOTARY_PROFILE`로 바꾼다). 업데이트 서명 키는 로그인 키체인의 Sparkle 항목 `bananapanya`다. 둘 다 레포에 두지 않는다.
 - Sparkle은 `release.sh`에 버전과 체크섬을 고정해 두고 내려받는다. `build/`에만 둔다.
 

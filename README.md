@@ -50,7 +50,9 @@ DachsHouse는 맥의 저장 공간을 살펴보고 안 쓰는 앱, 빌드 캐시
 
 ## 설치
 
-지금은 소스에서 직접 빌드합니다. macOS 14 이상과 Xcode Command Line Tools가 필요합니다. 외부 패키지는 내려받지 않습니다.
+**[bananapanya.com에서 내려받기](https://bananapanya.com/apps/dachshouse/)**. 압축을 풀고 DachsHouse를 응용 프로그램 폴더로 옮긴 뒤 여세요. macOS 14 이상에서 쓸 수 있고, 새 버전이 나오면 앱이 알려 줍니다.
+
+소스에서 직접 빌드할 수도 있습니다. Xcode Command Line Tools가 필요하고 외부 패키지는 내려받지 않습니다. 이렇게 만든 앱은 자동으로 업데이트되지 않습니다.
 
 ```sh
 xcode-select --install   # 이미 설치했다면 건너뜁니다

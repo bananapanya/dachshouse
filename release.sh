@@ -1,5 +1,6 @@
 #!/bin/bash
-# Makes the two files to put at bananapanya.com: the notarized app and the update feed.
+# Makes the two files of a GitHub release: the notarized app and the update feed.
+# bananapanya.com/apps/dachshouse/appcast.xml redirects to the feed of the latest release.
 # Sends the app to Apple for notarization. Publishes nothing.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,7 +16,8 @@ number="$(plist CFBundleVersion)"
 feed="$(plist SUFeedURL)"
 sparkle="$PWD/build/sparkle-$sparkle_version"
 out="$PWD/build/release"
-site="$out/site"
+files="$out/files"
+downloads="https://github.com/bananapanya/dachshouse/releases/download/v$version/"
 mkdir -p build
 
 identities="$(security find-identity -v -p codesigning)"
@@ -43,7 +45,7 @@ fi
     || fail "키체인의 업데이트 서명 키가 Info.plist의 SUPublicEDKey와 다릅니다."
 
 rm -rf "$out"
-mkdir -p "$site"
+mkdir -p "$files"
 OUT="$out" ARCHS="arm64 x86_64" SPARKLE="$sparkle" TIMESTAMP=--timestamp ./build.sh
 
 echo "Apple 공증을 기다리는 중입니다. 보통 몇 분 걸립니다."
@@ -56,8 +58,9 @@ xcrun stapler staple -q "$out/DachsHouse.app"
 spctl --assess --type execute "$out/DachsHouse.app"
 
 # The stapled app has to be zipped again: the copy sent to Apple has no ticket.
-ditto -c -k --keepParent "$out/DachsHouse.app" "$site/DachsHouse-$version.zip"
-"$sparkle/bin/generate_appcast" --account "$key_account" --download-url-prefix "${feed%/*}/" --link "${feed%/*}/" "$site"
-grep -q "sparkle:edSignature" "$site/appcast.xml" || fail "업데이트 파일에 서명되지 않았습니다."
-echo "완료: $site"
-ls -lh "$site"
+ditto -c -k --keepParent "$out/DachsHouse.app" "$files/DachsHouse-$version.zip"
+"$sparkle/bin/generate_appcast" --account "$key_account" --download-url-prefix "$downloads" --link "${feed%/*}/" "$files"
+grep -q "sparkle:edSignature" "$files/appcast.xml" || fail "업데이트 파일에 서명되지 않았습니다."
+echo "완료: $files"
+ls -lh "$files"
+echo "공개하려면: gh release create v$version \"$files\"/* --title \"DachsHouse $version\""
