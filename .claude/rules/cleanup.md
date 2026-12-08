@@ -7,6 +7,7 @@ paths:
   - "Sources/InstallSource.swift"
   - "Sources/CaskRemoval.swift"
   - "Sources/TrashBin.swift"
+  - "Sources/Permissions.swift"
   - "Sources/HouseModel.swift"
   - "Sources/Measure.*"
   - "Tests/**"
@@ -18,7 +19,7 @@ paths:
 
 ## 반드시 지킬 것
 
-1. **직접 삭제하지 않는다.** 사용자 파일은 `fm.trashItem`으로만 옮긴다. 예외는 사용자가 확인한 `brew uninstall`과 Finder의 휴지통 비우기 둘뿐이다.
+1. **직접 삭제하지 않는다.** 사용자 파일은 `fm.trashItem`으로만 옮긴다. 예외는 사용자가 확인한 `brew uninstall`과 Finder의 휴지통 비우기 둘뿐이다. (앱 권한 초기화도 되돌릴 수 없지만 파일은 아니다. 아래 "권한" 참고.)
 2. **화면에서 넘어온 경로를 믿지 않는다.** `moveToTrash`는 이동 직전에 규칙을 새로 만들어 그 경로가 여전히 대상인지 확인한다. 새 `Origin`을 만들면 이 `switch`에도 넣는다.
 3. **검사 후 바뀐 파일은 건너뛴다.** `Stamp`(장치, inode, 수정 시각, 종류)가 검사 때와 같아야 한다.
 4. **심볼릭 링크를 따라가지 않는다.** `Stamp`는 `lstat`, 크기 측정은 `FTS_PHYSICAL | FTS_XDEV`, 대상 경로는 `physical()`을 통과해야 한다.
@@ -76,6 +77,16 @@ Cask의 제거 작업이 `quit`·`login_item`뿐이면 앱이 직접 실행하�
 - 설치됐거나 실행 중인 앱과 번들 ID가 이어지면 제외한다.
 - 캐시·로그가 아닌 데이터는 같은 제작사의 앱이 하나라도 남아 있으면 제외한다. 캐시·로그는 보여 주되 주의 문구를 붙인다.
 - 제작사 이름으로 된 캐시 폴더는 100MB 이상만 보여 준다.
+
+## 권한 (`Permissions.swift`)
+
+- 권한 DB(`TCC.db`)는 **읽기만 한다.** 지우기는 `tccutil reset All <번들 ID>`로만 한다.
+- 번들 ID가 빠진 `tccutil reset`은 Mac의 모든 앱 권한을 지운다. ID는 반드시 `PermissionReset.arguments`를 통과시킨다.
+- `tccutil`은 macOS가 앱을 찾을 수 있는 ID만 받는다. 앱을 지울 때는 **본체를 옮기기 전에** 실행하고, 이미 지운 앱은 같은 ID의 빈 앱을 잠깐 등록한다(`withStandIn`).
+- `tccutil`은 지운 것이 없어도 성공을 돌려준다. DB를 다시 읽어 사라진 것만 지웠다고 말한다.
+- 권한은 번들 ID에 붙는다. 사본이 하나라도 있으면 초기화하지 않는다.
+- 경로로 된 항목은 `tccutil`로 지울 수 없어 시스템 설정을 열어 준다. `/Volumes/`는 연결이 끊긴 디스크일 수 있어 제외한다.
+- 앱 없이 권한을 쓰는 서비스와 시스템 확장의 ID는 설치된 것으로 본다(`serviceNames`).
 
 ## 검사
 

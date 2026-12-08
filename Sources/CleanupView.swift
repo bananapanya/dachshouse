@@ -146,11 +146,12 @@ struct AppsView: View {
 
 struct CleanupPage: View {
     @ObservedObject var model: HouseModel
+    private var permissions: Bool { model.page == .remains && model.remainsTab == .permissions }
     var subtitle: String {
         switch model.page {
         case .dev: return "프로젝트 빌드 결과와 개발 도구 캐시입니다. 다시 빌드하거나 내려받으면 생깁니다."
         case .agents: return "Claude와 Codex가 보관한 파일입니다."
-        default: return "지워진 앱이 남긴 것으로 보이는 파일입니다."
+        default: return permissions ? "지워진 앱에 허용했던 권한입니다." : "지워진 앱이 남긴 것으로 보이는 파일입니다."
         }
     }
     var body: some View {
@@ -161,9 +162,9 @@ struct CleanupPage: View {
                 if model.page == .dev {
                     Button { model.pickFolder(projectRoot: true) } label: { Label("프로젝트 폴더 추가", systemImage: "folder.badge.plus") }.buttonStyle(ActionStyle())
                 }
-                if let date = model.scannedAt[model.page] { Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
-                Button { model.reloadCandidates() } label: { Label("다시 검사", systemImage: "arrow.clockwise") }
-                    .buttonStyle(ActionStyle()).disabled(model.loading)
+                if !permissions, let date = model.scannedAt[model.page] { Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
+                Button { if permissions { model.refreshPermissions() } else { model.reloadCandidates() } } label: { Label("다시 검사", systemImage: "arrow.clockwise") }
+                    .buttonStyle(ActionStyle()).disabled(permissions ? model.permissionsBusy || model.moving : model.loading)
             }
             if model.page != .remains {
                 HStack(spacing: 10) {
@@ -176,7 +177,13 @@ struct CleanupPage: View {
                     }
                 }
             }
-            RowsPanel(model: model, mode: model.page).padding(14).panelStyle()
+            if model.page == .remains {
+                Picker("남은 것", selection: $model.remainsTab) {
+                    ForEach(RemainsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
+            if permissions { PermissionsPanel(model: model).padding(14).panelStyle() }
+            else { RowsPanel(model: model, mode: model.page).padding(14).panelStyle() }
         }.padding(24)
     }
 }
@@ -372,6 +379,7 @@ struct RowsPanel: View {
 struct ReviewSheet: View {
     let review: Review
     @ObservedObject var model: HouseModel
+    @HouseState private var clearPermissions = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageTitle(title: "휴지통으로 이동", subtitle: "선택한 \(review.items.count)개 항목 · " + diskText(review.items.reduce(0) { $0 + $1.size.bytes }))
@@ -389,9 +397,12 @@ struct ReviewSheet: View {
                     }
                 }
             }
+            if let body = review.items.first(where: { $0.kind == .app }), let app = model.resettable(model.apps.first { $0.id == body.id }) {
+                PermissionToggle(app: app, on: $clearPermissions)
+            }
             Text("공간은 휴지통을 비우면 반환됩니다.").foregroundStyle(.secondary).font(.caption)
             HStack { Spacer(); Button("취소") { model.review = nil }.keyboardShortcut(.cancelAction)
-                Button("휴지통으로 이동") { model.submit(review.items) }.buttonStyle(ActionStyle(primary: true)) }
-        }.padding(22).frame(width: 600, height: 420)
+                Button("휴지통으로 이동") { model.submit(review.items, clearPermissions: clearPermissions) }.buttonStyle(ActionStyle(primary: true)) }
+        }.padding(22).frame(width: 600, height: 440)
     }
 }

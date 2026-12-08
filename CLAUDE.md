@@ -31,9 +31,10 @@ open build/DachsHouse.app
 | `CaskRemoval.swift` | `brew uninstall` 실행(직접 또는 터미널) |
 | `Disk.swift` | 용량 이력 저장, **휴지통 이동과 직전 재확인(`moveToTrash`)** |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
+| `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
 | `Content.swift` | 사이드바, 화면 전환, 시트 |
-| `Overview` · `CleanupView` · `TrashView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
+| `Overview` · `CleanupView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
 
 데이터 흐름:
 

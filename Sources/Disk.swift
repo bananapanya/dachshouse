@@ -79,9 +79,11 @@ struct DiskHistory: Codable {
 struct TrashReport {
     var moved: [String] = []
     var failed: [String] = []
+    var notes: [String] = []
 }
 extension Layout {
-    func moveToTrash(_ selected: [Candidate], move: (URL) throws -> Void = { url in
+    /// Permissions are reset only when `permissions` is given, and only for an app that passed every check.
+    func moveToTrash(_ selected: [Candidate], permissions: PermissionReset? = nil, move: (URL) throws -> Void = { url in
         try fm.trashItem(at: url, resultingItemURL: nil)
     }) -> TrashReport {
         var report = TrashReport()
@@ -119,6 +121,10 @@ extension Layout {
                 if let reason = current.recentUse { fail(reason); continue }
                 if openPaths.contains(path) {
                     fail("현재 사용 중인 기록"); continue
+                }
+                // tccutil needs the app in place, so this has to come before the move.
+                if item.kind == .app, let permissions, let app = apps.first(where: { $0.id == path }) {
+                    report.notes.append(clearPermissions(of: app, apps: apps, using: permissions))
                 }
                 do { try move(item.url); report.moved.append(path) }
                 catch { fail(error.localizedDescription) }

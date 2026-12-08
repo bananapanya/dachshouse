@@ -209,6 +209,15 @@ struct CandidateGroup: Identifiable {
     }
 }
 extension Layout {
+    /// A copy macOS knows about in a folder the inventory does not cover.
+    func unlistedCopy(of app: MacApp, known: [MacApp]) -> Bool {
+        guard home == userHome else { return false }
+        let paths = Set((known + [app]).map { $0.url.resolvingSymlinksInPath().path })
+        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundle).contains { url in
+            !paths.contains(url.resolvingSymlinksInPath().path) && fm.fileExists(atPath: url.path)
+                && !url.path.hasPrefix(home.path + "/.Trash/")
+        }
+    }
     func appRules(_ app: MacApp, apps: [MacApp]) -> [Rule] {
         guard !app.protected else { return [] }
         func rule(_ url: URL, _ title: String, _ kind: Kind) -> Rule {
@@ -220,14 +229,7 @@ extension Layout {
         let same = apps.filter { $0.bundle == app.bundle }
         let rivals = app.placement.stray ? same : same.filter { !$0.placement.stray }
         guard rivals.count <= 1 else { return list }
-        if home == userHome {
-            let known = Set(same.map { $0.url.resolvingSymlinksInPath().path } + [app.url.resolvingSymlinksInPath().path])
-            let other = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundle).contains { url in
-                !known.contains(url.resolvingSymlinksInPath().path) && fm.fileExists(atPath: url.path)
-                    && !url.path.hasPrefix(home.path + "/.Trash/")
-            }
-            if other { return list }
-        }
+        if unlistedCopy(of: app, known: same) { return list }
         let lib = home.appendingPathComponent("Library")
         let id = app.bundle
         let specs: [(String, Kind)] = [("Caches/" + id, .cache), ("Logs/" + id, .log),

@@ -46,6 +46,7 @@ struct Content: View {
         }
         .tint(Ink.accent)
         .sheet(item: $model.caskReview) { CaskSheet(plan: $0, model: model) }
+        .sheet(isPresented: $model.confirmPermissions) { PermissionSheet(model: model) }
         .sheet(isPresented: $model.confirmEmpty) { EmptyTrashSheet(model: model) }
         .sheet(item: $model.review) { ReviewSheet(review: $0, model: model) }
         .sheet(isPresented: Binding(get: { model.openFolder != nil }, set: { if !$0 { model.openFolder = nil } })) {

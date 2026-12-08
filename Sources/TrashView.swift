@@ -35,16 +35,7 @@ struct TrashView: View {
         case .unknown: SniffingProgress(text: "휴지통을 살펴보는 중…")
         case .failed(let message): EmptyBlock(icon: "exclamationmark.triangle", title: "휴지통을 읽지 못했어요", message: message)
         case .denied:
-            VStack(spacing: 4) {
-                EmptyBlock(icon: "lock", title: "휴지통을 보려면 권한이 필요해요",
-                           message: "시스템 설정의 ‘전체 디스크 접근 권한’에서 DachsHouse를 켜고 앱을 다시 실행하세요.\n목록에 없으면 + 버튼으로 추가하면 됩니다. 비우기는 이 권한 없이도 할 수 있어요.", pose: .peek)
-                HStack {
-                    Button("시스템 설정 열기") {
-                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
-                    }.buttonStyle(ActionStyle(primary: true))
-                    Button("앱 위치 보기") { reveal(Bundle.main.bundleURL) }.buttonStyle(ActionStyle())
-                }
-            }
+            DiskAccessBlock(title: "휴지통을 보려면 권한이 필요해요", note: " 비우기는 이 권한 없이도 할 수 있어요.")
         case .ready(let items) where items.isEmpty:
             EmptyBlock(icon: "trash", title: "휴지통이 비어 있어요", message: "정리한 파일이 여기에 모입니다.", pose: .stretch)
         case .ready(let items):

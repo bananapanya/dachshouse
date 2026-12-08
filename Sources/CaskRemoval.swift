@@ -68,8 +68,19 @@ enum CaskRunner {
 }
 
 extension Layout {
-    func removeCask(_ plan: CaskReview, execute: (Cask) async throws -> Void = CaskRunner.execute) async throws -> TrashReport {
+    func removeCask(_ plan: CaskReview, permissions: PermissionReset? = nil,
+                    execute: (Cask) async throws -> Void = CaskRunner.execute) async throws -> TrashReport {
         let cask = try confirmedCask(for: plan.app, stamp: plan.stamp)
+        guard let permissions else { return try await finishRemoval(plan, cask, execute) }
+        // tccutil needs the app in place, so this has to come before brew.
+        let note = clearPermissions(of: plan.app, apps: inventory(), using: permissions)
+        do {
+            var result = try await finishRemoval(plan, cask, execute)
+            result.notes.append(note)
+            return result
+        } catch { throw HouseError(error.localizedDescription + "\n\n" + note) }
+    }
+    private func finishRemoval(_ plan: CaskReview, _ cask: Cask, _ execute: (Cask) async throws -> Void) async throws -> TrashReport {
         try await execute(cask)
         if fm.fileExists(atPath: plan.app.id) {
             throw HouseError("Homebrew 명령이 끝났지만 앱 경로에 본체가 남아 있습니다. 재검사 후 설치 상태를 확인하세요.")

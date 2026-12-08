@@ -16,6 +16,7 @@ enum Page: String, CaseIterable, Identifiable {
         }
     }
 }
+enum RemainsTab: String, CaseIterable { case files = "파일", permissions = "권한" }
 struct Review: Identifiable { let id = UUID(); let items: [Candidate] }
 struct Notice: Identifiable { let id = UUID(); let title: String; let detail: String; var trashed = false }
 
@@ -51,6 +52,11 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var trashBusy = false
     @Published var emptying = false
     @Published var confirmEmpty = false
+    @Published var remainsTab = RemainsTab.files
+    @Published var permissions = PermissionState.unknown
+    @Published var permissionsBusy = false
+    @Published var checkedPermissions = Set<String>()
+    @Published var confirmPermissions = false
     @Published var caskReview: CaskReview?
     @Published var review: Review?
     @Published var notice: Notice?
@@ -239,6 +245,33 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             }
         }
     }
+    func refreshPermissions() {
+        guard !permissionsBusy, !moving else { return }
+        permissionsBusy = true
+        checkedPermissions.removeAll()
+        permissions = .unknown
+        let locations = layout
+        Task {
+            permissions = await Task.detached(priority: .userInitiated) { locations.stalePermissions(apps: locations.inventory()) }.value
+            permissionsBusy = false
+        }
+    }
+    func clearPermissions(_ clients: [String]) {
+        guard !moving, !permissionsBusy, !clients.isEmpty else { return }
+        confirmPermissions = false
+        moving = true
+        permissionsBusy = true
+        let locations = layout
+        Task {
+            let report = await Task.detached(priority: .userInitiated) { locations.clearStalePermissions(clients) }.value
+            moving = false
+            permissionsBusy = false
+            checkedPermissions.removeAll()
+            permissions = report.state
+            notice = Notice(title: "앱 \(report.cleared.count)개의 권한을 지웠어요",
+                            detail: report.failed.isEmpty ? "권한 기록에서 사라진 것까지 확인했어요." : "지우지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"))
+        }
+    }
     func discover(remeasure: Bool = true) {
         inventoryJob?.cancel()
         let locations = layout
@@ -308,38 +341,44 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         let extras = selected.filter { $0.origin == .app(app.id) && $0.kind != .app }
         caskReview = CaskReview(app: app, stamp: stamp, affectedApps: affected, extras: extras)
     }
-    func uninstall(_ plan: CaskReview) {
+    /// The app being removed, when nothing else would lose its permissions.
+    func resettable(_ app: MacApp?) -> MacApp? {
+        guard let app, PermissionReset.arguments(app.bundle) != nil, copies(of: app).isEmpty else { return nil }
+        return app
+    }
+    func uninstall(_ plan: CaskReview, clearPermissions: Bool = false) {
         guard !moving else { return }
         caskReview = nil
         moving = true
         let locations = layout
         Task {
             do {
-                let result = try await Task.detached(priority: .userInitiated) { try await locations.removeCask(plan) }.value
+                let result = try await Task.detached(priority: .userInitiated) { try await locations.removeCask(plan, permissions: clearPermissions ? .live : nil) }.value
                 let details = "Cask 제거 완료. 추가로 휴지통에 옮긴 파일 " + String(result.moved.count) + "개."
-                notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
+                notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.notes + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
             moving = false
             cache[.remains] = nil
+            permissions = .unknown
             staleTrash()
             discover(remeasure: false)
             tick()
         }
     }
-    func submit(_ items: [Candidate]) {
+    func submit(_ items: [Candidate], clearPermissions: Bool = false) {
         guard !moving, !items.isEmpty else { return }
         review = nil
         moving = true
         let locations = layout
         Task {
-            let report = await Task.detached(priority: .userInitiated) { locations.moveToTrash(items) }.value
+            let report = await Task.detached(priority: .userInitiated) { locations.moveToTrash(items, permissions: clearPermissions ? .live : nil) }.value
             moving = false
             notice = Notice(title: "휴지통으로 \(report.moved.count)개 이동",
-                            detail: report.failed.isEmpty ? "휴지통을 비워야 저장 공간이 늘어납니다. 비우기 전에는 되돌릴 수 있어요."
-                                : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"),
+                            detail: report.notes.map { $0 + "\n" }.joined() + (report.failed.isEmpty ? "휴지통을 비워야 저장 공간이 늘어납니다. 비우기 전에는 되돌릴 수 있어요."
+                                : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")),
                             trashed: !report.moved.isEmpty)
             forget(report.moved)
-            if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil }
+            if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil; permissions = .unknown }
             if page == .apps { discover(remeasure: false) }
             tick()
         }

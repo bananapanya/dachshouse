@@ -108,6 +108,7 @@ struct PlacementInfo: View {
 struct CaskSheet: View {
     let plan: CaskReview
     @ObservedObject var model: HouseModel
+    @HouseState private var clearPermissions = false
     var body: some View {
         if let c = plan.app.source.cask {
             VStack(alignment: .leading, spacing: 14) {
@@ -128,11 +129,12 @@ struct CaskSheet: View {
                         ForEach(plan.extras) { Text(shortPath($0.url)).font(.caption).textSelection(.enabled) }
                     }.frame(maxWidth: .infinity, alignment: .leading) }
                 } else { Text("관련 파일은 앱 상세 화면에서 선택할 수 있습니다.").font(.caption).foregroundStyle(.secondary) }
+                if let app = model.resettable(plan.app) { PermissionToggle(app: app, on: $clearPermissions) }
                 Spacer(minLength: 0)
                 HStack { Spacer(); Button("취소") { model.caskReview = nil }.keyboardShortcut(.cancelAction)
-                    Button(c.attention ? "터미널에서 제거" : "Homebrew로 제거") { model.uninstall(plan) }
+                    Button(c.attention ? "터미널에서 제거" : "Homebrew로 제거") { model.uninstall(plan, clearPermissions: clearPermissions) }
                         .buttonStyle(ActionStyle(primary: true)) }
-            }.padding(24).frame(width: 620, height: 450)
+            }.padding(24).frame(width: 620, height: 500)
         }
     }
 }

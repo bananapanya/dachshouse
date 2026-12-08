@@ -5,6 +5,7 @@ paths:
   - "Sources/Overview.swift"
   - "Sources/CleanupView.swift"
   - "Sources/TrashView.swift"
+  - "Sources/PermissionsView.swift"
   - "Sources/SourceViews.swift"
   - "Sources/Theme.swift"
 ---
@@ -38,7 +39,7 @@ paths:
 
 ## 확인 창
 
-- 휴지통 이동은 `ReviewSheet`, Homebrew 제거는 `CaskSheet`, 비우기는 `EmptyTrashSheet`를 거친다. 건너뛰는 길을 만들지 않는다.
+- 휴지통 이동은 `ReviewSheet`, Homebrew 제거는 `CaskSheet`, 비우기는 `EmptyTrashSheet`, 권한 지우기는 `PermissionSheet`를 거친다. 건너뛰는 길을 만들지 않는다.
 - 되돌릴 수 없는 버튼에 `.defaultAction`을 주지 않는다. 비우기 창에서 Return은 취소다.
 
 ## 화면을 추가할 때

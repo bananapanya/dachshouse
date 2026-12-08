@@ -33,6 +33,59 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(l.appRules(app, apps: [app, app]).count == 1, "Shared profile protection")
         let failed = l.moveToTrash(found) { _ in throw TestFailure(message: "Injected rejection") }
         try expect(failed.failed.count == found.count && failed.moved.isEmpty, "Failed app removal preserves its data")
+        // Permissions of an app being removed
+        var resets = [String]()
+        let recorder = PermissionReset { resets.append($0) }
+        let body = found.filter { $0.kind == .app }
+        _ = l.moveToTrash(body) { _ in }
+        try expect(resets.isEmpty, "Permissions stay unless asked")
+        let cleared = l.moveToTrash(body, permissions: recorder) { _ in try expect(resets == [appID], "Reset while the app is still in place") }
+        try expect(resets == [appID] && cleared.moved.count == 1 && cleared.notes.first?.contains("초기화했어요") == true, "Reset permissions along with the app")
+        _ = l.moveToTrash(found.filter { $0.kind != .app }, permissions: recorder) { _ in }
+        var outdated = body[0]
+        outdated.stamp.inode += 1
+        _ = l.moveToTrash([outdated], permissions: recorder) { _ in }
+        try expect(resets == [appID], "Cleaning data alone or a changed app leaves permissions")
+        var twin = l
+        try write("Elsewhere/Sample.app/Contents/Info.plist", plist)
+        twin.strayFinder = { [url("Elsewhere/Sample.app")] }
+        let shared = twin.moveToTrash(body, permissions: recorder) { _ in }
+        try expect(resets == [appID] && shared.notes.first?.contains("사본") == true, "Another copy keeps its permissions")
+        let broken = l.moveToTrash(body, permissions: PermissionReset { _ in throw HouseError("거절") }) { _ in }
+        try expect(broken.moved.count == 1 && broken.notes.first?.contains("거절") == true, "A failed reset is reported and does not block removal")
+        for bad in ["", " ", "-x.y", "All", "a b.c", "com.example.app\n", "com.apple.Terminal", applicationID] {
+            try expect(PermissionReset.arguments(bad) == nil, "Never pass \(bad) to tccutil")
+        }
+        try expect(PermissionReset.arguments("com.example.App-1")! == ["reset", "All", "com.example.App-1"], "Reset one app only")
+        // Permissions of apps that are gone
+        let store = l.permissionStores[0]
+        if case .failed = l.stalePermissions(apps: apps) {} else { throw TestFailure(message: "A missing record is not an empty one") }
+        func sql(_ text: String) throws {
+            try fm.createDirectory(at: store.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let result = try runCommand(URL(fileURLWithPath: "/usr/bin/sqlite3"), [store.path, text])
+            try expect(result.code == 0, "Fixture database: " + String(decoding: result.data, as: UTF8.self))
+        }
+        let lost = "net.lostvendor.Tool"
+        try sql("CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, auth_value INTEGER)")
+        for (service, client, type) in [("Accessibility", lost, 0), ("PostEvent", lost, 0), ("Camera", lost, 0), ("Camera", appID, 0), ("Camera", appID + ".Helper", 0),
+                                        ("Microphone", "org.dachshouse.sibling", 0), ("Camera", "com.apple.gone", 0), ("Ubiquity", "net.onlycloud.app", 0),
+                                        ("SystemPolicyAllFiles", url("gone/tool").path, 1), ("SystemPolicyAllFiles", "/bin/ls", 1), ("SystemPolicyAllFiles", "/Volumes/Unplugged/tool", 1)] {
+            try sql("INSERT INTO access VALUES ('kTCCService\(service)', '\(client)', \(type), 2)")
+        }
+        let stale = l.stalePermissions(apps: apps).items
+        try expect(Set(stale.map(\.client)) == [lost, "org.dachshouse.sibling", url("gone/tool").path], "Only permissions of missing apps and files are listed")
+        try expect(stale.first { $0.client == lost }!.panes.map(\.label) == ["손쉬운 사용", "카메라"], "One entry per System Settings page")
+        try expect(stale.first { $0.client == lost }!.caution == nil && stale.first { $0.client == "org.dachshouse.sibling" }!.caution != nil, "Flag permissions whose vendor still has an app")
+        var asked = [String]()
+        let idle = l.clearStalePermissions([lost, appID, url("gone/tool").path]) { asked.append($0) }
+        try expect(asked == [lost] && idle.cleared.isEmpty && idle.failed.count == 3, "Refuse apps that exist and bare paths; do not claim what is still recorded")
+        let swept = l.clearStalePermissions([lost]) { try sql("DELETE FROM access WHERE client = '\($0)'") }
+        try expect(swept.cleared == [lost] && swept.failed.isEmpty && !swept.state.items.contains { $0.client == lost }, "Clear a missing app's permissions")
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: store.path)
+        if case .denied = l.stalePermissions(apps: apps) {} else { throw TestFailure(message: "Missing access is reported as such") }
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.path)
+        try Data("not a database, only text that is long enough".utf8).write(to: store)
+        if case .failed = l.stalePermissions(apps: apps) {} else { throw TestFailure(message: "A broken record is reported as such") }
         let a = UUID().uuidString.lowercased()
         try write(".claude/projects/example/" + a + ".jsonl")
         try write(".claude/projects/example/" + a + "/subagents/agent-demo.jsonl")
@@ -176,6 +229,13 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let plan = CaskReview(app: managedApp, stamp: oldStamp, affectedApps: [app.name], extras: [])
         let skipDirect = managed.moveToTrash(found.filter { $0.kind == .app }) { _ in throw HouseError("unexpected") }
         try expect(skipDirect.failed.count == 1 && skipDirect.moved.isEmpty, "An app newly managed by Homebrew cannot follow a stale direct-removal plan")
+        do {
+            _ = try await managed.removeCask(plan, permissions: recorder) { _ in throw HouseError("중단") }
+            throw TestFailure(message: "A failed cask removal was reported as done")
+        } catch let error as HouseError {
+            try expect(resets == [appID, appID] && error.message.contains("중단") && error.message.contains("초기화했어요"), "A failed cask removal says permissions were reset")
+        }
+        resets = []
         _ = try await managed.removeCask(plan) { cask in
             let ordinary = Cask(token: cask.token, prefix: cask.prefix, attention: false, actions: [])
             try await CaskRunner.execute(ordinary)
@@ -216,7 +276,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             model.forget([built.id])
             try expect(model.candidates.isEmpty && model.checked.isEmpty, "Moved files leave the list without a rescan")
         }
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence.")
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()
