@@ -256,6 +256,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             permissionsBusy = false
         }
     }
+    func togglePermissions() {
+        let ids = Set(permissions.items.filter(\.bulk).map(\.id))
+        if ids.isSubset(of: checkedPermissions) { checkedPermissions.removeAll() } else { checkedPermissions.formUnion(ids) }
+    }
     func clearPermissions(_ clients: [String]) {
         guard !moving, !permissionsBusy, !clients.isEmpty else { return }
         confirmPermissions = false

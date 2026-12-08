@@ -266,6 +266,17 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
                 try expect(HouseModel(preferences: defaults).appearance == mode, "Restore selected appearance on launch")
             }
         }
+        try await MainActor.run {
+            let model = HouseModel(preferences: UserDefaults(suiteName: "DachsHouse.ThemeChecks")!)
+            func entry(_ id: String, path: Bool = false, caution: String? = nil) -> StalePermission { .init(client: id, isPath: path, panes: [], caution: caution) }
+            model.permissions = .ready([entry("a.b.one"), entry("a.b.two"), entry("a.b.doubt", caution: "?"), entry("/gone", path: true)], partial: false)
+            model.checkedPermissions = ["a.b.one"]
+            model.togglePermissions()
+            try expect(model.checkedPermissions == ["a.b.one", "a.b.two"], "Selecting all skips doubtful entries and bare paths")
+            model.checkedPermissions.insert("a.b.doubt")
+            model.togglePermissions()
+            try expect(model.checkedPermissions.isEmpty, "Selecting all again clears the selection")
+        }
         // Switching pages must not start the heavy scan or drop what is listed.
         try await MainActor.run {
             let model = HouseModel(preferences: UserDefaults(suiteName: "DachsHouse.ThemeChecks")!)

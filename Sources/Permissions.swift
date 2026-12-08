@@ -35,6 +35,8 @@ struct StalePermission: Identifiable {
     let panes: [PrivacyPane]
     let caution: String?
     var id: String { client }
+    /// Doubtful ones have to be picked one by one.
+    var bulk: Bool { !isPath && caution == nil }
 }
 enum PermissionState {
     case unknown, denied, failed(String), ready([StalePermission], partial: Bool)

@@ -27,6 +27,15 @@ struct PermissionsPanel: View {
             if case .ready(_, true) = model.permissions {
                 Label("권한 기록 일부를 찾지 못해 빠진 항목이 있을 수 있어요.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Ink.clay)
             }
+            let items = model.permissions.items
+            if !items.isEmpty && !model.permissionsBusy {
+                HStack {
+                    Text("\(items.count)개 항목").font(.caption.bold()).foregroundStyle(.secondary)
+                    Spacer()
+                    Button(items.contains { !$0.isPath && $0.caution != nil } ? "주의 항목 빼고 모두 선택/해제" : "모두 선택/해제") { model.togglePermissions() }
+                        .font(.caption).disabled(model.moving || !items.contains(where: \.bulk))
+                }
+            }
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
