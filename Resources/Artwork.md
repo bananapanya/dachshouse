@@ -8,6 +8,8 @@ A premium editorial brand illustration for a Mac disk utility called DachsHouse.
 
 ## Dock 아이콘
 
+크림색 둥근 사각형은 원화의 일부입니다. macOS가 바깥에 회색 타일을 덧붙이지 않도록 1024×1024 투명 캔버스 가운데에 824×824 크기로 배치합니다. ICNS에 넣을 때는 이 캔버스 전체를 크기별로 축소합니다.
+
 Using the reference mascot and its walnut house, design a finished 1:1 square macOS icon for DachsHouse, transparent outside a rounded-square warm ivory tile with generous macOS icon margins. Fill most of the tile with a charming close portrait of the same pale English cream LONG-HAIRED dachshund, slim elongated muzzle, black nose, silky feathered long ears, glossy dark eyes, head gently turning left. Portrait peeks out of one simple walnut wood arched doghouse doorway capped with a bold triangular wooden pitched roof. Use the same warm handmade sculptural painted wood/paper finish, simplify shapes and maximize legibility down to 32px. Tight confident centered crop; the head and roof are large, two dominant shapes, no full-body scene, no text, no numbers, no extra badge or motifs. This is one complete square Dock icon, not a mockup and no other backdrop.
 
 ## 닥스 포즈
