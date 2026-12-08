@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the two files of a GitHub release: the notarized app and the update feed.
+# Makes the files of a GitHub release: the notarized app as a zip for updates and as a DMG for the download page, and the update feed.
 # bananapanya.com/apps/dachshouse/appcast.xml redirects to the feed of the latest release.
 # Sends the app to Apple for notarization. Publishes nothing.
 set -euo pipefail
@@ -22,6 +22,14 @@ mkdir -p build
 
 identities="$(security find-identity -v -p codesigning)"
 [[ "$identities" == *"Developer ID Application: "* ]] || fail "키체인에 Developer ID Application 인증서가 없습니다."
+identity="$(sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' <<< "$identities" | sed -n 1p)"
+notarize() {
+    local result="$out/notarize-${1##*.}.json"
+    xcrun notarytool submit "$1" --keychain-profile "$profile" --wait --output-format json > "$result" \
+        || { cat "$result" >&2; fail "공증 제출에 실패했습니다. 프로필 만들기: xcrun notarytool store-credentials $profile"; }
+    [ "$(plutil -extract status raw -o - "$result")" = Accepted ] \
+        || fail "공증이 거절되었습니다. 이유 보기: xcrun notarytool log $(plutil -extract id raw -o - "$result") --keychain-profile $profile"
+}
 
 # Sparkle ignores an update whose build number did not go up.
 code="$(curl -sSL -m 30 -o build/live-appcast.xml -w '%{http_code}' "$feed")" || fail "배포된 버전을 확인하지 못했습니다: $feed"
@@ -50,10 +58,7 @@ OUT="$out" ARCHS="arm64 x86_64" SPARKLE="$sparkle" TIMESTAMP=--timestamp ./build
 
 echo "Apple 공증을 기다리는 중입니다. 보통 몇 분 걸립니다."
 ditto -c -k --keepParent "$out/DachsHouse.app" "$out/notarize.zip"
-xcrun notarytool submit "$out/notarize.zip" --keychain-profile "$profile" --wait --output-format json > "$out/notarize.json" \
-    || { cat "$out/notarize.json" >&2; fail "공증 제출에 실패했습니다. 프로필 만들기: xcrun notarytool store-credentials $profile"; }
-[ "$(plutil -extract status raw -o - "$out/notarize.json")" = Accepted ] \
-    || fail "공증이 거절되었습니다. 이유 보기: xcrun notarytool log $(plutil -extract id raw -o - "$out/notarize.json") --keychain-profile $profile"
+notarize "$out/notarize.zip"
 xcrun stapler staple -q "$out/DachsHouse.app"
 spctl --assess --type execute "$out/DachsHouse.app"
 
@@ -61,6 +66,22 @@ spctl --assess --type execute "$out/DachsHouse.app"
 ditto -c -k --keepParent "$out/DachsHouse.app" "$files/DachsHouse-$version.zip"
 "$sparkle/bin/generate_appcast" --account "$key_account" --download-url-prefix "$downloads" --link "${feed%/*}/" "$files"
 grep -q "sparkle:edSignature" "$files/appcast.xml" || fail "업데이트 파일에 서명되지 않았습니다."
+
+# Made after the feed, so Sparkle offers only the zip. Its window layout is Installer/settings.py.
+dmgbuild="$PWD/build/dmgbuild"
+if ! cmp -s Installer/requirements.txt "$dmgbuild/requirements.txt"; then
+    rm -rf "$dmgbuild"
+    python3 -m venv "$dmgbuild"
+    "$dmgbuild/bin/pip" install --quiet --disable-pip-version-check -r Installer/requirements.txt
+    cp Installer/requirements.txt "$dmgbuild/requirements.txt"
+fi
+dmg="$files/DachsHouse-$version.dmg"
+"$dmgbuild/bin/dmgbuild" -s Installer/settings.py -D "app=$out/DachsHouse.app" -D "settings=$PWD/Installer/settings.py" DachsHouse "$dmg" >/dev/null
+codesign --sign "$identity" --timestamp "$dmg"
+echo "설치 디스크 이미지를 공증하는 중입니다."
+notarize "$dmg"
+xcrun stapler staple -q "$dmg"
+spctl --assess --type open --context context:primary-signature "$dmg"
 echo "완료: $files"
 ls -lh "$files"
 echo "공개하려면: gh release create v$version \"$files\"/* --title \"DachsHouse $version\" && gh workflow run releases.yml --repo bananapanya/bananapanya.com"
