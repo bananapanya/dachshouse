@@ -15,15 +15,23 @@ enum BatteryAlert {
 
 struct BatterySequence {
     private var last: BatteryPoint?
+    private var startsSegment = true
 
     mutating func observe(_ sample: BatteryReading?, low: Int, high: Int) -> (point: BatteryPoint, alert: BatteryAlert?)? {
         guard let sample, sample.state != .unknown else { return nil }
         // A known change of power source breaks continuity even if its level is missing.
-        if last?.connected != sample.pluggedIn { last = nil }
+        if let last, last.connected != sample.pluggedIn {
+            self.last = nil
+            if sample.level == nil { startsSegment = true }
+        }
         guard let level = sample.level else { return nil }
-        let point = BatteryPoint(date: sample.date, level: level, connected: sample.pluggedIn)
-        defer { last = point }
-        guard let last, last.connection(until: point) != nil else { return (point, nil) }
+        var point = BatteryPoint(date: sample.date, level: level, connected: sample.pluggedIn)
+        // A recalibration can happen between two saved samples and disappear during coalescing.
+        if startsSegment || last.map({ $0.date > sample.date || (!point.connected && level > $0.level) }) == true {
+            point.startsSegment = true
+        }
+        defer { last = point; startsSegment = false }
+        guard let last, last.date < sample.date, last.connection(until: point) != nil else { return (point, nil) }
         return (point, BatteryAlert.crossing(from: last.level, to: level, pluggedIn: point.connected, low: low, high: high))
     }
 }
@@ -55,6 +63,8 @@ struct BatterySequence {
     private var profileDate = Date.distantPast
     private var pending = false
     private var sequence = BatterySequence()
+    private var generation = 0
+    private var sleeping = false
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
@@ -64,7 +74,9 @@ struct BatterySequence {
         highAlert = preferences.integer(forKey: "batteryHighAlert")
         if let data = preferences.data(forKey: "batteryPoints"),
            let saved = try? JSONDecoder().decode([BatteryPoint].self, from: data) {
-            points = saved.filter { (0...100).contains($0.level) && (-86400...0).contains($0.date.timeIntervalSinceNow) }
+            let now = Date()
+            points = Array(saved.filter { (0...100).contains($0.level) && (0...86400).contains(now.timeIntervalSince($0.date)) }
+                .sorted { $0.date < $1.date }.suffix(500))
         }
     }
 
@@ -80,10 +92,17 @@ struct BatterySequence {
         }
         let center = NotificationCenter.default
         for publisher in [center.publisher(for: NSApplication.didBecomeActiveNotification),
-                          center.publisher(for: .NSProcessInfoPowerStateDidChange),
-                          NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)] {
+                          center.publisher(for: .NSProcessInfoPowerStateDidChange)] {
             publisher.receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &observers)
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
+            self?.setSleeping(true)
+        }.store(in: &observers)
+        workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+            self?.setSleeping(false)
+            self?.refresh()
+        }.store(in: &observers)
         refresh()
     }
     deinit {
@@ -91,26 +110,37 @@ struct BatterySequence {
         timer?.invalidate()
     }
 
+    func setSleeping(_ value: Bool) {
+        sleeping = value
+        generation &+= 1
+        sequence = BatterySequence()
+    }
+
     func refresh(health: Bool = false) {
         if health { profileDate = .distantPast; limitError = nil }
+        guard !sleeping else { return }
         guard !refreshing, setting == nil else { pending = true; return }
         pending = false
         refreshing = true
         let cached = profile, checkHealth = Date().timeIntervalSince(profileDate) >= 3600
-        if checkHealth { profileDate = Date() }
+        let token = generation
         Task {
+            defer {
+                refreshing = false
+                if pending { refresh() }
+            }
             let (sample, limits, info) = await Task.detached(priority: .utility) { () -> (BatteryReading?, ChargeLimit?, BatteryHealth?) in
                 guard var sample = BatteryReading.read(profile: cached) else { return (nil, nil, nil) }
                 let info = checkHealth ? BatteryHealth.read() : cached
                 if checkHealth { sample = BatteryReading.read(profile: info) ?? sample }
                 return (sample, ChargeLimit.read(), info)
             }.value
+            guard token == generation else { return }
+            if checkHealth { profileDate = Date() }
             if sample != nil { profile = info }
             else if !hasBattery { profileDate = .distantPast }
             limit = limits
             if let (alert, level) = accept(sample) { notify(alert, level: level) }
-            refreshing = false
-            if pending { refresh() }
         }
     }
 
@@ -126,8 +156,7 @@ struct BatterySequence {
         }
         guard let (point, alert) = sequence.observe(sample, low: lowAlert, high: highAlert) else { return nil }
         var updated = points
-        BatteryPoint.record(point, in: &updated)
-        if updated.last?.date == sample.date {
+        if BatteryPoint.record(point, in: &updated) {
             points = updated
             if let data = try? JSONEncoder().encode(updated) { preferences.set(data, forKey: "batteryPoints") }
         }

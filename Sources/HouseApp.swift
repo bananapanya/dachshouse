@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
 
+#if !HOUSE_TESTS
 @main
+#endif
 struct HouseApp: App {
     @NSApplicationDelegateAdaptor(HouseDelegate.self) private var delegate
     @StateObject var model = HouseModel()
@@ -14,6 +16,7 @@ struct HouseApp: App {
     var body: some Scene {
         Window("DachsHouse", id: "house") {
             Content(model: model).frame(minWidth: 940, minHeight: 590)
+                .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(battery)
                 .environmentObject(memory)
                 .environmentObject(network)
@@ -22,7 +25,7 @@ struct HouseApp: App {
                     delegate.battery = battery
                     delegate.memory = memory
                     delegate.network = network
-                    model.start()
+                    model.start(memory: memory, battery: battery)
                     battery.start()
                     memory.start()
                     network.start()
@@ -47,6 +50,7 @@ struct HouseApp: App {
                     model.editingWidget = true
                 }.keyboardShortcut("w", modifiers: [.command, .option, .shift])
                 Button("내 Mac") { model.switchPage(.mac) }.keyboardShortcut("0")
+                Button("Mac 관리") { delegate.openPage?(.care) }.keyboardShortcut("m", modifiers: [.command, .shift])
                 Button("메모리") { model.switchPage(.memory) }.keyboardShortcut("9")
                 Button("Mac 진단") { model.switchPage(.diagnosis) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("활동 기록") { model.switchPage(.activity) }.keyboardShortcut("h", modifiers: [.command, .shift])
@@ -72,6 +76,7 @@ struct HouseApp: App {
         }
         Settings {
             HouseSettings(model: model)
+                .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(memory).environmentObject(battery).environmentObject(network)
                 .environment(\.locale, Locale(identifier: "ko_KR"))
                 .preferredColorScheme(model.appearance.scheme)
@@ -87,12 +92,34 @@ struct HouseApp: App {
     private func status(_ metric: MenuMetric, inserted: Binding<Bool>) -> some Scene {
         MenuBarExtra(isInserted: inserted) {
             StatusPopup(metric: metric, model: model)
+                .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(memory).environmentObject(battery).environmentObject(network)
                 .environment(\.locale, Locale(identifier: "ko_KR"))
                 .preferredColorScheme(model.appearance.scheme)
         } label: {
-            MenuReadout(metric, model: model, memory: memory, battery: battery, network: network).label
+            let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
+            if inserted.wrappedValue && model.menuOptions[metric].runs {
+                RunnerLabel(metric: metric, age: model.menuOptions.age, color: model.menuOptions[metric] == .sprint,
+                            value: output.text, pet: output.pet)
+            } else {
+                output.label
+            }
         }.menuBarExtraStyle(.window)
+    }
+}
+
+private struct RunnerLabel: View {
+    let metric: MenuMetric
+    let age: DachsAge
+    let color: Bool
+    let value: String?
+    let pet: MenuPet?
+    @ObservedObject private var stride = DachsStride.shared
+    var body: some View {
+        Image(nsImage: DachsRunner.image(age: age, color: color, frame: stride.frame, pet: pet))
+            .renderingMode(color ? .original : .template)
+            .accessibilityLabel(metric.title + " · 달리는 " + (pet?.name ?? "닥스"))
+        if let value { Text(value).monospacedDigit() }
     }
 }
 

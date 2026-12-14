@@ -127,6 +127,32 @@ import Foundation
     preferences.set(4, forKey: MemoryAlert.app.key)
     let appAlerts = MemoryMonitor(preferences: preferences)
     try expect(appAlerts.cadence == 30 && appAlerts.needsProcesses && !appAlerts.needsCPU, "App alerts still monitor while hidden")
+    appAlerts.display(.widget, visible: true)
+    try expect(appAlerts.cadence == 5 && appAlerts.shouldListApps(at: now, since: nil) &&
+               !appAlerts.shouldListApps(at: now.addingTimeInterval(5), since: now) &&
+               appAlerts.shouldListApps(at: now.addingTimeInterval(30), since: now),
+               "Faster widgets leave background app alerts on their own schedule")
+    appAlerts.setWindowVisible(true)
+    appAlerts.display(.mac, visible: true)
+    appAlerts.interval = 30
+    try expect(appAlerts.cadence == 5 && !appAlerts.shouldListApps(at: now.addingTimeInterval(10), since: now) &&
+               appAlerts.shouldListApps(at: now.addingTimeInterval(30), since: now),
+               "A slow foreground page does not slow down aggregate widget updates or accelerate process walks")
+    appAlerts.display(.widget, visible: false)
+    try expect(appAlerts.cadence == 30, "Closing the last widget restores the foreground preference")
+    appAlerts.statusSampling = true
+    try expect(appAlerts.cadence == 15 && !appAlerts.shouldListApps(at: now.addingTimeInterval(15), since: now),
+               "The status menu also samples aggregates independently")
+    appAlerts.statusSampling = false
+    let suspended = MemoryMonitor(preferences: preferences)
+    suspended.startDiagnosis()
+    suspended.startStartup()
+    suspended.setSleeping(true)
+    suspended.setSleeping(false)
+    for _ in 0..<200 where suspended.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+    try expect(!suspended.refreshing && suspended.reading == nil && suspended.cpu == nil && suspended.history.day.isEmpty &&
+               suspended.startup?.interrupted == true && suspended.diagnostics.run == nil,
+               "A queued pre-sleep task cannot populate readings or revive an interrupted session on wake")
     var threshold = MemoryThreshold()
     for (value, notify) in [(95, false), (83, false), (90, true), (92, false), (89, false), (90, false), (86, false), (91, true)] {
         try expect(threshold.crossed(value: value, limit: 90, margin: 3) == notify, "Notify on crossing, avoid chatter and startup alerts")

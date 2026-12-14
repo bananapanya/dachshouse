@@ -10,7 +10,7 @@ enum WindowClosePolicy: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .followMenu: return "메뉴 막대에 아이콘이 있을 때만 계속 실행"
+        case .followMenu: return "메뉴 막대나 위젯 사용 시 계속 실행"
         case .keepRunning: return "항상 백그라운드에서 계속 실행"
         case .quit: return "앱 종료"
         }
@@ -34,6 +34,7 @@ enum WindowClosePolicy: String, CaseIterable {
     var openPage: ((Page) -> Void)? {
         didSet {
             guard let openPage, let page = pendingPage else { return }
+            if page == .care { model?.care.section = .storage }
             pendingPage = nil
             openPage(page)
         }
@@ -46,7 +47,7 @@ enum WindowClosePolicy: String, CaseIterable {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         let menu = battery?.menuInserted == true || memory?.menuInserted == true ||
             memory?.cpuMenuInserted == true || model?.diskMenuInserted == true ||
-            network?.menuInserted == true || model?.dashboardInserted == true || model?.widget.enabled == true
+            network?.menuInserted == true || model?.dashboardInserted == true || model?.widgetBoard.hasVisibleItems == true
         return (model?.closePolicy ?? .followMenu).shouldQuit(hasMenu: menu)
     }
 
@@ -64,6 +65,9 @@ enum WindowClosePolicy: String, CaseIterable {
         switch identifier {
         case "memory": page = .memory
         case "growth": page = .diagnosis
+        case "disk-low":
+            model?.care.section = .storage
+            page = .care
         case "battery-low", "battery-high": page = .battery
         default: return
         }

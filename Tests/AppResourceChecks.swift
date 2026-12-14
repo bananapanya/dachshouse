@@ -52,10 +52,15 @@ import AppKit
 }
 
 @MainActor func checkMenuOptions() throws {
+    try checkPets()
     let domain = "DachsHouse.MenuChecks." + UUID().uuidString
     let preferences = UserDefaults(suiteName: domain)!
     defer { preferences.removePersistentDomain(forName: domain) }
     let model = HouseModel(preferences: preferences)
+    preferences.set(["/Fixture/Apps"], forKey: "appFolders")
+    preferences.set(["/Fixture/Projects"], forKey: "projectFolders")
+    try expect(model.layout.appRoots.last?.path == "/Fixture/Apps" && model.layout.projectRoots.last?.path == "/Fixture/Projects",
+               "The configured preferences suite supplies search paths")
     let monitor = MemoryMonitor(preferences: preferences)
     let delegate = HouseDelegate()
     delegate.model = model
@@ -91,4 +96,17 @@ import AppKit
     try expect(options.glyph(.disk, valueVisible: false) == .standard, "Never produce an empty status button")
     try expect(options.diskValue.text(VolumePoint(date: Date(), total: 100, free: 36)) == "64%" &&
                options.diskValue.text(nil) == "—", "Format space used and missing readings")
+    let battery = BatteryMonitor(preferences: preferences), network = NetworkMonitor(preferences: preferences)
+    for metric in MenuMetric.allCases {
+        for glyph in metric.glyphs {
+            model.menuOptions[metric] = glyph
+            for visible in [false, true] {
+                if metric == .battery { battery.showPercentage = visible }
+                else { model.menuOptions.setValue(visible, for: metric) }
+                let readout = MenuReadout(metric, model: model, memory: monitor, battery: battery, network: network)
+                try expect((readout.text != nil) == visible && (readout.image != nil) == (glyph != .none || !visible),
+                           "Menu readout for \(metric) / \(glyph) with value visibility \(visible)")
+            }
+        }
+    }
 }

@@ -142,8 +142,8 @@ extension Layout {
               live.bundle == app.bundle, Stamp(app.id) == stamp, live.source.cask == old else {
             throw HouseError("설치 정보가 바뀌었습니다. 앱 목록을 다시 검사하세요.")
         }
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let active = current.filter { $0.source.cask == old && running.contains($0.bundle) }
+        let running = Self.runningBundleIDs
+        let active = current.filter { $0.source.cask == old && (running.contains($0.bundleKey) || runsInside($0.id)) }
         guard active.isEmpty else { throw HouseError("먼저 종료할 앱 · " + active.map(\.name).joined(separator: ", ")) }
         guard fm.isExecutableFile(atPath: old.brew.path) else { throw HouseError("이 설치를 관리하는 brew 실행 파일을 찾을 수 없습니다.") }
         return old

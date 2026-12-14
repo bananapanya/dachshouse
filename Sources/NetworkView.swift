@@ -82,12 +82,14 @@ struct NetworkMenu: View {
 }
 
 struct NetworkView: View {
+    @ObservedObject var model: HouseModel
     @EnvironmentObject private var network: NetworkMonitor
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 PageTitle(title: "네트워크", subtitle: "이 Mac의 최근 2분간 전송 속도예요. 화면이 보이면 2초마다 확인해요.")
                 Spacer()
+                Button("연결 품질") { model.care.section = .network; model.switchPage(.care) }.buttonStyle(ActionStyle())
                 Toggle("메뉴 막대 표시", isOn: $network.menuInserted).toggleStyle(.switch)
             }
             ForEach([true, false], id: \.self) { download in

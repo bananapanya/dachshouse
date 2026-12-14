@@ -147,18 +147,24 @@ struct BatteryPoint: Codable {
     let date: Date
     let level: Int
     let connected: Bool
+    var startsSegment: Bool?
 
     // A power change belongs to the new point, not the interval leading up to it.
     func connection(until next: Self) -> Bool? {
-        (0..<900).contains(next.date.timeIntervalSince(date)) ? connected : nil
+        next.startsSegment != true && (0..<900).contains(next.date.timeIntervalSince(date)) ? connected : nil
     }
 
-    static func record(_ point: Self, in points: inout [Self]) {
-        points.removeAll { point.date.timeIntervalSince($0.date) > 86400 || $0.date > point.date }
-        if let last = points.last, point.date.timeIntervalSince(last.date) < 240, last.connected == point.connected {
-            return
+    @discardableResult static func record(_ point: Self, in points: inout [Self]) -> Bool {
+        let count = points.count
+        if let first = points.first, let last = points.last,
+           point.date.timeIntervalSince(first.date) > 86400 || last.date > point.date {
+            points.removeAll { !(0...86400).contains(point.date.timeIntervalSince($0.date)) }
         }
+        if let last = points.last, point.date.timeIntervalSince(last.date) < 240,
+           last.connected == point.connected, point.startsSegment != true { return points.count != count }
+        if points.last?.date == point.date { points.removeLast() }
         points.append(point)
         if points.count > 500 { points.removeFirst(points.count - 500) }
+        return true
     }
 }

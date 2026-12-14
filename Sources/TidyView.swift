@@ -377,6 +377,7 @@ struct TidySheet: View {
         VStack(alignment: .leading, spacing: 12) {
             PageTitle(title: trashing && !moving ? "휴지통으로 이동" : "폴더로 옮기기",
                       subtitle: "선택한 \(review.items.count)개 · " + diskText(review.items.reduce(0) { $0 + $1.file.size }))
+            BackupLine(center: model.care)
             List(sections, id: \.title) { section in
                 Section((section.title == "휴지통" ? "휴지통으로" : "→ " + section.title) + "  ·  \(section.items.count)개") {
                     ForEach(section.items) { item in

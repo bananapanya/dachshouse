@@ -11,7 +11,7 @@ func diskText(_ n: Int64) -> String {
 }
 func changeText(_ n: Int64) -> String { n == 0 ? "변화 없음" : (n > 0 ? "+" : "−") + diskText(abs(n)) }
 
-struct Stamp: Equatable {
+struct Stamp: Hashable {
     var device: Int32
     var inode: UInt64
     var seconds: Int
@@ -20,6 +20,9 @@ struct Stamp: Equatable {
     init?(_ path: String) {
         var s = stat()
         guard lstat(path, &s) == 0 else { return nil }
+        self.init(info: s)
+    }
+    init(info s: stat) {
         device = s.st_dev
         inode = s.st_ino
         seconds = s.st_mtimespec.tv_sec
@@ -46,7 +49,7 @@ func physical(_ url: URL) -> Bool {
     return u.resolvingSymlinksInPath().path == u.path
 }
 func safeComponent(_ name: String) -> Bool {
-    !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && name != ".."
+    !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.utf8.contains(0)
 }
 
 struct MacApp: Identifiable, Hashable {
@@ -61,11 +64,15 @@ struct MacApp: Identifiable, Hashable {
     var groups: [String] = []    // App Group containers named in the signature
     var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
     var id: String { url.path }
+    var bundleKey: String { bundle.lowercased() }
     var fileName: String { url.deletingPathExtension().lastPathComponent }
     /// Homebrew and pkg installs need their own removal; moving the bundle alone would leave services behind.
     var bodyMovable: Bool { !protected && source.cask == nil && !source.manual }
 }
 struct Layout {
+    static var runningBundleIDs: Set<String> {
+        Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
+    }
     static let appProfiles = ["com.anthropic.claudefordesktop": "Claude", "com.openai.codex": "Codex",
                               "com.microsoft.VSCode": "Code", "com.google.Chrome": "Google/Chrome"]
     var home = userHome
@@ -93,7 +100,7 @@ struct Layout {
         codex = agentRoot("CODEX_HOME", ".codex")
         if home.path == userHome.path {
             projectRoots = ["Work", "Projects", "Developer", "dev", "Code", "src", "repos", "Documents/GitHub"]
-                .map { home.appendingPathComponent($0) }.filter { fm.fileExists(atPath: $0.path) }
+                .map { home.appendingPathComponent($0, isDirectory: true) }
             strayFinder = { spotlightApps(home: home) }
             registeredCopies = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
         }
@@ -173,6 +180,7 @@ struct Candidate: Identifiable {
     var date: Date { Date(timeIntervalSince1970: TimeInterval(max(Int64(stamp.seconds), size.newest ?? 0))) }
     // CLI agents reopen a transcript for each write and builds come and go, so "not open right now" is not "unused".
     var recentUse: String? {
+        if origin == .dev && kind != .cache && size.partial { return "폴더 일부를 확인할 수 없음" }
         guard date > Date().addingTimeInterval(-86400) else { return nil }
         if kind == .history { return "24시간 안에 사용한 기록" }
         if origin == .dev && kind != .cache { return "24시간 안에 변경된 폴더" }
@@ -188,8 +196,19 @@ struct Rule {
     var ownerID: String?
     var group: String?   // The software or project a person would name; owner when absent
     var caution: String? // Why this one deserves a second look
+    func currentStamp() -> Stamp? {
+        guard let stamp = Stamp(url.path), stamp.regular || stamp.directory,
+              kind != .history || stamp.regular, origin != .dev || stamp.directory,
+              physical(url) else { return nil }
+        return stamp
+    }
+    var inUse: String? {
+        if let ownerID, Layout.runningBundleIDs.contains(ownerID.lowercased()) { return "앱을 종료한 뒤 다시 시도하세요" }
+        if runsInside(url.path) { return "이 위치에서 실행 중인 앱을 종료하세요" }
+        return nil
+    }
     func item() -> Candidate? {
-        guard let stamp = Stamp(url.path), stamp.regular || stamp.directory, physical(url) else { return nil }
+        guard let stamp = currentStamp() else { return nil }
         return Candidate(url: url, title: title, owner: owner, kind: kind, stamp: stamp,
                          size: Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
     }
@@ -225,7 +244,7 @@ extension Layout {
     }
     /// Unlisted copies that keep the app's data. A loose one, such as a mounted installer image, does not, as with listed copies.
     func outsideOwners(of app: MacApp, apps: [MacApp]) -> [URL] {
-        unlistedCopies(of: app, known: apps.filter { $0.bundle == app.bundle })
+        unlistedCopies(of: app, known: apps.filter { $0.bundleKey == app.bundleKey })
             .filter { app.placement.stray || !isStrayLocation($0.path, home: home) }
     }
     /// Bundles only, for removing several copies at once. Their data stays: it may belong to another copy.
@@ -240,7 +259,7 @@ extension Layout {
         }
         var list = app.bodyMovable ? [rule(app.url, app.name, .app)] : []
         // Data is shared by every copy of a bundle ID. A test build never owns it; an installed app does unless installed twice.
-        let same = apps.filter { $0.bundle == app.bundle }
+        let same = apps.filter { $0.bundleKey == app.bundleKey }
         let rivals = app.placement.stray ? same : same.filter { !$0.placement.stray }
         guard rivals.count <= 1 else { return list }
         if !outsideOwners(of: app, apps: apps).isEmpty { return list }
@@ -262,12 +281,14 @@ extension Layout {
         }
         list.append(rule(temp.appendingPathComponent(id), "앱 임시 파일", .temp))
         for part in app.embedded {
+            let key = part.lowercased()
+            guard !apps.contains(where: { $0.id != app.id && ($0.bundleKey == key || $0.embedded.contains { $0.lowercased() == key }) }) else { continue }
             for (rel, kind) in [("Containers/" + part, Kind.data), ("Application Scripts/" + part, .data),
                                 ("Caches/" + part, .cache), ("Preferences/" + part + ".plist", .prefs)] {
                 list.append(rule(lib.appendingPathComponent(rel), "확장 · " + part, kind))
             }
         }
-        for group in app.groups where !apps.contains(where: { $0.bundle != id && $0.groups.contains(group) }) {
+        for group in app.groups where !apps.contains(where: { $0.bundleKey != app.bundleKey && $0.groups.contains(group) }) {
             list.append(rule(lib.appendingPathComponent("Group Containers/" + group), "공유 데이터 · " + group, .data))
         }
         for agent in launchAgents() where agent.program.hasPrefix(app.url.path + "/") {
@@ -277,7 +298,10 @@ extension Layout {
         let vendors: Set<String> = ["google", "microsoft", "adobe", "jetbrains", "apple", "mozilla", "electron", "chromium", "openai"]
         if app.placement != .web {
             for name in Set([app.name, app.fileName]) where safeComponent(name) && !vendors.contains(name.lowercased()) {
-                guard !apps.contains(where: { $0.bundle != id && [$0.name.lowercased(), $0.fileName.lowercased()].contains(name.lowercased()) }) else { continue }
+                let key = name.lowercased()
+                guard !apps.contains(where: { $0.bundleKey != app.bundleKey &&
+                    [$0.name.lowercased(), $0.fileName.lowercased(), $0.bundleKey, Self.appProfiles[$0.bundle]?.lowercased()].contains(key)
+                }) else { continue }
                 for (sub, kind) in [("Application Support", Kind.data), ("Caches", .cache), ("Logs", .log)] {
                     list.append(rule(lib.appendingPathComponent(sub + "/" + name), sub + " · 앱과 같은 이름", kind))
                 }

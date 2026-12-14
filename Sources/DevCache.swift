@@ -29,28 +29,35 @@ extension Layout {
 
     /// Folders are matched by what a build tool writes in or beside them. A name alone ("build", "dist") is never enough.
     func devRules() -> [Rule] {
-        var rules = Self.toolCaches.map {
+        let rules = Self.toolCaches.map {
             Rule(url: home.appendingPathComponent($0.path), title: $0.title, owner: "개발 도구", kind: $0.kind, origin: .dev, group: $0.group ?? $0.title)
         }
         let derived = home.appendingPathComponent("Library/Developer/Xcode/DerivedData")
-        for url in (try? fm.contentsOfDirectory(at: derived, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [] {
-            rules.append(Rule(url: url, title: url.lastPathComponent, owner: "Xcode", kind: .build, origin: .dev))
-        }
         var found = [Rule]()
-        for root in projectRoots where physical(root) {
+        if physical(derived) {
+            for entry in (try? fm.contentsOfDirectory(at: derived, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [] {
+                let url = derived.appendingPathComponent(entry.lastPathComponent)
+                guard Stamp(url.path)?.directory == true, !isArchive(url.lastPathComponent),
+                      let names = try? fm.contentsOfDirectory(atPath: url.path), !names.contains(where: isArchive) else { continue }
+                found.append(Rule(url: url, title: url.lastPathComponent, owner: "Xcode", kind: .build, origin: .dev))
+            }
+        }
+        for root in projectRoots where Stamp(root.path)?.directory == true && physical(root) {
             func add(_ url: URL, _ kind: Kind, _ tool: String) {
                 let relative = String(url.path.dropFirst(root.path.count + 1))
                 found.append(Rule(url: url, title: relative, owner: tool, kind: kind, origin: .dev,
                                   group: relative.components(separatedBy: "/").count > 1 ? relative.components(separatedBy: "/")[0] : root.lastPathComponent))
             }
             func walk(_ dir: URL, _ depth: Int) {
-                guard depth <= 8, let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+                guard depth <= 8, let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return }
                 let set = Set(entries.map(\.lastPathComponent))
                 if isXcodeOutput(set) { add(dir, .build, "Xcode"); return }
                 if set.contains(".fingerprint") && set.contains("deps") { add(dir, .build, "Cargo"); return }
                 if set.contains("pyvenv.cfg") { add(dir, .deps, "Python"); return }
                 let gradle = !set.isDisjoint(with: ["build.gradle", "build.gradle.kts"])
-                for entry in entries where (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                for entry in entries {
+                    guard let info = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                          info.isDirectory == true, info.isSymbolicLink == false else { continue }
                     let name = entry.lastPathComponent
                     let url = dir.appendingPathComponent(name) // Keep the root's spelling; listing may add /private.
                     switch name {
@@ -79,15 +86,29 @@ extension Layout {
         var seen = Set<String>()
         return (rules + safe).filter { seen.insert($0.url.path).inserted }
     }
+    private func isArchive(_ name: String) -> Bool {
+        let ext = (name as NSString).pathExtension.lowercased()
+        return ext == "xcarchive" || ext == "ipa"
+    }
     private func isXcodeOutput(_ names: Set<String>) -> Bool {
         names.contains("ModuleCache.noindex")
             && !names.isDisjoint(with: ["Build", "Index.noindex", "Intermediates.noindex", "Products"])
-            && !names.contains(where: { $0.hasSuffix(".xcarchive") || $0.hasSuffix(".ipa") || $0 == ".git" })
+            && !names.contains(where: isArchive)
     }
     private func trackedByGit(_ url: URL) -> Bool {
-        guard let result = try? runCommand(URL(fileURLWithPath: "/usr/bin/git"), [
-            "-c", "core.fsmonitor=false", "-C", url.deletingLastPathComponent().path, "ls-files", "--", url.lastPathComponent
-        ]) else { return true }
-        return result.code == 0 && !result.data.isEmpty
+        // A failed ls-files inside a repository is not proof that the directory is untracked.
+        var directory = url
+        while true {
+            if Stamp(directory.appendingPathComponent(".git").path) != nil {
+                guard directory.path != url.path, let result = try? runCommand(URL(fileURLWithPath: "/usr/bin/git"), [
+                    "-c", "core.fsmonitor=false", "--literal-pathspecs", "-C", url.deletingLastPathComponent().path,
+                    "ls-files", "--", url.lastPathComponent
+                ]) else { return true }
+                return result.code != 0 || !result.data.isEmpty
+            }
+            guard errno == ENOENT else { return true }
+            if directory.path == "/" { return false }
+            directory.deleteLastPathComponent()
+        }
     }
 }

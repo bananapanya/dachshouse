@@ -110,6 +110,27 @@ import Foundation
     try expect(observations([reading(0, 21, ac), reading(1, 19)]).alerts.isEmpty, "Never cross a low threshold across power sources")
     try expect(observations([reading(0, 79), reading(1, 80, ac)]).alerts.isEmpty, "Never cross a high threshold across power sources")
     try expect(observations([reading(0, 21), reading(1, nil, ac), reading(2, 19)]).alerts.isEmpty, "A known power change resets the baseline even without a level")
+    let interrupted = observations([reading(0, 21), reading(1, nil, ac), reading(2, 19)]).points
+    try expect(interrupted.count == 2 && interrupted[0].connection(until: interrupted[1]) == nil,
+               "An unmeasured power switch also separates historical samples")
+    let corrected = observations([reading(-1800, 80), reading(-1500, 79), reading(-1200, 78),
+                                  reading(-1150, 75), reading(-1100, 77), reading(-900, 76),
+                                  reading(-600, 75), reading(-300, 74), reading(0, 73)]).points
+    try expect(corrected.contains { $0.level == 77 && $0.startsSegment == true } &&
+               BatteryUsage(points: corrected, events: [], now: now).latest == nil,
+               "A level rise between saved samples breaks discharge analysis even below the last stored level")
+    let shortSleep = BatteryMonitor(preferences: preferences)
+    _ = shortSleep.accept(reading(-200, 21))
+    shortSleep.setSleeping(true)
+    shortSleep.setSleeping(false)
+    _ = shortSleep.accept(reading(-110, nil))
+    try expect(shortSleep.accept(reading(-100, 19)) == nil && shortSleep.points.count == 2 &&
+               shortSleep.points[0].connection(until: shortSleep.points[1]) == nil,
+               "A short sleep breaks low alerts and forces a new reading even inside the coalescing interval")
+    try expect(BatteryMonitor(preferences: preferences).points.last?.startsSegment == true,
+               "The first valid sample after wake still starts a new segment after relaunch")
+    _ = shortSleep.accept(reading(-90, 22))
+    try expect(shortSleep.accept(reading(-80, 20))?.0 == .low, "Resume alerts on the next real crossing")
     let transitions = observations([reading(0, 72), reading(10, 72, ac), reading(20, 73), reading(930, 65)]).points
     try expect(transitions.count == 4 && transitions[0].connection(until: transitions[1]) == false &&
                transitions[1].connection(until: transitions[2]) == true && transitions[2].connection(until: transitions[3]) == nil,
@@ -119,4 +140,40 @@ import Foundation
         BatteryPoint.record(BatteryPoint(date: now.addingTimeInterval(Double(offset)), level: 60, connected: offset >= -200), in: &history)
     }
     try expect(history.count == 2 && !history[0].connected && history[1].connected, "Keep one day, coalesce readings and retain power transitions")
+    try checkBatteryUsage(now: now)
+}
+
+private func checkBatteryUsage(now: Date) throws {
+    func point(_ minute: Int, _ level: Int, plugged: Bool = false) -> BatteryPoint {
+        BatteryPoint(date: now.addingTimeInterval(Double(minute * 60)), level: level, connected: plugged)
+    }
+    let legacy = try JSONDecoder().decode(BatteryPoint.self, from: Data(#"{"date":0,"level":75,"connected":false}"#.utf8))
+    try expect(legacy.startsSegment == nil, "Read existing battery history without a segment marker")
+    let input = (0...24).map { n -> BatteryPoint in
+        let used = min(n, 6) + min(6, max(0, n - 6)) * 2 + min(6, max(0, n - 12)) * 3 + max(0, n - 18) * 4
+        return point(n * 5 - 120, 96 - used)
+    }
+    let usage = BatteryUsage(points: input, events: [], now: now)
+    try expect(usage.latest?.rate == 48 && usage.latest?.end.level == 36 && usage.typical == 24 &&
+               usage.comparisonCount == 3, "Use non-overlapping discharge windows and exclude the latest from its median")
+    let fewer = BatteryUsage(points: Array(input.dropFirst()), events: [], now: now)
+    try expect(fewer.typical == nil && fewer.comparisonCount == 2, "Require three prior windows")
+    let last = Array(input.suffix(7))
+    let sleep = HouseEvent(kind: .sleep, date: point(-12, 0).date, start: point(-14, 0).date, before: 52, after: 48)
+    let interrupted = BatteryUsage(points: last, events: [sleep], now: now)
+    try expect(interrupted.latest == nil && interrupted.sleep == sleep, "Separate short sleep from active use in legacy data")
+    for replacement in [point(-15, 48, plugged: true), point(-15, 60), point(-15, -1),
+                        BatteryPoint(date: point(-15, 48).date, level: 48, connected: false, startsSegment: true)] {
+        var broken = last
+        broken[3] = replacement
+        try expect(BatteryUsage(points: broken, events: [], now: now).latest == nil,
+                   "Do not bridge charging, rising percentages, corrupt levels or an interrupted measurement")
+    }
+    let gap = [point(-30, 80), point(-15, 79), point(-5, 78), point(0, 77)]
+    try expect(BatteryUsage(points: gap, events: [], now: now).latest == nil, "A fifteen minute gap breaks a discharge window")
+    let stale = BatteryUsage(points: last, events: [sleep], now: now.addingTimeInterval(86401))
+    try expect(stale.latest == nil && stale.sleep == nil, "Expire old activity and discharge samples")
+    let flat = stride(from: -32, through: 0, by: 8).map { point($0, 67) }
+    try expect(BatteryUsage(points: flat, events: [], now: now).latest?.rate == 0,
+               "Distinguish a measured flat window from unavailable observations")
 }

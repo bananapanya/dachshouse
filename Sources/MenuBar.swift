@@ -16,42 +16,60 @@ private enum DachsStatusArt {
         return result
     }
 
-    static let status = Dictionary(uniqueKeysWithValues: Pose.allCases.map { ($0, $0) }).compactMapValues { pose -> NSImage? in
-        guard let url = Bundle.main.url(forResource: "Dachs-" + pose.rawValue, withExtension: "png"),
-              let image = NSImage(contentsOf: url), image.size.height > 0 else { return nil }
+    private static let cache = NSCache<NSString, NSImage>()
+    static func pose(_ pose: Pose, age: DachsAge) -> Image {
+        let key = (age.rawValue + "-" + pose.rawValue) as NSString
+        if let hit = cache.object(forKey: key) { return Image(nsImage: hit) }
+        guard let image = DachsArt.image(pose, age: age)?.copy() as? NSImage,
+              image.size.height > 0, image.size.width > 0 else { return Image(systemName: "pawprint.fill") }
         let scale = min(30 / image.size.width, 18 / image.size.height)
         image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        return image
+        cache.setObject(image, forKey: key)
+        return Image(nsImage: image)
     }
 
-    static let icons: [MenuMetric: NSImage] = {
-        let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
-        var result: [MenuMetric: NSImage] = poses.compactMapValues { status[$0] }
-        if let icon = Bundle.main.url(forResource: "DachsHouse", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) {
-            icon.size = NSSize(width: 21, height: 21)
-            result[.dashboard] = icon
-        }
-        return result
+    static let house: Image = {
+        guard let icon = Bundle.main.url(forResource: "DachsHouse", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
+        else { return Image(systemName: "house.fill") }
+        icon.size = NSSize(width: 21, height: 21)
+        return Image(nsImage: icon)
     }()
 }
 
 struct MenuReadout {
     let metric: MenuMetric
     let image: Image?
+    let pet: MenuPet?
     let text: String?
 
     @MainActor init(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor, network: NetworkMonitor) {
         self.metric = metric
         let visible = metric == .battery ? battery.showPercentage : model.menuOptions.showsValue(metric)
-        switch model.menuOptions.glyph(metric, valueVisible: visible) {
+        let glyph = model.menuOptions.glyph(metric, valueVisible: visible)
+        let age = model.menuOptions.age
+        pet = model.menuOptions.pet(for: metric)
+        switch glyph {
         case .standard:
             let symbol = metric == .battery ? battery.reading?.symbol ?? "questionmark.circle" : metric.symbol
             image = Image(systemName: symbol)
         case .dachs:
-            image = DachsStatusArt.icons[metric].map { Image(nsImage: $0) } ?? Image(systemName: "pawprint.fill")
-        case .mood:
-            let mood = model.mood(memory: memory, battery: battery)
-            image = DachsStatusArt.status[mood.pose].map { Image(nsImage: $0) } ?? Image(systemName: "pawprint.fill")
+            let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
+            image = poses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house
+        case .face, .mood, .portrait, .nap:
+            let mood = glyph == .mood ? model.mood(memory: memory, battery: battery) : .calm
+            if let pet {
+                let color = model.menuOptions.petInColor(metric)
+                image = Image(nsImage: PetArt.image(pet, pose: glyph.petPose(mood: mood), color: color, age: age))
+                    .renderingMode(color ? .original : .template)
+            } else {
+                let pose = glyph == .mood ? mood.pose : (glyph == .portrait ? .peek : .sleep)
+                image = DachsStatusArt.pose(pose, age: age)
+            }
+        case .runner, .sprint:
+            image = Image(nsImage: DachsRunner.image(age: age, color: glyph == .sprint, frame: 0, pet: pet))
+                .renderingMode(glyph == .sprint ? .original : .template)
+        case .heart:
+            image = Image(systemName: "heart.fill")
         case .paw:
             image = Image(systemName: "pawprint.fill")
         case .chart:
@@ -73,7 +91,7 @@ struct MenuReadout {
     }
 
     @ViewBuilder var label: some View {
-        if let image { image.accessibilityLabel(metric.title) }
+        if let image { image.accessibilityLabel(metric.title + (pet.map { " · " + $0.name } ?? "")) }
         if let text { Text(text).monospacedDigit() }
     }
 }
@@ -84,9 +102,31 @@ struct MenuBarControls: View {
     @EnvironmentObject private var memory: MemoryMonitor
     @EnvironmentObject private var battery: BatteryMonitor
 
+    var initialMetric: MenuMetric = .dashboard
+    private enum Tab { case outputs, pets, styling }
+    @HouseState private var tab = Tab.outputs
+    @HouseState private var target: MenuMetric?
+    private var metric: MenuMetric { target ?? initialMetric }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("메뉴 막대", systemImage: "menubar.rectangle").font(.headline)
+            Picker("표시 설정", selection: $tab) {
+                Text("메뉴 막대").tag(Tab.outputs)
+                Text("강아지·고양이").tag(Tab.pets)
+                Text("닥스와 헤더").tag(Tab.styling)
+            }.labelsHidden().pickerStyle(.segmented)
+            switch tab {
+            case .outputs: outputs
+            case .pets:
+                MenuPetEditor(model: model, metric: Binding(get: { metric }, set: { target = $0 }),
+                              inserted: visibility(metric))
+            case .styling: DachsStyleEditor(model: model)
+            }
+        }.tint(Ink.accent)
+    }
+
+    private var outputs: some View {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
                 ForEach(MenuMetric.allCases, id: \.self) { metric in
                     if metric != .dashboard { Divider() }
@@ -104,13 +144,13 @@ struct MenuBarControls: View {
             Picker("네트워크", selection: $model.menuOptions.networkValue) {
                 ForEach(NetworkMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.controlSize(.small)
-            Text("통합의 ‘상태 닥스’는 Mac 상태에 따라 자세가 바뀌어요. 통합의 값은 메모리 압력이에요.")
+            Text("미리보기를 누르면 항목마다 강아지나 고양이를 고를 수 있어요. 달리기는 CPU 사용률에 따라 빨라져요.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.menuOptions[.network] == .chart {
                 Text("네트워크 그래프는 최근 12회 중 최고 속도를 기준으로 그려요. 양방향을 고르면 두 속도를 더해요.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("항목마다 아이콘과 값을 고르세요. 모두 숨겨도 내 Mac이나 설정(⌘,)에서 다시 켤 수 있어요.")
+            Text("모두 숨겨도 내 Mac이나 설정(⌘,)에서 다시 켤 수 있어요.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.tint(Ink.accent)
     }
@@ -147,12 +187,20 @@ struct MenuBarControls: View {
                 Text("내장 배터리 확인 불가").font(.caption).foregroundStyle(.secondary)
                 Spacer()
             } else {
-                HStack(spacing: 4) { output.label }
-                    .font(.callout).lineLimit(1).minimumScaleFactor(0.72)
-                    .frame(maxWidth: .infinity).opacity(enabled.wrappedValue ? 1 : 0.55)
+                Button {
+                    target = metric
+                    tab = .pets
+                } label: {
+                    HStack(spacing: 4) { output.label }
+                        .font(.callout).lineLimit(1).minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
+                        .opacity(enabled.wrappedValue ? 1 : 0.55)
+                }.buttonStyle(.plain).help(metric.title + " 강아지·고양이 선택")
                 Picker(metric.title + " 아이콘", selection: glyph) {
-                    ForEach(metric.glyphs, id: \.self) { Text($0.label).tag($0) }
-                }.labelsHidden().frame(width: metric == .dashboard ? 91 : 82)
+                    ForEach(metric.glyphs, id: \.self) { item in
+                        Text(item == .mood && output.pet != nil ? "상태 반응" : item.label).tag(item)
+                    }
+                }.labelsHidden().frame(width: 98)
                 Toggle("값", isOn: value).toggleStyle(.checkbox).disabled(glyph.wrappedValue == .none)
                     .accessibilityLabel(metric.title + " 값 표시")
             }
@@ -172,7 +220,7 @@ struct StatusPopup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if editing {
-                MenuBarControls(model: model)
+                MenuBarControls(model: model, initialMetric: metric)
                 HStack {
                     Spacer()
                     Button("완료") { editing = false }.buttonStyle(ActionStyle(primary: true))

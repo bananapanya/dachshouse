@@ -74,9 +74,11 @@ struct AppMemoryAlerts {
 @MainActor final class MemoryMonitor: ObservableObject {
     enum Surface { case mac, memory, summary, menu, detail, cpuMenu, dashboard, background, diagnosis, widget }
     @Published private(set) var diagnostics = Diagnostics()
+    @Published private(set) var startup: StartupSession?
+    private var startupTimeout: Task<Void, Never>?
     @Published private(set) var growthAlerts = false
     var statusSampling = false {
-        didSet { if statusSampling != oldValue { updateSampling(); if statusSampling { refresh() } } }
+        didSet { if statusSampling != oldValue { updateSampling(requestCPU: statusSampling) } }
     }
     private var diagnosisTimeout: Task<Void, Never>?
     private var lastAppWalk: Date?
@@ -84,15 +86,22 @@ struct AppMemoryAlerts {
     @Published private(set) var reading: MemoryReading?
     @Published private(set) var cpu: CPULoad? {
         didSet {
-            guard let cpu else { cpuSamples.removeAll(); return }
-            cpuSamples.append(cpu.busy)
-            if cpuSamples.count > 12 { cpuSamples.removeFirst() }
+            guard let cpu else { cpuHistory.removeAll(); return }
+            let now = Date()
+            if let last = cpuHistory.last, last.date > now { cpuHistory.removeAll() }
+            cpuHistory.append((now, cpu.busy))
+            // The menu keeps its last twelve observations even at a 30-second sampling interval.
+            while cpuHistory.count > 12 && (cpuHistory.count > 120 || now.timeIntervalSince(cpuHistory[0].date) > 120) {
+                cpuHistory.removeFirst()
+            }
         }
     }
-    private(set) var cpuSamples = [Double]()
+    private(set) var cpuHistory: [(date: Date, busy: Double)] = []
+    var cpuSamples: [Double] { cpuHistory.suffix(12).map(\.busy) }
     private(set) var appCPU = AppCPU()
     private(set) var cpuDate: Date?
     @Published private(set) var history: MemoryHistory
+    private(set) var widgetReference = WidgetReference()
     @Published private(set) var processes: [MemoryProcess]?
     @Published private(set) var groups = [MemoryGroup]()
     @Published private(set) var baseline: MemoryBaseline?
@@ -106,8 +115,7 @@ struct AppMemoryAlerts {
         didSet {
             guard oldValue != showCPUMenu else { return }
             preferences.set(showCPUMenu, forKey: "cpuMenu")
-            updateSampling()
-            if showCPUMenu && !showingData && !observers.isEmpty { refresh() }
+            updateSampling(requestCPU: showCPUMenu)
         }
     }
     var cpuMenuInserted: Bool {
@@ -143,7 +151,9 @@ struct AppMemoryAlerts {
     private var cpuWarmup: Task<Void, Never>?
     private var cpuGeneration = 0
     private var observers = Set<AnyCancellable>()
-    private var pending = false
+    private var pendingAppRefresh: Bool?
+    private var sleeping = false
+    private var sleepGeneration = 0
     private var pressureThreshold = MemoryThreshold()
     private var usageThreshold = MemoryThreshold()
     private var appThresholds = AppMemoryAlerts()
@@ -160,6 +170,7 @@ struct AppMemoryAlerts {
         protectedApps = preferences.dictionary(forKey: "memoryProtected") as? [String: String] ?? [:]
         let points = preferences.data(forKey: "memoryDay").flatMap { try? JSONDecoder().decode([MemoryPoint].self, from: $0) }
         history = MemoryHistory(saved: points ?? [])
+        widgetReference = WidgetReference(day: history.day, now: Date())
         for alert in MemoryAlert.allCases {
             let level = preferences.integer(forKey: alert.key)
             if alert.levels.contains(level) { alerts[alert] = level }
@@ -169,16 +180,16 @@ struct AppMemoryAlerts {
     func start() {
         guard observers.isEmpty else { return }
         let events = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
-        events.setEventHandler { [weak self] in self?.refresh() }
+        events.setEventHandler { [weak self] in self?.refresh(forceApps: false) }
         events.activate()
         pressureEvents = events
-        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
-            .receive(on: RunLoop.main).sink { [weak self] _ in
-                self?.resetCPU()
-                self?.appCPU.pause()
-                self?.interruptDiagnosis()
-                self?.refresh()
-            }.store(in: &observers)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
+            self?.setSleeping(true)
+        }.store(in: &observers)
+        workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+            self?.setSleeping(false)
+        }.store(in: &observers)
         schedule()
         if reading == nil && !refreshing { refresh() }
     }
@@ -188,6 +199,19 @@ struct AppMemoryAlerts {
         pressureEvents?.cancel()
         cpuWarmup?.cancel()
         diagnosisTimeout?.cancel()
+        startupTimeout?.cancel()
+    }
+
+    func setSleeping(_ value: Bool) {
+        sleeping = value
+        sleepGeneration &+= 1
+        pendingAppRefresh = nil
+        lastAppWalk = nil
+        resetCPU()
+        appCPU.pause()
+        interruptDiagnosis()
+        stopStartup()
+        if !value && !observers.isEmpty { refresh() }
     }
 
     func setWindowVisible(_ visible: Bool) {
@@ -202,15 +226,18 @@ struct AppMemoryAlerts {
         updateSampling()
     }
 
-    private func updateSampling() {
+    private func updateSampling(requestCPU: Bool = false) {
         if !needsCPU { resetCPU() }
         if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
         schedule()
-        if (showingData || surfaces.contains(.widget)) && !observers.isEmpty { refresh() }
+        if (requestCPU || showingData || surfaces.contains(.widget)) && !observers.isEmpty {
+            refresh(forceApps: showingApps)
+        }
     }
 
     private var showingData: Bool {
-        !surfaces.isDisjoint(with: [.menu, .cpuMenu, .dashboard]) || (windowVisible && !surfaces.isEmpty)
+        !surfaces.isDisjoint(with: [.menu, .cpuMenu, .dashboard]) ||
+            (windowVisible && surfaces.contains { $0 != .widget })
     }
     var showingMac: Bool { windowVisible && surfaces.contains(.mac) }
     var needsCPU: Bool {
@@ -218,31 +245,38 @@ struct AppMemoryAlerts {
         (windowVisible && surfaces.contains(.diagnosis)) || !surfaces.isDisjoint(with: [.cpuMenu, .dashboard, .widget])
     }
     private var showingApps: Bool {
-        diagnostics.run != nil || surfaces.contains(.menu) ||
+        startup?.active == true || diagnostics.run != nil || surfaces.contains(.menu) ||
         (windowVisible && !surfaces.isDisjoint(with: [.mac, .memory, .detail, .background, .diagnosis]))
     }
-    var needsProcesses: Bool {
-        showingApps || alerts[.app] != nil || !diagnostics.tracked.isEmpty
+    private var appCadence: TimeInterval? {
+        if diagnostics.run != nil { return 2 }
+        if startup?.active == true { return showingData ? min(5, TimeInterval(interval)) : 5 }
+        if showingApps { return TimeInterval(interval) }
+        if alerts[.app] != nil { return 30 }
+        return diagnostics.tracked.isEmpty ? nil : 60
     }
-    func shouldListApps(at date: Date) -> Bool {
-        if showingApps || alerts[.app] != nil { return true }
-        guard !diagnostics.tracked.isEmpty else { return false }
-        return lastAppWalk.map { !(0..<55).contains(date.timeIntervalSince($0)) } ?? true
+    var needsProcesses: Bool { appCadence != nil }
+    func shouldListApps(at date: Date, since previous: Date?) -> Bool {
+        guard let appCadence else { return false }
+        guard appCadence > cadence, let previous else { return true }
+        // Allow timer tolerance without turning aggregate widget ticks into full process walks.
+        return !(0..<(appCadence * 0.9)).contains(date.timeIntervalSince(previous))
     }
     var cadence: TimeInterval {
-        if diagnostics.run != nil { return 2 }
-        if showingData { return TimeInterval(interval) }
-        if surfaces.contains(.widget) { return 5 }
-        if showMenu || showCPUMenu || statusSampling { return 15 }
-        if !alerts.isEmpty { return 30 }
-        return diagnostics.tracked.isEmpty ? 300 : 60
+        var seconds = appCadence ?? 300
+        if showingData { seconds = min(seconds, TimeInterval(interval)) }
+        if surfaces.contains(.widget) { seconds = min(seconds, 5) }
+        if showMenu || showCPUMenu || statusSampling { seconds = min(seconds, 15) }
+        if !alerts.isEmpty { seconds = min(seconds, 30) }
+        return seconds
     }
 
     private func schedule() {
+        guard !sleeping else { timer?.invalidate(); timer = nil; return }
         guard !observers.isEmpty, timer?.timeInterval != cadence else { return }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: cadence, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            Task { @MainActor in self?.refresh(forceApps: false) }
         }
         timer?.tolerance = cadence * 0.1
     }
@@ -275,40 +309,78 @@ struct AppMemoryAlerts {
         }
     }
 
-    func refresh() {
-        guard !refreshing else { pending = true; return }
+    func refresh(forceApps: Bool = true) {
+        guard !sleeping else { return }
+        guard !refreshing else {
+            pendingAppRefresh = forceApps || pendingAppRefresh == true
+            return
+        }
         refreshing = true
-        let needCPU = needsCPU, generation = cpuGeneration
+        let needCPU = needsCPU, generation = cpuGeneration, wake = sleepGeneration
         Task {
-            let sample = await Task.detached(priority: .utility) { MemoryReading.read() }.value
-            let capture = sample.map { diagnostics.shouldCapture(MemoryPoint($0)) } ?? false
-            let shouldList = shouldListApps(at: sample?.date ?? Date()) || capture
-            if shouldList { lastAppWalk = sample?.date ?? Date() }
-            let apps = shouldList ? NSWorkspace.shared.runningApplications.compactMap(MemoryApp.snapshot) : []
-            let (ticks, rows, families) = await Task.detached(priority: .utility) {
-                let rows = shouldList ? MemoryProcess.list() : nil
-                return (needCPU ? CPUTicks.read() : nil, rows,
-                        rows.map { MemoryGroup.group($0, apps: apps) } ?? [])
+            defer {
+                refreshing = false
+                if let force = pendingAppRefresh {
+                    pendingAppRefresh = nil
+                    refresh(forceApps: force)
+                }
+            }
+            let (sample, ticks) = await Task.detached(priority: .utility) {
+                (MemoryReading.read(), needCPU ? CPUTicks.read() : nil)
             }.value
+            guard wake == sleepGeneration else { return }
+            let capture = sample.map { diagnostics.shouldCapture(MemoryPoint($0)) } ?? false
+            let date = sample?.date ?? Date()
+            let shouldList = capture || (forceApps && needsProcesses) || shouldListApps(at: date, since: lastAppWalk)
+            var rows: [MemoryProcess]?
+            var families = [MemoryGroup]()
+            if shouldList {
+                lastAppWalk = date
+                let apps = NSWorkspace.shared.runningApplications.compactMap(MemoryApp.snapshot)
+                (rows, families) = await Task.detached(priority: .utility) {
+                    let rows = MemoryProcess.list()
+                    return (rows, rows.map { MemoryGroup.group($0, apps: apps) } ?? [])
+                }.value
+                guard wake == sleepGeneration else { return }
+            }
+            let sampledCPU = needCPU && needsCPU && generation == cpuGeneration
+            if sampledCPU { updateCPU(ticks) }
             if let sample {
-                if history.record(MemoryPoint(sample)), let data = try? JSONEncoder().encode(history.day) {
+                let point = MemoryPoint(sample, cpuBusy: sampledCPU ? cpu?.busy : nil)
+                if history.record(point), let data = try? JSONEncoder().encode(history.day) {
+                    widgetReference = WidgetReference(day: history.day, now: sample.date)
                     preferences.set(data, forKey: "memoryDay")
                 }
                 checkAlerts(sample, apps: rows == nil ? nil : families)
             }
-            if needCPU && needsCPU && generation == cpuGeneration { updateCPU(ticks) }
             reading = sample
-            processes = showingApps ? rows : nil
-            groups = showingApps ? families : []
-            if showingApps, rows != nil {
-                appCPU.observe(groups, at: sample?.date ?? Date())
-                if baseline == nil { resetBaseline() }
-                else { baseline?.observe(groups, at: sample?.date ?? Date()) }
-            } else { appCPU.pause() }
+            if showingApps && shouldList {
+                processes = rows
+                groups = families
+                if rows != nil {
+                    appCPU.observe(groups, at: date)
+                    if baseline == nil { resetBaseline() }
+                    else { baseline?.observe(groups, at: date) }
+                } else {
+                    appCPU.pause()
+                    diagnostics.pauseApps()
+                }
+            } else if !showingApps && processes != nil {
+                processes = nil
+                groups = []
+            }
+            if startup?.active == true {
+                startup?.record(rows == nil ? nil : families, cpu: appCPU.current, at: date)
+                if startup?.active != true {
+                    startupTimeout?.cancel()
+                    if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
+                    schedule()
+                }
+            }
             if let sample {
                 let wasRunning = diagnostics.run != nil
                 let alerts = diagnostics.observe(MemoryPoint(sample), groups: rows == nil ? nil : families,
-                    allApps: showingApps, cpu: appCPU.current, busy: needCPU && needsCPU && generation == cpuGeneration ? cpu?.busy : nil)
+                    allApps: showingApps, cpu: appCPU.current, busy: sampledCPU ? cpu?.busy : nil)
                 if growthAlerts && !alerts.isEmpty { sendGrowthAlert(alerts) }
                 if wasRunning && diagnostics.run == nil {
                     diagnosisTimeout?.cancel()
@@ -317,9 +389,25 @@ struct AppMemoryAlerts {
                 }
                 schedule()
             }
-            refreshing = false
-            if pending { pending = false; refresh() }
         }
+    }
+
+    func startStartup() {
+        guard startup?.active != true else { return }
+        startup = StartupSession(start: Date())
+        schedule()
+        refresh()
+        startupTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(70)) } catch { return }
+            self?.stopStartup()
+        }
+    }
+
+    func stopStartup() {
+        guard startup?.active == true else { return }
+        startupTimeout?.cancel()
+        startup?.stop()
+        updateSampling()
     }
 
     func startDiagnosis() {
@@ -345,6 +433,8 @@ struct AppMemoryAlerts {
             diagnostics.add(.init(date: Date(), title: "진단 중단", detail: "측정이 끊겼어요. 다시 시작해 주세요.", apps: []))
         }
         diagnostics.interrupt()
+        if !needsCPU { resetCPU() }
+        if !showingApps { appCPU.pause() }
         schedule()
     }
 

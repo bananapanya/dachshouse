@@ -2,13 +2,14 @@ import SwiftUI
 import Combine
 
 private struct WidgetDrag: NSViewRepresentable {
-    let open: () -> Void
+    let open: (CGPoint) -> Void
 
     final class Handle: NSView {
-        var open: (() -> Void)?
+        var open: ((CGPoint) -> Void)?
+        override var isFlipped: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
-            if event.clickCount == 2 { open?() }
+            if event.clickCount == 2 { open?(convert(event.locationInWindow, from: nil)) }
             else { window?.performDrag(with: event) }
         }
     }
@@ -19,71 +20,155 @@ private struct WidgetDrag: NSViewRepresentable {
 
 private struct WidgetSurface: View {
     @ObservedObject var model: HouseModel
+    @EnvironmentObject private var battery: BatteryMonitor
+    let id: String
     let open: (Page) -> Void
+    private var settings: Binding<WidgetOptions> {
+        Binding(get: { model.widgetBoard[id] }, set: { model.widgetBoard[id] = $0 })
+    }
+
+    private func edit() {
+        model.widgetBoard.selection = id
+        open(.mac)
+        model.editingWidget = true
+    }
     let visibility: (Bool) -> Void
     @HouseState private var hovered = false
 
     var body: some View {
-        WidgetCard(model: model)
-            .overlay { WidgetDrag { open(model.widget.content.page) } }
+        WidgetCard(model: model, id: id)
+            .overlay {
+                WidgetDrag { point in
+                    let page = model.widgetBoard[id].destination(at: point, hasBattery: battery.hasBattery)
+                    if page == .care { model.care.section = .week }
+                    open(page)
+                }
+            }
+            .contextMenu {
+                if settings.wrappedValue.design.usesContent {
+                    Picker("표시 정보", selection: settings.content) {
+                        ForEach(WidgetContent.allCases, id: \.self) { item in
+                            Label(item.label, systemImage: item.icon).tag(item)
+                        }
+                    }
+                }
+                Picker("레이아웃", selection: settings.design) {
+                    ForEach(WidgetLayout.allCases, id: \.self) { item in
+                        Label(item.title, systemImage: item.symbol).tag(item)
+                    }
+                }
+                Picker("스킨", selection: settings.skin) {
+                    ForEach(WidgetSkin.allCases, id: \.self) { skin in Text(skin.title).tag(skin) }
+                }
+                Picker("효과", selection: settings.decoration) {
+                    ForEach(WidgetEffect.allCases, id: \.self) { effect in Text(effect.title).tag(effect) }
+                }
+                Divider()
+                Toggle("작게", isOn: settings.compact)
+                Toggle("항상 위에 표시", isOn: settings.floating)
+                Button("위젯 꾸미기…", action: edit)
+            }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 9) {
                     Button {
-                        open(.mac)
-                        model.editingWidget = true
+                        edit()
                     } label: { Image(systemName: "slider.horizontal.3") }
                         .help("위젯 꾸미기").accessibilityLabel("위젯 꾸미기")
-                    Button { model.widget.enabled = false } label: { Image(systemName: "xmark") }
+                    Button { model.widgetBoard[id].enabled = false } label: { Image(systemName: "xmark") }
                         .help("위젯 숨기기").accessibilityLabel("위젯 숨기기")
                 }.buttonStyle(.plain).font(.system(size: 11, weight: .bold))
                     .padding(.horizontal, 9).padding(.vertical, 6).background(.regularMaterial, in: Capsule())
-                    .padding(8).opacity(hovered ? 1 : 0)
+                    .padding(8).opacity(hovered ? 1 : 0).allowsHitTesting(hovered)
             }
-            .onHover { hovered = $0 }
+            .onContinuousHover { event in
+                switch event {
+                case .active(let point): hovered = point.y <= 40
+                case .ended: hovered = false
+                }
+            }
             .background(WindowVisibility(changed: visibility))
     }
 }
 
 @MainActor final class WidgetController: ObservableObject {
-    private var panel: NSPanel?
+    private var panels = [String: NSPanel]()
+    private var frameNames = [String: String]()
+    private var visible = Set<String>()
     private var observers = Set<AnyCancellable>()
-    private var visible = false
     private var status = false
-    private var token = UUID()
 
     func connect(_ model: HouseModel, _ memory: MemoryMonitor, _ battery: BatteryMonitor,
                  _ network: NetworkMonitor, open: @escaping (Page) -> Void) {
         guard observers.isEmpty else { return }
+        let statusKey = UUID()
+        let outputs = model.$showDashboard.combineLatest(model.$showDiskMenu, memory.$showCPUMenu, memory.$showMenu)
+        model.$menuOptions.combineLatest(outputs, network.$showMenu, battery.$showMenu.combineLatest(battery.$reading))
+            .receive(on: RunLoop.main)
+            .map { options, shown, net, power in
+                (shown.0 && options[.dashboard].runs) || (shown.1 && options[.disk].runs) ||
+                (shown.2 && options[.cpu].runs) || (shown.3 && options[.memory].runs) ||
+                (net && options[.network].runs) || (power.0 && battery.hasBattery && options[.battery].runs)
+            }.removeDuplicates().sink { active in
+                DachsStride.shared.display(statusKey, visible: active)
+            }.store(in: &observers)
         model.$menuOptions.combineLatest(model.$showDashboard)
             .map { $1 && $0[.dashboard] == .mood }.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] value in
                 guard let self else { return }
                 status = value
                 memory.statusSampling = value
-                model.statusDiskVisible = value || visible
+                model.statusDiskVisible = value || !visible.isEmpty
             }.store(in: &observers)
-        model.$widget.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] options in
+        model.$widgetBoard.map(\.items).removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.sync(model, memory, battery, network, open: open) }.store(in: &observers)
+        model.arrangeWidgets.sink { [weak self] in
             guard let self else { return }
-            @MainActor func display(_ show: Bool) {
-                self.visible = show
-                memory.display(.widget, visible: show)
-                network.display(.widget, visible: show && model.widget.content == .network)
-                model.statusDiskVisible = show || self.status
+            var occupied = [CGRect]()
+            for item in model.widgetBoard.items {
+                guard let panel = panels[item.id], let screen = NSScreen.main else { continue }
+                let rect = WidgetBoard.place(size: panel.frame.size, in: screen.visibleFrame, occupied: occupied)
+                panel.setFrame(rect, display: true)
+                panel.saveFrame(usingName: item.frameName)
+                occupied.append(rect)
             }
-            guard options.enabled else {
-                token = UUID()
-                if let panel { panel.saveFrame(usingName: "DachsWidget"); panel.orderOut(nil) }
-                panel = nil
-                display(false)
-                return
+        }.store(in: &observers)
+    }
+
+    private func sync(_ model: HouseModel, _ memory: MemoryMonitor, _ battery: BatteryMonitor,
+                      _ network: NetworkMonitor, open: @escaping (Page) -> Void) {
+        let items = model.widgetBoard.items
+        let enabled = Set(items.filter(\.options.enabled).map(\.id))
+        for id in Array(panels.keys) where !enabled.contains(id) {
+            guard let window = panels.removeValue(forKey: id) else { continue }
+            if let name = frameNames[id] { window.saveFrame(usingName: name) }
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
+            visible.remove(id)
+        }
+        for id in Array(frameNames.keys) where !items.contains(where: { $0.id == id }) {
+            if let name = frameNames.removeValue(forKey: id) { NSWindow.removeFrame(usingName: name) }
+        }
+        // Even a widget that was hidden when the app launched may have a stored frame.
+        for item in items { frameNames[item.id] = item.frameName }
+
+        @MainActor func updateSampling(_ state: WidgetController) {
+            let live = model.widgetBoard.items.contains {
+                state.visible.contains($0.id) && $0.options.enabled && $0.options.design != .week
             }
+            memory.display(.widget, visible: live)
+            network.display(.widget, visible: model.widgetBoard.needsNetwork(visible: state.visible))
+            model.statusDiskVisible = !state.visible.isEmpty || state.status
+        }
+
+        for item in items where item.options.enabled {
+            let id = item.id, options = item.options
             let size = NSSize(width: options.width, height: options.height)
             let window: NSPanel
-            if let panel { window = panel }
+            if let existing = panels[id] { window = existing }
             else {
-                let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1100, height: 700)
-                let rect = NSRect(x: frame.maxX - size.width - 24, y: frame.maxY - size.height - 24,
-                                  width: size.width, height: size.height)
+                let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1100, height: 700)
+                let rect = WidgetBoard.place(size: size, in: screen, occupied: panels.values.map(\.frame))
                 window = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
                 window.title = "닥스 위젯"
@@ -93,17 +178,20 @@ private struct WidgetSurface: View {
                 window.backgroundColor = .clear
                 window.hasShadow = true
                 window.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle, .fullScreenAuxiliary]
-                let stamp = token
-                let root = WidgetSurface(model: model, open: open) { [weak self] value in
-                    guard let self, self.token == stamp else { return }
-                    display(value)
+                panels[id] = window
+                let root = WidgetSurface(model: model, id: id, open: open) { [weak self, weak window] show in
+                    guard let self, let window, self.panels[id] === window else { return }
+                    if show { self.visible.insert(id) } else { self.visible.remove(id) }
+                    updateSampling(self)
                 }.environmentObject(memory).environmentObject(battery).environmentObject(network)
                     .environment(\.locale, Locale(identifier: "ko_KR"))
                 let view = NSHostingView(rootView: root)
                 view.sizingOptions = []
                 window.contentView = view
-                window.setFrameAutosaveName("DachsWidget")
-                panel = window
+                window.setFrameAutosaveName(item.frameName)
+                if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
+                    window.setFrame(rect, display: true)
+                }
             }
             window.level = options.floating ? .floating : .normal
             if window.frame.size != size {
@@ -112,7 +200,7 @@ private struct WidgetSurface: View {
                 window.setFrame(window.constrainFrameRect(new, to: window.screen ?? NSScreen.main), display: true)
             }
             if !window.isVisible { window.orderFrontRegardless() }
-            display(visible)
-        }.store(in: &observers)
+        }
+        updateSampling(self)
     }
 }

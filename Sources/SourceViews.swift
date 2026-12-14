@@ -60,7 +60,7 @@ struct SourceInfo: View {
             Spacer(minLength: 2)
             if app.source.cask != nil && !app.protected {
                 Button("Cask 제거 검토") { model.reviewCask(app) }.buttonStyle(ActionStyle(primary: true))
-                    .disabled(model.moving || model.running.contains(app.bundle))
+                    .disabled(model.moving || model.running.contains(app.bundleKey))
             } else if app.source.manual && !app.protected {
                 Button("앱 위치 보기") { reveal(app.url) }.buttonStyle(ActionStyle())
             }
@@ -120,6 +120,7 @@ struct CaskSheet: View {
                 Text(c.command).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Ink.active, in: RoundedRectangle(cornerRadius: 8))
                 Text("관리되는 앱  ·  " + plan.affectedApps.joined(separator: ", ")).font(.headline)
+                BackupLine(center: model.care)
                 Text("Homebrew가 등록 정보와 패키지 구성 요소를 제거합니다. Cask 제거를 되돌리려면 다시 설치해야 합니다.").font(.callout)
                 if !c.actions.isEmpty { Text("영수증에 등록된 작업  ·  " + c.actions.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
                 if c.attention {

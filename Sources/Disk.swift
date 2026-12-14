@@ -106,7 +106,6 @@ extension Layout {
         var report = TrashReport()
         let apps = selected.contains(where: { $0.origin != .ai && $0.origin != .dev }) ? inventory() : []
         let groups = Dictionary(grouping: selected, by: \.origin)
-        let running = { Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)) }
         let transcripts = selected.filter { $0.kind == .history && $0.stamp.regular }.map(\.id)
         let openPaths = Self.openFiles(transcripts)
         for (origin, items) in groups {
@@ -127,12 +126,10 @@ extension Layout {
                     if item.kind == .app { failedBundle = true }
                 }
                 guard !failedBundle else { fail("앱 본체 이동 실패"); continue }
-                guard let rule = rules[path], item.kind == rule.kind, physical(item.url),
-                      let stamp = Stamp(path), stamp == item.stamp else {
+                guard let rule = rules[path], item.kind == rule.kind, rule.currentStamp() == item.stamp else {
                     fail("검사 후 변경되었거나 이동 대상에서 제외됨. 다시 검사하세요"); continue
                 }
-                if let id = rule.ownerID, running().contains(id) { fail("앱을 종료한 뒤 다시 시도하세요"); continue }
-                if runsInside(path) { fail("이 위치에서 실행 중인 앱을 종료하세요"); continue }
+                if let reason = rule.inUse { fail(reason); continue }
                 var current = item
                 if item.origin == .dev { current.size = Usage(item.url) }
                 if let reason = current.recentUse { fail(reason); continue }

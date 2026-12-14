@@ -38,4 +38,23 @@ DachsTerm 마스코트를 참조해 ImageGen으로 만든 투명 PNG입니다(20
 | Dachs-listen · Dachs-stretch · Dachs-peek | 메모리 압력 상승, 충전 중, 측정 대기 |
 | Skin-grove · Skin-coast · Skin-moon · Skin-snow · Skin-bloom | 초록 산책, 바닷가 노을, 달빛 숲, 눈 내린 밤, 벚꽃길 |
 
-위젯의 바닐라·월넛·그래파이트 배경은 SwiftUI로 그립니다. 그림 위의 글자와 수치는 현재 측정한 값으로 표시합니다.
+바닐라·월넛·그래파이트와 포슬린·터미널·청사진·오로라 스킨은 [WidgetSkin.swift](../Sources/WidgetSkin.swift)에서 그립니다. [위젯 차트](../Sources/WidgetCharts.swift)는 현재 측정값과 이력을 사용합니다. [대시보드 예시](../docs/images/data-light.png)에는 예시 데이터를 넣었습니다.
+
+## 닥스의 성장
+
+기존 성견의 금빛 털, 눈매와 귀 모양을 기준으로 같은 닥스의 아기, 청년, 노년 시기를 내장 ImageGen으로 그렸습니다. [시기별 비교](../docs/images/life-light.png)와 [참고 그림 및 생성 지시문](../Artwork/family/prompts.md)을 확인하세요.
+
+성견은 기존 파일명을 유지하고 나머지는 파일명에 시기를 넣습니다. 예를 들어 귀를 쫑긋한 아기는 Dachs-puppy-listen.png입니다.
+
+## 움직이는 닥스
+
+[닥스의 하루](../docs/images/dachs-motion.gif), 새근새근, 귀 쫑긋, 기지개는 성장 단계마다 [옆모습 16장](../Artwork/motion/study.md)을 사용합니다. [DachsCels.swift](../Sources/DachsCels.swift)의 순서와 간격에 맞춰 [WidgetDachs.swift](../Sources/WidgetDachs.swift)가 완성된 그림을 한 장씩 보여 줍니다. 단색은 각 자세에 맞춘 흰색 그림을 밝은 스킨에서 검게 칠합니다. 같은 성장 단계와 동작, 색상을 고른 위젯은 재생할 그림을 공유합니다.
+
+[달리기](../docs/images/dachs-widgets.gif)도 같은 옆모습을 사용합니다. [제작 도구](../Artwork/motion/BakeStride.swift)가 [성장 단계별 원화](../Artwork/motion/trot-layers.png)로 컬러와 단색 그림을 만듭니다. 완성된 24장을 가로 6칸, 세로 4칸에 담아 앱에 넣습니다. [메뉴 막대](../docs/images/dachs-menu.gif)는 한 장씩 건너뛴 12장을, 헤더와 산책 위젯은 24장을 재생합니다. CPU 사용률에 따라 한 주기가 0.5~1초 걸립니다.
+
+## 강아지와 고양이
+
+장모 닥스와 단모 닥스를 포함한 강아지 17마리와 고양이 16마리의 얼굴, 빼꼼, 낮잠 그림을 만들었습니다. [생성 지시문과 원화](../Artwork/pets/prompts.md)에서 일곱 장의 투명 PNG를 확인할 수 있습니다.
+
+- [PetPortraits.swift](../Sources/PetPortraits.swift)에서 원화마다 다른 여백에 맞춰 그림 영역을 지정합니다. 메뉴 막대와 위젯에는 필요한 크기로 렌더링합니다.
+- [PetArt.swift](../Sources/PetArt.swift)와 [PetRun.swift](../Sources/PetRun.swift)는 단색 아이콘과 12프레임 달리기를 그립니다. [장모 닥스](../docs/images/pet-longhair-light.png)의 단색과 컬러 달리기는 모두 기본 닥스와 같은 옆모습을 사용하며 선택한 성장 단계를 따릅니다. 단모 닥스는 별도 그림을 사용합니다.

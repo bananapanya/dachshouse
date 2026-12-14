@@ -89,10 +89,13 @@ struct DiagnosticRun {
     private var initial = [MemoryProcess.ID: Int64]()
     private var peakCPU = [MemoryProcess.ID: Double]()
     private var pressure = MemoryPressure.unknown
+    private var peakThermal = ProcessInfo.ThermalState.nominal
     private(set) var seconds = 0
     private(set) var samples = 0
 
-    mutating func record(_ sample: MemoryPoint, groups: [MemoryGroup]?, cpu: [MemoryProcess.ID: Double]) -> DiagnosticEvent? {
+    mutating func record(_ sample: MemoryPoint, groups: [MemoryGroup]?, cpu: [MemoryProcess.ID: Double],
+                         thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) -> DiagnosticEvent? {
+        if thermal.rawValue > peakThermal.rawValue { peakThermal = thermal }
         guard let start else {
             start = sample
             pressure = sample.pressure
@@ -109,7 +112,7 @@ struct DiagnosticRun {
         if sample.pressure.rawValue > pressure.rawValue { pressure = sample.pressure }
         for (id, load) in cpu { peakCPU[id] = max(peakCPU[id] ?? 0, load) }
         guard elapsed >= 29.8 else { return nil }
-        var detail = "최고 압력 \(pressure.label)  ·  메모리 \(memoryChangeText(sample.used - start.used))"
+        var detail = "최고 압력 \(pressure.label)  ·  최고 발열 \(peakThermal.label)  ·  메모리 \(memoryChangeText(sample.used - start.used))"
         if let a = start.swap, let b = sample.swap { detail += "  ·  스왑 " + memoryChangeText(b - a) }
         let apps = (groups ?? []).map { group in
             DiagnosticApp(group, change: initial[group.id].map { group.bytes - $0 }, cpu: peakCPU[group.id])

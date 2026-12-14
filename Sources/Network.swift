@@ -5,6 +5,17 @@ import Darwin
 struct TransferCounters: Equatable {
     let down, up: UInt64
 
+    static func change(_ links: [String: Self], from previous: [String: Self]) -> (down: Double, up: Double)? {
+        guard links.count == previous.count else { return nil }
+        var down = 0.0, up = 0.0
+        for (name, value) in links {
+            guard let old = previous[name], value.down >= old.down, value.up >= old.up else { return nil }
+            down += Double(value.down - old.down)
+            up += Double(value.up - old.up)
+        }
+        return (down, up)
+    }
+
     static func includes(_ name: String) -> Bool {
         // Count traffic on the underlying link once, excluding loopback, VPN and virtual bridges.
         ["en", "pdp_ip"].contains { prefix in
@@ -58,6 +69,16 @@ struct TransferHistory {
     private var last: (time: TimeInterval, links: [String: TransferCounters])?
     private(set) var rate: TransferRate?
     private(set) var samples = [TransferRate]()
+    private(set) var received: Double = 0
+    private(set) var sent: Double = 0
+    private(set) var seconds: TimeInterval = 0
+
+    mutating func resetTotals() {
+        received = 0
+        sent = 0
+        seconds = 0
+        pause()
+    }
 
     mutating func pause() {
         last = nil
@@ -67,26 +88,31 @@ struct TransferHistory {
     mutating func observe(_ links: [String: TransferCounters]?, time: TimeInterval, date: Date) {
         samples.removeAll { !(0...120).contains(date.timeIntervalSince($0.date)) }
         guard let links, !links.isEmpty else { pause(); return }
-        if let last, links.keys == last.links.keys, (0..<0.25).contains(time - last.time) { return }
-        defer { last = (time, links) }
-        let startsSegment = rate == nil
-        rate = nil
-        guard let last, (0.25...12).contains(time - last.time), links.keys == last.links.keys else { return }
-        var down = 0.0, up = 0.0
-        for (name, value) in links {
-            guard let old = last.links[name], value.down >= old.down, value.up >= old.up else { return }
-            down += Double(value.down - old.down)
-            up += Double(value.up - old.up)
+        guard let last, (0...12).contains(time - last.time),
+              let delta = TransferCounters.change(links, from: last.links) else {
+            self.last = (time, links)
+            rate = nil
+            return
         }
-        let next = TransferRate(date: date, down: down / (time - last.time), up: up / (time - last.time),
-                                startsSegment: startsSegment)
+        let elapsed = time - last.time
+        guard elapsed >= 0.25 else { return }
+        self.last = (time, links)
+        let next = TransferRate(date: date, down: delta.down / elapsed, up: delta.up / elapsed,
+                                startsSegment: rate == nil)
+        received += delta.down
+        sent += delta.up
+        seconds += elapsed
         samples.append(next)
         rate = next
     }
 }
 
 @MainActor final class NetworkMonitor: ObservableObject {
-    enum Surface { case page, popup, dashboard, widget }
+    func resetTotals() {
+        history.resetTotals()
+        schedule(force: true)
+    }
+    enum Surface { case page, popup, dashboard, widget, widgetPreview, quality }
     @Published private(set) var history = TransferHistory()
     @Published private(set) var interfaces = [String]()
     @Published var showMenu: Bool {
@@ -103,7 +129,8 @@ struct TransferHistory {
     private var visible = Set<Surface>()
     private let preferences: UserDefaults
     private var timer: Timer?
-    private var wake: AnyCancellable?
+    private var observers = Set<AnyCancellable>()
+    private var sleeping = false
     private var generation = 0
 
     init(preferences: UserDefaults = .standard) {
@@ -113,18 +140,27 @@ struct TransferHistory {
     deinit { timer?.invalidate() }
 
     func start() {
-        guard wake == nil else { return }
-        wake = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
-            .receive(on: RunLoop.main).sink { [weak self] _ in
-                self?.history.pause()
-                self?.schedule(force: true)
-            }
+        guard observers.isEmpty else { return }
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
+            self?.setSleeping(true)
+        }.store(in: &observers)
+        workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+            self?.setSleeping(false)
+        }.store(in: &observers)
         schedule()
     }
 
+    func setSleeping(_ value: Bool) {
+        sleeping = value
+        history.pause()
+        schedule(force: true)
+    }
+
     var cadence: TimeInterval? {
-        if !visible.isDisjoint(with: [.page, .popup, .dashboard]) { return 2 }
-        return showMenu || visible.contains(.widget) ? 5 : nil
+        guard !sleeping else { return nil }
+        if !visible.isDisjoint(with: [.page, .popup, .dashboard, .quality]) { return 2 }
+        return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview]) ? 5 : nil
     }
 
     func display(_ surface: Surface, visible show: Bool) {
@@ -133,7 +169,7 @@ struct TransferHistory {
     }
 
     private func schedule(force: Bool = false) {
-        guard wake != nil, force || timer?.timeInterval != cadence else { return }
+        guard !observers.isEmpty, force || timer?.timeInterval != cadence else { return }
         generation &+= 1
         timer?.invalidate()
         timer = nil
@@ -147,13 +183,16 @@ struct TransferHistory {
 
     private func sample() {
         guard cadence != nil else { return }
+        generation &+= 1
         let token = generation
         Task {
-            let counters = await Task.detached(priority: .utility) { TransferCounters.read() }.value
+            let (counters, time, date) = await Task.detached(priority: .utility) {
+                (TransferCounters.read(), ProcessInfo.processInfo.systemUptime, Date())
+            }.value
             guard token == generation else { return }
             let names = counters?.keys.sorted() ?? []
             if interfaces != names { interfaces = names }
-            history.observe(counters, time: ProcessInfo.processInfo.systemUptime, date: Date())
+            history.observe(counters, time: time, date: date)
         }
     }
 }

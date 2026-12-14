@@ -8,6 +8,7 @@ struct Overview: View {
                 HStack {
                     PageTitle(title: "저장 공간", subtitle: "디스크 사용량과 폴더별 변화를 확인하세요.")
                     Spacer()
+                    Button("공간 경고") { model.care.section = .storage; model.switchPage(.care) }.buttonStyle(ActionStyle())
                     if let p = model.disk {
                         Label(p.date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)

@@ -130,10 +130,14 @@ extension Layout {
         let path = "Library/Application Support/com.apple.TCC/TCC.db"
         return [home.appendingPathComponent(path)] + (home == userHome ? [URL(fileURLWithPath: "/" + path)] : [])
     }
-    func stalePermissions(apps: [MacApp]) -> PermissionState {
+    func stalePermissions(apps: [MacApp], onRead: (URL, [Grant]) -> Void = { _, _ in }) -> PermissionState {
         var grants = [Grant](), missing = 0
         for store in permissionStores {
-            do { grants += try PermissionStore.read(store) }
+            do {
+                let rows = try PermissionStore.read(store)
+                onRead(store, rows)
+                grants += rows
+            }
             catch PermissionStore.Failure.denied { return .denied }
             catch PermissionStore.Failure.missing { missing += 1 }
             catch PermissionStore.Failure.unreadable(let reason) { return .failed(reason) }
@@ -181,7 +185,8 @@ extension Layout {
     func clearStalePermissions(_ clients: [String], clear: (String) throws -> Void = { try PermissionReset.withStandIn($0) }) -> PermissionReport {
         var report = PermissionReport()
         let apps = inventory()
-        let before = stalePermissions(apps: apps).items
+        var stores = Set<URL>()
+        let before = stalePermissions(apps: apps) { url, _ in stores.insert(url) }.items
         var tried = [String](), problems = [String: String]()
         for client in clients {
             guard before.contains(where: { $0.client == client && !$0.isPath }) else {
@@ -190,14 +195,18 @@ extension Layout {
             tried.append(client)
             do { try clear(client) } catch { problems[client] = error.localizedDescription }
         }
-        // tccutil reports success even when it removed nothing. Trust only a second look.
-        report.state = stalePermissions(apps: apps)
-        guard case .ready(let left, _) = report.state else {
+        // A client can disappear from the filtered list without losing its grants.
+        var remaining = Set<String>()
+        report.state = stalePermissions(apps: apps) { url, rows in
+            stores.remove(url)
+            for row in rows where !row.isPath { remaining.insert(row.client.lowercased()) }
+        }
+        guard case .ready = report.state, stores.isEmpty else {
             report.failed += tried.map { $0 + "  ·  지워졌는지 확인하지 못했어요" }
             return report
         }
         for client in tried {
-            if left.contains(where: { $0.client == client }) {
+            if remaining.contains(client.lowercased()) {
                 report.failed.append(client + "  ·  " + (problems[client] ?? "macOS가 지우지 않았어요. 시스템 설정에서 직접 지우세요"))
             } else { report.cleared.append(client) }
         }

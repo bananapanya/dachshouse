@@ -4,6 +4,7 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case mac = "내 Mac", memory = "메모리", overview = "저장 공간", battery = "배터리"
+    case care = "Mac 관리"
     case network = "네트워크", diagnosis = "Mac 진단", activity = "활동 기록", background = "백그라운드"
     case apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
     var id: Self { self }
@@ -11,6 +12,7 @@ enum Page: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .mac: return "desktopcomputer"
+        case .care: return "square.grid.2x2"
         case .diagnosis: return "stethoscope"
         case .memory: return "memorychip"
         case .overview: return "internaldrive"
@@ -32,15 +34,23 @@ struct Review: Identifiable { let id = UUID(); let items: [Candidate] }
 struct Notice: Identifiable { let id = UUID(); let title: String; let detail: String; var trashed = false }
 
 @MainActor final class HouseModel: ObservableObject {
+    let care: CareCenter
     private let preferences: UserDefaults
     @Published private(set) var events = [HouseEvent]()
     private var sleepStart: (date: Date, level: Int?)?
+    private var lastWake: Date?
+    private var lastThermal: ProcessInfo.ThermalState?
     private var workspaceObservers = Set<AnyCancellable>()
-    @Published var widget = WidgetOptions() {
+    @Published var widgetBoard = WidgetBoard() {
         didSet {
-            if let data = try? JSONEncoder().encode(widget) { preferences.set(data, forKey: "widgetOptions") }
+            if let data = try? JSONEncoder().encode(widgetBoard) { preferences.set(data, forKey: "widgetBoard") }
         }
     }
+    var widget: WidgetOptions {
+        get { widgetBoard[widgetBoard.selection] }
+        set { widgetBoard[widgetBoard.selection] = newValue }
+    }
+    let arrangeWidgets = PassthroughSubject<Void, Never>()
     @Published var editingWidget = false
     var statusDiskVisible = false {
         didSet { if statusDiskVisible != oldValue { scheduleDiskMenu() } }
@@ -77,8 +87,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
-        if let data = preferences.data(forKey: "widgetOptions"),
-           let saved = try? JSONDecoder().decode(WidgetOptions.self, from: data) { widget = saved }
+        care = CareCenter(preferences: preferences)
+        widgetBoard = WidgetBoard.restore(from: preferences)
         if let data = preferences.data(forKey: "houseEvents"),
            let saved = try? JSONDecoder().decode([HouseEvent].self, from: data) {
             events = saved
@@ -101,13 +111,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         didSet {
             guard tidySettings != oldValue else { return }
             if let data = try? JSONEncoder().encode(tidySettings) { preferences.set(data, forKey: "tidySettings") }
-            let o = oldValue, n = tidySettings
-            // Results that no longer match the settings would only fail their recheck, so they go.
-            if o.off != n.off || o.extra != n.extra { tidyGroups[.duplicates] = nil; tidyGroups[.versions] = nil }
-            if o.minimum != n.minimum { tidyGroups[.duplicates] = nil }
-            if o.versionWords != n.versionWords { tidyGroups[.versions] = nil }
-            if o.sortTargets != n.sortTargets || o.rules != n.rules || o.others != n.others { tidyGroups[.sort] = nil }
-            if o.keep != n.keep || o.versionKeep != n.versionKeep { rekeepTidy() }
+            for tab in TidyTab.allCases where tidySettings.needsRescan(tab, since: oldValue) { tidyGroups[tab] = nil }
+            if oldValue.keep != tidySettings.keep || oldValue.versionKeep != tidySettings.versionKeep { rekeepTidy() }
             tidyChecked.formIntersection((tidyGroups[tidyTab] ?? []).flatMap { $0.removable.map(\.id) })
         }
     }
@@ -168,25 +173,36 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var diskMenuTimer: Timer?
     private var initialized = false
     var layout: Layout {
-        let extra = UserDefaults.standard.stringArray(forKey: "appFolders") ?? []
+        let extra = preferences.stringArray(forKey: "appFolders") ?? []
         var l = Layout()
         l.appRoots += extra.map { URL(fileURLWithPath: $0) }
-        l.projectRoots += (UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
+        l.projectRoots += (preferences.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
         return l
     }
     var currentApp: MacApp? { apps.first { $0.id == appID } }
     var selected: [Candidate] { candidates.filter { checked.contains($0.id) } }
-    func start() {
+    func start(memory: MemoryMonitor? = nil, battery: BatteryMonitor? = nil) {
         guard !initialized else { return }
         initialized = true
+        care.start(memory: memory, battery: battery)
+        if care.measureAtLaunch {
+            memory?.startStartup()
+            refreshLogin()
+        }
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
             self?.beginSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
         }.store(in: &workspaceObservers)
         workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             self?.endSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
+            self?.observeThermal(ProcessInfo.processInfo.thermalState, at: Date())
             if self?.showDiskMenu == true || self?.statusDiskVisible == true { self?.refreshCapacityIfStale() }
         }.store(in: &workspaceObservers)
+        observeThermal(ProcessInfo.processInfo.thermalState, at: Date())
+        NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+            .receive(on: RunLoop.main).sink { [weak self, weak memory] _ in
+                self?.observeThermal(ProcessInfo.processInfo.thermalState, at: Date(), cpu: memory?.cpuHistory.last)
+            }.store(in: &workspaceObservers)
         NSApp.appearance = appearance.native
         do {
             let first = !fm.fileExists(atPath: DiskHistory.storage.path)
@@ -201,6 +217,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             notice = Notice(title: "이전 측정 기록을 열 수 없어요", detail: error.localizedDescription)
         }
         tidyLog = TidyLog.read()
+        if let issue = tidyLog.readError {
+            notice = Notice(title: "되돌리기 기록을 열 수 없어요", detail: "새로 옮긴 파일은 이번 실행 중에만 되돌릴 수 있어요.\n" + issue)
+        }
         tick()
         // Reading free space is nearly free. Anything that walks files waits for the user, except sorting the user scheduled.
         clock = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
@@ -223,9 +242,23 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         sleepStart = (date, level)
     }
     func endSleep(date: Date, level: Int?) {
+        lastWake = date
+        lastThermal = nil
         defer { sleepStart = nil }
         guard let start = sleepStart, date > start.date else { return }
         record(.init(kind: .sleep, date: date, start: start.date, before: start.level, after: level))
+    }
+    func observeThermal(_ state: ProcessInfo.ThermalState, at date: Date, cpu: (date: Date, busy: Double)? = nil) {
+        guard sleepStart == nil, state != lastThermal else { return }
+        defer { lastThermal = state }
+        care.noteThermal(state, at: date)
+        guard lastThermal != nil || state != .nominal else { return }
+        var percent: Int?
+        if let cpu, (0...30).contains(date.timeIntervalSince(cpu.date)), cpu.date > (lastWake ?? .distantPast),
+           (0...1).contains(cpu.busy) {
+            percent = Int((cpu.busy * 100).rounded())
+        }
+        record(.init(kind: .thermal, date: date, thermalState: state.rawValue, systemCPU: percent))
     }
     private func scheduleDiskMenu() {
         diskMenuTimer?.invalidate()
@@ -255,8 +288,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         if initialized && capacityIsStale(now: Date()) { refreshCapacity() }
     }
     func refreshCapacity() {
-        if let point = VolumePoint.read() {
+        if let point = VolumePoint.read(), point.valid {
             disk = point
+            care.checkSpace(point)
+            if let last = history.points.last, last.date > point.date { history.points.removeAll { $0.date > point.date } }
             if history.points.last.map({ point.date.timeIntervalSince($0.date) >= 55 }) ?? true {
                 history.sample(point)
                 save()
@@ -268,7 +303,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         history.folders.forEach { measure($0.url) }
     }
     func refreshRunning() {
-        running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        running = Layout.runningBundleIDs
         runningPaths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
     }
     func refreshLogin() {
@@ -292,8 +327,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             sleepRequestDate = Date()
         }
     }
-    func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundle) }
-    func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundle == app.bundle && $0.id != app.id } }
+    func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundleKey) }
+    func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundleKey == app.bundleKey && $0.id != app.id } }
     func pickFolder(appRoot: Bool = false, projectRoot: Bool = false) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -301,14 +336,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         panel.prompt = appRoot || projectRoot ? "검색 폴더 추가" : "모니터링 시작"
         guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath().standardizedFileURL else { return }
         if appRoot {
-            var paths = UserDefaults.standard.stringArray(forKey: "appFolders") ?? []
+            var paths = preferences.stringArray(forKey: "appFolders") ?? []
             if !layout.appRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
-            UserDefaults.standard.set(paths, forKey: "appFolders")
+            preferences.set(paths, forKey: "appFolders")
             discover()
         } else if projectRoot {
-            var paths = UserDefaults.standard.stringArray(forKey: "projectFolders") ?? []
+            var paths = preferences.stringArray(forKey: "projectFolders") ?? []
             if !layout.projectRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
-            UserDefaults.standard.set(paths, forKey: "projectFolders")
+            preferences.set(paths, forKey: "projectFolders")
             reloadCandidates()
         } else {
             watchFolder(url)
@@ -504,7 +539,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
     }
     func lockReason(_ item: Candidate) -> String? {
-        if item.ownerID.map(running.contains) ?? false { return "앱 실행 중" }
+        if let id = item.ownerID, running.contains(id.lowercased()) { return "앱 실행 중" }
         if runningPaths.contains(where: { $0 == item.id || $0.hasPrefix(item.id + "/") }) { return "이 위치의 앱 실행 중" }
         return item.recentUse
     }
@@ -640,7 +675,10 @@ extension HouseModel {
         Task {
             let groups = await Task.detached(priority: .userInitiated) { locations.tidyGroups(tab, roots: roots, settings: settings) }.value
             tidyBusy.remove(tab)
+            guard !tidySettings.needsRescan(tab, since: settings),
+                  roots == (tab == .sort ? sortRoots : activeTidyRoots) else { return }
             tidyGroups[tab] = groups
+            if settings.keep != tidySettings.keep || settings.versionKeep != tidySettings.versionKeep { rekeepTidy() }
             tidyScanned[tab] = Date()
         }
     }
@@ -724,18 +762,19 @@ extension HouseModel {
                 let bytes = review.items.filter { paths.contains($0.file.id) }.reduce(Int64(0)) { $0 + $1.file.size }
                 record(.init(kind: .trash, date: Date(), count: paths.count, bytes: bytes))
             }
-            finishTidy(report, auto: false)
+            let logError = finishTidy(report, auto: false)
             let parts = [report.trashed.isEmpty ? nil : "휴지통으로 \(report.trashed.count)개", report.moved.isEmpty ? nil : "폴더로 \(report.moved.count)개"].compactMap { $0 }
             var detail = [String]()
             if !report.trashed.isEmpty { detail.append("휴지통을 비우기 전에는 되돌릴 수 있어요.") }
             if !report.moved.isEmpty { detail.append("옮긴 파일은 폴더 정리 화면의 '되돌리기'로 제자리에 돌려놓을 수 있어요.") }
+            if let logError { detail.append(logError) }
             if !report.failed.isEmpty { detail.append("정리하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")) }
             notice = Notice(title: parts.isEmpty ? "정리한 파일이 없어요" : parts.joined(separator: ", ") + " 정리했어요",
                             detail: detail.joined(separator: "\n"), trashed: !report.trashed.isEmpty)
         }
     }
     /// Takes handled files out of every list and remembers the moves for undo.
-    private func finishTidy(_ report: TidyReport, auto: Bool) {
+    private func finishTidy(_ report: TidyReport, auto: Bool) -> String? {
         let gone = Set(report.trashed + report.moved.map(\.from))
         if !gone.isEmpty {
             for (tab, groups) in tidyGroups {
@@ -748,12 +787,14 @@ extension HouseModel {
             }
             tidyChecked.subtract(gone)
         }
+        if !report.trashed.isEmpty { staleTrash() }
         if !report.moved.isEmpty {
             record(.init(kind: auto ? .autoSort : .sort, date: Date(), count: report.moved.count))
             tidyLog.add(TidyBatch(date: Date(), auto: auto, moves: report.moved))
-            do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
+            do { try tidyLog.write() }
+            catch { return "되돌리기 기록을 저장하지 못했어요. 이번 실행 중에만 되돌릴 수 있어요.\n" + error.localizedDescription }
         }
-        if !report.trashed.isEmpty { staleTrash() }
+        return nil
     }
     func undoTidy() {
         guard !moving, let batch = tidyLog.batches.last else { return }
@@ -763,13 +804,14 @@ extension HouseModel {
             moving = false
             tidyLog.batches.removeLast()
             if !result.restored.isEmpty { record(.init(kind: .undo, date: Date(), count: result.restored.count)) }
-            do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
+            var detail = result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 돌려놓았어요."
+                : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n")
+            do { try tidyLog.write() }
+            catch { detail += "\n\n되돌리기 기록을 저장하지 못했어요. " + error.localizedDescription }
             // Paths in the lists are stale now; the files are back where a new scan will find them.
             tidyGroups = [:]
             tidyChecked.removeAll()
-            notice = Notice(title: "\(result.restored.count)개를 제자리로 돌려놓았어요",
-                            detail: result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 돌려놓았어요."
-                                : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n"))
+            notice = Notice(title: "\(result.restored.count)개를 제자리로 돌려놓았어요", detail: detail)
         }
     }
     /// Sorting the user scheduled. Checked on launch and with the hourly free-space reading.
@@ -781,7 +823,7 @@ extension HouseModel {
         Task {
             let report = await Task.detached(priority: .utility) { locations.autoSort(settings) }.value
             moving = false
-            finishTidy(report, auto: true)
+            if let issue = finishTidy(report, auto: true) { notice = Notice(title: "자동 분류 기록 저장 실패", detail: issue) }
             if !report.moved.isEmpty { tidyGroups[.sort] = nil }
             autoStatus = dayTime(Date()) + " · " + (report.moved.isEmpty ? "옮길 파일 없음" : "\(report.moved.count)개 옮김")
                 + (report.failed.isEmpty ? "" : " · 건너뜀 \(report.failed.count)개")

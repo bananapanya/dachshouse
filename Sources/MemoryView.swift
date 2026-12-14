@@ -41,7 +41,7 @@ struct MemoryView: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 370)
                 Spacer()
                 if let sample = monitor.reading {
-                    Label("\(sample.date.formatted(.dateTime.hour().minute().second()))  ·  \(monitor.interval)초마다 갱신",
+                    Label("\(sample.date.formatted(.dateTime.hour().minute().second()))  ·  설정 간격 \(monitor.interval)초",
                           systemImage: "clock.arrow.circlepath").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }

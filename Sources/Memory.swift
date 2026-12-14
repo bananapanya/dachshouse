@@ -138,8 +138,10 @@ struct MemoryPoint: Codable {
     let used, compressed: Int64
     let swap: Int64?
     let pressure: MemoryPressure
+    let cpuBusy: Double?
 
-    init(_ sample: MemoryReading) {
+    init(_ sample: MemoryReading, cpuBusy: Double? = nil) {
+        self.cpuBusy = cpuBusy
         date = sample.date
         used = sample.used
         compressed = sample.compressed

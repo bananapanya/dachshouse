@@ -1,6 +1,9 @@
 import AppKit
 
 @MainActor func checkDiagnostics() async throws {
+    #if HOUSE_TESTS
+    try checkWidgetData()
+    #endif
     let id = "DachsHouse.DiagnosticChecks." + UUID().uuidString
     let prefs = UserDefaults(suiteName: id)!
     defer { prefs.removePersistentDomain(forName: id) }
@@ -86,6 +89,13 @@ import AppKit
     network.display(.widget, visible: true)
     try expect(monitor.cadence == 5 && monitor.needsCPU && !monitor.needsProcesses && network.cadence == 5,
                "Widget never triggers process walks")
+    monitor.interval = 2
+    monitor.setWindowVisible(true)
+    try expect(monitor.cadence == 5 && !monitor.needsProcesses, "An unrelated window does not speed up widget polling")
+    monitor.display(.mac, visible: true)
+    try expect(monitor.cadence == 2 && monitor.needsProcesses, "A visible Mac page still uses its configured interval")
+    monitor.display(.mac, visible: false)
+    monitor.setWindowVisible(false)
     monitor.display(.widget, visible: false)
     network.display(.widget, visible: false)
     try expect(network.cadence == nil && monitor.cadence == 300, "Covered widget returns to idle")
@@ -95,6 +105,48 @@ import AppKit
     let next = HouseModel(preferences: prefs)
     try expect(house.widget == next.widget && next.menuOptions[.dashboard] == .mood &&
                !MenuMetric.cpu.glyphs.contains(.mood), "Persist skin and keep the status icon dashboard-only")
+    let old = Data(#"{"enabled":true,"floating":true,"compact":true,"content":"network","skin":"moon","fixedPose":"dig"}"#.utf8)
+    let legacy = try JSONDecoder().decode(WidgetOptions.self, from: old)
+    try expect(legacy == house.widget && legacy.design == .classic && legacy.age == nil &&
+               next.menuOptions.age == .adult && next.menuOptions.header == .house,
+               "Existing panels follow the original adult without losing their skin, content or pose")
+    house.menuOptions.age = .senior
+    house.menuOptions.header = .runner
+    house.menuOptions[.cpu] = .sprint
+    house.widget.age = .puppy
+    house.widget.design = .strip
+    let styled = HouseModel(preferences: prefs)
+    try expect(styled.widget == house.widget && styled.widget.height == 72 && styled.widget.width == 176 &&
+               styled.menuOptions.age == .senior && styled.menuOptions.header == .runner &&
+               styled.menuOptions[.cpu] == .sprint && styled.menuOptions[.dashboard] == .mood,
+               "The widget age override, header and individual outputs survive relaunch")
+    styled.widget.age = nil
+    styled.widget.compact = false
+    for design in WidgetLayout.allCases {
+        styled.widget.design = design
+        let restored = HouseModel(preferences: prefs)
+        try expect(restored.widget.design == design && restored.widget.age == nil && restored.widget.width == 352 &&
+                   restored.widget.height == (design == .strip ? 72 : 176) && restored.widget.fixedPose == .dig,
+                   "Switching layouts keeps the saved pose and restores the correct panel size")
+    }
+    try expect(MenuMetric.allCases.allSatisfy { $0.glyphs.filter(\.runs) == [.runner, .sprint] },
+               "Every menu item supports both runner styles")
+    #if HOUSE_TESTS
+    try checkDachsMotion()
+    try expect(DachsStride.fps(nil) == 12 && DachsStride.fps(.nan) == 12 &&
+               DachsStride.fps(-1) == 12 && DachsStride.fps(2) == 24 &&
+               DachsStride.fps(0.2) < DachsStride.fps(0.8) &&
+               DachsStride.cyclesPerSecond(DachsStride.fps(0.5)) == 1.5,
+               "Menu and widget share one to two strides per second as CPU load rises")
+    for age in DachsAge.allCases {
+        for color in [false, true] {
+            let frames = (0..<DachsStride.frames).map { DachsRunner.image(age: age, color: color, frame: $0) }
+            try expect(frames.allSatisfy { $0.size == NSSize(width: 32, height: 18) && $0.isTemplate == !color } &&
+                       frames[0] === DachsRunner.image(age: age, color: color, frame: 0),
+                       "Running icons reuse fixed-size frames without shifting adjacent menu items")
+        }
+    }
+    #endif
     let low = BatteryReading(source: ["Type":"InternalBattery", "Max Capacity":100, "Current Capacity":6, "Power Source State":"Battery Power"])
     let charging = BatteryReading(source: ["Type":"InternalBattery", "Power Source State":"AC Power", "Is Charging":true])
     let full = VolumePoint(date: now, total: 1000, free: 20)

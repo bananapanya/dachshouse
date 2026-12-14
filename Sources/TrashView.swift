@@ -66,6 +66,7 @@ struct EmptyTrashSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             PageTitle(title: "휴지통을 비울까요?", subtitle: model.trash.summary ?? "안에 든 파일을 확인하지 못한 상태예요.")
             Label("완전히 삭제되어 되돌릴 수 없습니다.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(Ink.clay)
+            BackupLine(center: model.care)
             Text("DachsHouse로 옮긴 것뿐 아니라 휴지통에 있는 모든 파일이 지워집니다. 연결된 외장 디스크와 iCloud Drive의 휴지통도 함께 비워질 수 있어요.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             if model.trash.items.isEmpty {
@@ -85,6 +86,6 @@ struct EmptyTrashSheet: View {
                 Button("취소") { model.confirmEmpty = false }.keyboardShortcut(.defaultAction) // Return must never erase.
                 Button("완전히 삭제", role: .destructive) { model.emptyTrash() }
             }
-        }.padding(22).frame(width: 520, height: 360)
+        }.padding(22).frame(width: 520, height: 400)
     }
 }

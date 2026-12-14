@@ -25,7 +25,8 @@ struct DiagnosisView: View {
                     } else {
                         Text("메모리 압력 " + pressure.label + (log.load.sustained ? "  ·  CPU 부하 지속" : ""))
                             .font(.title3.bold())
-                        Text("CPU " + cpuPercent(memory.cpu?.busy) + "   ·   스왑 " + memoryText(memory.reading?.swapUsed))
+                        Text("CPU " + cpuPercent(memory.cpu?.busy) + "   ·   발열 " + ProcessInfo.processInfo.thermalState.label +
+                             "   ·   스왑 " + memoryText(memory.reading?.swapUsed))
                             .monospacedDigit()
                         if !log.rising.isEmpty { Text("메모리가 지속적으로 늘어난 앱 \(log.rising.count)개").font(.caption.bold()) }
                     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 extension HouseModel {
-    func timeline(_ memory: MemoryMonitor, _ battery: BatteryMonitor, now: Date = Date()) -> [ActivityRow] {
-        ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events, now: now)
+    func timeline(_ memory: MemoryMonitor, _ battery: BatteryMonitor, now: Date = Date(), scope: ActivityRow.Scope) -> [ActivityRow] {
+        ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events, now: now, scope: scope)
     }
 }
 
@@ -16,9 +16,7 @@ struct ActivityView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { clock in
             let now = max(clock.date, Date())
-            let rows = model.timeline(memory, battery, now: now).filter {
-                (category == nil || $0.category == category) && now.timeIntervalSince($0.date) <= Double(hours * 3600)
-            }
+            let rows = model.timeline(memory, battery, now: now, scope: .history(hours: hours, category: category))
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     PageTitle(title: "활동 기록", subtitle: "Mac 상태가 달라진 시각과 실제로 확인한 변화를 모았어요.")
@@ -34,7 +32,7 @@ struct ActivityView: View {
                         ForEach(ActivityRow.Category.allCases, id: \.self) { value in
                             Text(value.rawValue).tag(Optional(value))
                         }
-                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 480)
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 540)
                     Spacer()
                     Text("\(rows.count)건").font(.callout).foregroundStyle(.secondary)
                 }
@@ -72,7 +70,9 @@ struct ActivityView: View {
                         }
                     }.panelStyle()
                 }
-                Text("여유 공간은 연속 측정 사이에 100MB 이상 변한 경우를 표시해요. 휴지통에 옮긴 양과 실제 여유 공간 변화는 다를 수 있어요.")
+                Text(category == .thermal
+                     ? "발열은 macOS가 알려 준 Mac 전체 상태예요. 같은 시각에 측정한 CPU 사용률만으로 원인을 알 수는 없어요."
+                     : "여유 공간은 연속 측정 사이에 100MB 이상 변한 경우를 표시해요. 휴지통에 옮긴 양과 실제 여유 공간 변화는 다를 수 있어요.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }.padding(26)
         }
@@ -96,9 +96,17 @@ struct DashboardMenu: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if model.menuOptions[.dashboard] == .mood {
-                    PoseArt(pose: model.mood(memory: memory, battery: battery).pose, height: 54).frame(width: 114)
-                } else { HouseArt().frame(width: 105, height: 58) }
+                let glyph = model.menuOptions[.dashboard]
+                let mood = model.mood(memory: memory, battery: battery)
+                Group {
+                    if let pet = model.menuOptions.pet(for: .dashboard) {
+                        PetPreview(pet: pet, glyph: glyph, mood: mood, age: model.menuOptions.age,
+                                   color: model.menuOptions.petInColor(.dashboard))
+                    } else {
+                        HeaderArtwork(style: glyph.runs ? .runner : (glyph == .mood ? .mood : model.menuOptions.header),
+                                      age: model.menuOptions.age, mood: mood, height: 58)
+                    }
+                }.frame(width: 114, height: 58)
             }
             VStack(spacing: 0) {
                 jump(.mac, "CPU", "cpu", cpuPercent(memory.cpu?.busy))
@@ -113,7 +121,7 @@ struct DashboardMenu: View {
                 Spacer()
                 Button("전체 보기") { open(.activity) }.buttonStyle(.plain).foregroundStyle(Ink.accent)
             }
-            if let row = model.timeline(memory, battery).first {
+            if let row = model.timeline(memory, battery, scope: .latest).first {
                 Button {
                     if row.category == .sleep { model.backgroundTab = .sleep }
                     open(row.destination)

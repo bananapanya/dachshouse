@@ -9,7 +9,7 @@ struct Content: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 40, height: 40)
+                    DachsHeaderButton(model: model, size: 40)
                     Text("DachsHouse").font(.system(size: 18, weight: .semibold, design: .rounded)).tracking(-0.5)
                 }.padding(.top, 18).padding(.bottom, 16)
                 GeometryReader { area in
@@ -63,16 +63,17 @@ struct Content: View {
             Group {
                 switch model.page {
                 case .mac: MacView(model: model)
+                case .care: CareView(model: model, center: model.care)
                 case .diagnosis: DiagnosisView(model: model)
                 case .activity: ActivityView(model: model)
-                case .network: NetworkView()
+                case .network: NetworkView(model: model)
                 case .background: BackgroundView(model: model)
                 case .memory: MemoryView().environmentObject(model)
                 case .overview: Overview(model: model)
                 case .apps: AppsView(model: model)
                 case .trash: TrashView(model: model)
                 case .tidy: TidyView(model: model)
-                case .battery: BatteryView()
+                case .battery: BatteryView(model: model)
                 case .dev, .agents, .remains: CleanupPage(model: model).id(model.page)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Ink.paper)

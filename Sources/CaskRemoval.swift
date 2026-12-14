@@ -88,17 +88,18 @@ extension Layout {
         var result = TrashReport()
         guard !plan.extras.isEmpty else { return result }
         let other = inventory()
-        guard !other.contains(where: { $0.bundle == plan.app.bundle && !$0.placement.stray }) else {
+        guard !other.contains(where: { $0.bundleKey == plan.app.bundleKey && !$0.placement.stray }) else {
             throw HouseError("Homebrew 명령은 끝났지만 앱 사본이 있어 선택한 사용자 파일을 보관했습니다.")
         }
         let rules = appRules(plan.app, apps: other + [plan.app])
-        let allowed = Set(rules.filter { $0.kind != .app }.map { $0.url.path })
+        let allowed = Dictionary(uniqueKeysWithValues: rules.filter { $0.kind != .app }.map { ($0.url.path, $0) })
         for item in plan.extras {
-            guard item.origin == .app(plan.app.id), allowed.contains(item.id), physical(item.url) else {
+            guard item.origin == .app(plan.app.id), let rule = allowed[item.id], rule.kind == item.kind else {
                 result.failed.append(shortPath(item.url) + " · 소유 관계 재확인 필요"); continue
             }
-            guard let stamp = Stamp(item.id) else { continue } // May be part of the cask uninstall itself.
-            guard stamp == item.stamp else { result.failed.append(shortPath(item.url) + " · 검사 후 변경됨"); continue }
+            if Stamp(item.id) == nil && errno == ENOENT { continue } // May be part of the cask uninstall itself.
+            guard rule.currentStamp() == item.stamp else { result.failed.append(shortPath(item.url) + " · 검사 후 변경됨"); continue }
+            if let reason = rule.inUse { result.failed.append(shortPath(item.url) + " · " + reason); continue }
             do { try fm.trashItem(at: item.url, resultingItemURL: nil); result.moved.append(item.id) }
             catch { result.failed.append(shortPath(item.url) + " · " + error.localizedDescription) }
         }

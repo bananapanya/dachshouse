@@ -80,21 +80,53 @@ struct PageTitle: View {
         }
     }
 }
-/// Mascot poses. Originals and unused poses are in Artwork/poses.
+enum DachsAge: String, CaseIterable, Codable {
+    case puppy, young, adult, senior
+    var title: String {
+        switch self {
+        case .puppy: return "아기 닥스"
+        case .young: return "청년 닥스"
+        case .adult: return "성견 닥스"
+        case .senior: return "노년 닥스"
+        }
+    }
+}
+
+private struct DachsAgeKey: EnvironmentKey {
+    static let defaultValue = DachsAge.adult
+}
+
+extension EnvironmentValues {
+    var dachsAge: DachsAge {
+        get { self[DachsAgeKey.self] }
+        set { self[DachsAgeKey.self] = newValue }
+    }
+}
+
 enum Pose: String, CaseIterable, Codable { case sniff, stretch, listen, retrieve, peek, rest, run, sleep, dig }
-struct PoseArt: View {
-    let pose: Pose
-    let height: CGFloat
+
+enum DachsArt {
     private static let cache = NSCache<NSString, NSImage>()
-    private var image: NSImage? {
-        let key = "Dachs-" + pose.rawValue
+    static func image(_ pose: Pose, age: DachsAge) -> NSImage? {
+        let key = "Dachs-" + (age == .adult ? "" : age.rawValue + "-") + pose.rawValue
         if let hit = Self.cache.object(forKey: key as NSString) { return hit }
-        guard let image = Bundle.main.url(forResource: key, withExtension: "png").flatMap(NSImage.init(contentsOf:)) else { return nil }
+        guard let image = Bundle.main.url(forResource: key, withExtension: "png").flatMap(NSImage.init(contentsOf:)) else {
+            return age == .adult ? nil : Self.image(pose, age: .adult)
+        }
         Self.cache.setObject(image, forKey: key as NSString)
         return image
     }
+}
+
+struct PoseArt: View {
+    let pose: Pose
+    let height: CGFloat
+    var age: DachsAge? = nil
+    @Environment(\.dachsAge) private var family
     var body: some View {
-        if let image { Image(nsImage: image).resizable().interpolation(.high).scaledToFit().frame(height: height).accessibilityHidden(true) }
+        if let image = DachsArt.image(pose, age: age ?? family) {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit().frame(height: height).accessibilityHidden(true)
+        }
     }
 }
 struct EmptyBlock: View {

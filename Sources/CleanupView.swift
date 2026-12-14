@@ -23,8 +23,8 @@ enum AppScope: String, CaseIterable {
         case .web: return model.apps.filter { $0.placement == .web }
         case .system: return model.apps.filter { $0.placement == .system }
         case .duplicate:
-            let counts = Dictionary(grouping: model.apps.filter { $0.placement != .system }, by: \.bundle)
-            return model.apps.filter { $0.placement != .system && (counts[$0.bundle]?.count ?? 0) > 1 }
+            let counts = Dictionary(grouping: model.apps.filter { $0.placement != .system }, by: \.bundleKey)
+            return model.apps.filter { $0.placement != .system && (counts[$0.bundleKey]?.count ?? 0) > 1 }
         }
     }
 }
@@ -468,6 +468,7 @@ struct ReviewSheet: View {
             if review.items.filter({ $0.kind == .app }).count == 1, let body = review.items.first(where: { $0.kind == .app }), let app = model.resettable(model.apps.first { $0.id == body.id }) {
                 PermissionToggle(app: app, on: $clearPermissions)
             }
+            BackupLine(center: model.care)
             Text("공간은 휴지통을 비우면 반환됩니다.").foregroundStyle(.secondary).font(.caption)
             HStack { Spacer(); Button("취소") { model.review = nil }.keyboardShortcut(.cancelAction)
                 Button("휴지통으로 이동") { model.submit(review.items, clearPermissions: clearPermissions) }.buttonStyle(ActionStyle(primary: true)) }

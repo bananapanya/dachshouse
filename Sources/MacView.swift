@@ -33,12 +33,13 @@ struct MacView: View {
         if sample.pressure == .critical || sample.pressure == .warning {
             return "메모리 압력 \(sample.pressure.label) · 사용량이 큰 앱을 확인하세요."
         }
-        if let disk = model.disk, disk.total > 0, disk.free < disk.total / 20 {
+        if DachsMood.lowSpace(model.disk) {
             return "여유 공간이 5% 미만이에요. 저장 공간을 확인하세요."
         }
-        if let reading = battery.reading, reading.state == .discharging, let level = reading.level, level <= 10 {
+        if DachsMood.lowBattery(battery.reading), let level = battery.reading?.level {
             return "배터리가 \(level)% 남았어요. 전원을 연결하세요."
         }
+        if memory.diagnostics.load.sustained { return "CPU 사용률이 1분 이상 높아요. CPU순으로 앱을 확인하세요." }
         return sample.pressure == .normal ? "메모리 압력이 정상이에요. 지금은 정리할 필요가 없어요." : sample.pressure.advice
     }
     private var description: String {
@@ -70,7 +71,7 @@ struct MacView: View {
                     } label: { Label("새로 고침", systemImage: "arrow.clockwise") }
                         .buttonStyle(ActionStyle()).disabled(memory.refreshing)
                 }
-                CPUOverview(cpu: memory.cpu, measuredAt: memory.cpuDate, description: description)
+                CPUOverview(model: model, cpu: memory.cpu, measuredAt: memory.cpuDate, description: description)
                 HStack(spacing: 13) {
                     let sample = memory.reading
                     tile(.memory, value: memoryText(sample?.used), suffix: "사용 중",
@@ -186,18 +187,10 @@ struct Meter: View {
 }
 
 private struct CPUOverview: View {
+    @ObservedObject var model: HouseModel
     let cpu: CPULoad?
     let measuredAt: Date?
     let description: String
-    private var thermal: String {
-        switch ProcessInfo.processInfo.thermalState {
-        case .nominal: return "정상"
-        case .fair: return "약간 높음"
-        case .serious: return "높음"
-        case .critical: return "위험"
-        @unknown default: return "확인 불가"
-        }
-    }
     private var uptime: String {
         let minutes = Int(ProcessInfo.processInfo.systemUptime / 60)
         if minutes >= 1440 { return "\(minutes / 1440)일 \(minutes % 1440 / 60)시간" }
@@ -231,12 +224,12 @@ private struct CPUOverview: View {
                 }.font(.caption.monospacedDigit())
             }.frame(minWidth: 190, maxWidth: .infinity)
             VStack(spacing: 4) {
-                HouseArt().frame(maxWidth: .infinity, maxHeight: 104)
+                DachsHeaderButton(model: model, size: 104)
                 Text(description).font(.caption).lineLimit(1).minimumScaleFactor(0.75).help(description)
             }
             VStack(spacing: 14) {
                 LabeledContent("논리 코어", value: "\(ProcessInfo.processInfo.processorCount)개")
-                LabeledContent("발열 상태", value: thermal)
+                LabeledContent("발열 상태", value: ProcessInfo.processInfo.thermalState.label)
                 LabeledContent("활성 시간", value: uptime).help("시동 후 잠자기를 제외한 시간")
             }.frame(width: 177).font(.system(size: 13, weight: .medium))
         }.padding(.horizontal, 22).padding(.vertical, 13).frame(height: 154).foregroundStyle(Ink.heroText)

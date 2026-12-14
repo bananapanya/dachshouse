@@ -4,6 +4,7 @@ import SwiftUI
 private let batterySettings = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension")!
 
 struct BatteryView: View {
+    @ObservedObject var model: HouseModel
     @EnvironmentObject private var monitor: BatteryMonitor
     var body: some View {
         ScrollView {
@@ -36,6 +37,10 @@ struct BatteryView: View {
                         }
                     }.padding(17).panelStyle()
                     PowerDetails(sample: sample)
+                    BatteryUsagePanel(usage: BatteryUsage(points: monitor.points, events: model.events, now: sample.date)) {
+                        model.backgroundTab = .sleep
+                        model.switchPage(.background)
+                    }
                     BatteryTrend(points: monitor.points, now: sample.date)
                     preferences
                 } else if monitor.refreshing {
@@ -171,6 +176,72 @@ private struct PowerDetails: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+    }
+}
+
+struct BatteryUsagePanel: View {
+    let usage: BatteryUsage
+    let openSleep: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("최근 24시간 배터리 소모", systemImage: "chart.bar.xaxis").font(.headline)
+                Spacer()
+                Button(action: openSleep) { Label("잠자기 기록", systemImage: "arrow.right") }
+                    .buttonStyle(ActionStyle())
+            }
+            HStack(alignment: .top, spacing: 18) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("배터리로 사용한 최근 구간").font(.callout.weight(.medium))
+                    if let window = usage.latest {
+                        value(rate(window.rate) + "%p/시간")
+                        interval(window.start.date, window.end.date, window.start.level, window.end.level)
+                        if let typical = usage.typical {
+                            let delta = (window.rate * 10).rounded() - (typical * 10).rounded()
+                            let change = delta == 0 ? "비슷해요" : rate(abs(delta) / 10) + "%p/시간 " + (delta > 0 ? "빠름" : "느림")
+                            Text("앞선 \(usage.comparisonCount)개 구간 중앙값 \(rate(typical))%p/시간 대비 " + change)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("앞선 구간이 3개 이상이면 소모 속도를 비교해요.").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("전원 연결이나 잠자기 없이 30분 이상 측정하면 시간당 잔량 감소를 보여 줘요.")
+                            .foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("마지막 잠자기 전후").font(.callout.weight(.medium))
+                    if let sleep = usage.sleep {
+                        if let start = sleep.start, start < sleep.date, let a = sleep.before, let b = sleep.after,
+                           (0...100).contains(a), (0...100).contains(b) {
+                            value(a == b ? "변화 없음" : "\(abs(b - a))%p " + (b < a ? "감소" : "증가"))
+                            interval(start, sleep.date, a, b)
+                        } else {
+                            Text("잠자기 전후의 잔량을 비교할 수 없어요.").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("잠자기에서 돌아오면 전후 잔량을 비교해요.").foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.fixedSize(horizontal: false, vertical: true)
+            Text("Mac 전체의 잔량 변화예요. 잠자기 중 전원 연결 여부나 앱별 소모량은 알 수 없어요.")
+                .foregroundStyle(.secondary)
+        }.font(.caption).padding(17).panelStyle()
+    }
+
+    private func rate(_ value: Double) -> String { String(format: "%.1f", value) }
+    private func value(_ text: String) -> some View {
+        Text(text).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.accent)
+    }
+    private func interval(_ start: Date, _ end: Date, _ before: Int, _ after: Int) -> some View {
+        let minutes = Int(end.timeIntervalSince(start) / 60)
+        let duration = minutes < 1 ? "1분 미만" : (minutes >= 60 ? "\(minutes / 60)시간 " : "") + "\(minutes % 60)분"
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(before)% → \(after)%  ·  \(duration)").monospacedDigit()
+            Text(dayTime(start) + " – " + dayTime(end)).foregroundStyle(.secondary)
+        }
     }
 }
 

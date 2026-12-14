@@ -31,13 +31,46 @@ enum MenuMetric: String, CaseIterable {
     }
 }
 
+enum DachsHeader: String, CaseIterable {
+    case house, portrait, mood, delivery, nap, runner
+    var title: String {
+        switch self {
+        case .house: return "닥스 하우스"
+        case .portrait: return "빼꼼"
+        case .mood: return "상태 닥스"
+        case .delivery: return "폴더 배달"
+        case .nap: return "낮잠"
+        case .runner: return "달리기"
+        }
+    }
+}
+
 enum MenuGlyph: String, CaseIterable {
-    case standard, dachs, mood, paw, chart, none
+    case standard, dachs, face, mood, portrait, nap, runner, sprint, paw, heart, chart, none
+    var runs: Bool { self == .runner || self == .sprint }
+    var supportsPet: Bool { self == .face || self == .mood || self == .portrait || self == .nap || runs }
+
+    func petPose(mood: DachsMood) -> PetPose {
+        switch self {
+        case .portrait: return .peek
+        case .nap: return .nap
+        case .runner, .sprint: return .run
+        case .mood: return mood.petPose
+        default: return .face
+        }
+    }
+
     var label: String {
         switch self {
         case .standard: return "기본"
         case .dachs: return "닥스"
+        case .face: return "동물 얼굴"
         case .mood: return "상태 닥스"
+        case .portrait: return "빼꼼"
+        case .nap: return "낮잠"
+        case .runner: return "달리기"
+        case .sprint: return "컬러 달리기"
+        case .heart: return "하트"
         case .paw: return "발바닥"
         case .chart: return "그래프"
         case .none: return "값만"
@@ -48,6 +81,15 @@ enum MenuGlyph: String, CaseIterable {
 struct MenuOptions {
     var settings: [String: String]
 
+    var age: DachsAge {
+        get { settings["age"].flatMap(DachsAge.init(rawValue:)) ?? .adult }
+        set { settings["age"] = newValue.rawValue }
+    }
+    var header: DachsHeader {
+        get { settings["header"].flatMap(DachsHeader.init(rawValue:)) ?? .house }
+        set { settings["header"] = newValue.rawValue }
+    }
+
     subscript(metric: MenuMetric) -> MenuGlyph {
         get {
             if let raw = settings[metric.rawValue], let glyph = MenuGlyph(rawValue: raw), metric.glyphs.contains(glyph) {
@@ -55,8 +97,37 @@ struct MenuOptions {
             }
             return metric == .dashboard ? .dachs : .standard
         }
-        set { settings[metric.rawValue] = newValue.rawValue }
+        set {
+            settings[metric.rawValue] = newValue.rawValue
+            let key = metric.rawValue + "Pet"
+            if newValue == .dachs { settings[key] = nil }
+            if newValue.runs { settings[key + "Color"] = newValue == .runner ? "mono" : "color" }
+            if newValue == .face && settings[key] == nil { settings[key] = MenuPet.dachshund.rawValue }
+        }
     }
+
+    // A missing choice keeps the original artwork, growth stage and runner.
+    func pet(for metric: MenuMetric) -> MenuPet? {
+        let glyph = self[metric]
+        guard glyph.supportsPet else { return nil }
+        return settings[metric.rawValue + "Pet"].flatMap(MenuPet.init(rawValue:)) ??
+            (glyph == .face ? .dachshund : nil)
+    }
+
+    mutating func select(_ pet: MenuPet, for metric: MenuMetric) {
+        settings[metric.rawValue + "Pet"] = pet.rawValue
+        if !self[metric].supportsPet { self[metric] = .face }
+    }
+    func petInColor(_ metric: MenuMetric) -> Bool {
+        let glyph = self[metric]
+        return glyph.runs ? glyph == .sprint : settings[metric.rawValue + "PetColor"] != "mono"
+    }
+
+    mutating func setPetColor(_ color: Bool, for metric: MenuMetric) {
+        if self[metric].runs { self[metric] = color ? .sprint : .runner }
+        else { settings[metric.rawValue + "PetColor"] = color ? "color" : "mono" }
+    }
+
     func showsValue(_ metric: MenuMetric) -> Bool {
         if let value = settings[metric.rawValue + "Value"] { return value != "off" }
         return metric != .dashboard

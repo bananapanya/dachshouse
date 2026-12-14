@@ -35,6 +35,10 @@ import AppKit
     try expect(network.cadence == 2, "A visible popup still needs samples")
     network.display(.popup, visible: false)
     try expect(network.cadence == 5 && !memory.needsProcesses, "Network does not trigger process walks")
+    network.setSleeping(true)
+    try expect(network.cadence == nil, "Sleeping stops polling even when the network menu remains enabled")
+    network.setSleeping(false)
+    try expect(network.cadence == 5, "Waking restores the network menu cadence")
     model.menuOptions[.network] = .chart
     model.menuOptions[.cpu] = .chart
     model.menuOptions[.battery] = .chart
@@ -53,6 +57,12 @@ import AppKit
     try expect(transfer.rate?.down == 250 && transfer.rate?.up == 20, "Use elapsed time for network rates")
     transfer.observe(second, time: 12.01, date: at(-7.99))
     try expect(transfer.rate?.down == 250 && transfer.samples.count == 1, "Ignore duplicate callbacks when opening a popup")
+    var restarted = transfer
+    restarted.observe(first, time: 12.1, date: at(-7.9))
+    try expect(restarted.rate == nil, "Do not discard a counter reset inside the duplicate callback window")
+    restarted.observe(second, time: 14.1, date: at(-5.9))
+    try expect(restarted.rate?.startsSegment == true && restarted.received == 1000 && restarted.sent == 80,
+               "The first post-reset rate starts from the new counters and excludes the discontinuity")
     transfer.observe(first, time: 13, date: at(-7))
     try expect(transfer.rate == nil, "Do not underflow a reset counter")
     transfer.observe(["en1": .init(down: 5000, up: 1000)], time: 16, date: at(-4))
@@ -100,6 +110,56 @@ import AppKit
     try expect(rows.count == 8 && rows[0].category == .disk && rows.filter { $0.category == .power }.count == 1 &&
                rows.filter { $0.title.contains("정상 복귀") }.map(\.date) == [at(-35)],
                "Merge recent changes, keep a ten-second event and never infer transitions across sleep")
+    let resumed: [BatteryPoint] = [.init(date: at(-15), level: 75, connected: true),
+                                   .init(date: at(-10), level: 74, connected: false, startsSegment: true)]
+    try expect(ActivityRow.timeline(memory: [], power: resumed, disk: [], events: [], now: now).isEmpty,
+               "Do not infer a power switch when monitoring resumes")
+    model.observeThermal(.nominal, at: at(-21))
+    model.observeThermal(.serious, at: at(-20), cpu: (at(-22), 0.923))
+    model.observeThermal(.serious, at: at(-19))
+    model.observeThermal(.critical, at: at(-18), cpu: (at(-49), 1))
+    model.observeThermal(.nominal, at: at(-17), cpu: (at(-16), 0.2))
+    let thermal = HouseModel(preferences: prefs).events.filter { $0.kind == .thermal }
+    try expect(thermal.count == 3 && thermal[0].systemCPU == 92 && thermal[1].systemCPU == nil &&
+               thermal[2].systemCPU == nil && thermal[2].row.title.contains("정상 복귀") &&
+               thermal.allSatisfy { $0.row.category == .thermal && $0.row.destination == .diagnosis },
+               "Persist thermal changes once, including only fresh system CPU measurements")
+    model.observeThermal(.serious, at: at(-15))
+    model.beginSleep(date: at(-14), level: nil)
+    model.observeThermal(.nominal, at: at(-13))
+    model.endSleep(date: at(-10), level: nil)
+    model.observeThermal(.nominal, at: at(-9))
+    model.observeThermal(.fair, at: at(-8), cpu: (at(-15), 0.8))
+    try expect(model.events.filter { $0.kind == .thermal }.count == 5 && model.events.last?.systemCPU == nil,
+               "Do not report recovery or reuse pre-sleep CPU at wake")
+    var run = DiagnosticRun()
+    _ = run.record(pressure(-31, .normal), groups: nil, cpu: [:], thermal: .fair)
+    _ = run.record(pressure(-20, .normal), groups: nil, cpu: [:], thermal: .critical)
+    let report = run.record(pressure(-1, .normal), groups: nil, cpu: [:], thermal: .nominal)
+    try expect(report?.detail.contains("최고 발열 위험") == true, "Keep peak thermal state after cooling during diagnosis")
+    let pressureHistory = [pressure(-3610, .warning), pressure(-3590, .normal), pressure(-6, .critical)]
+    let connected: [BatteryPoint] = [.init(date: at(-5), level: 75, connected: false),
+                                     .init(date: at(-4), level: 75, connected: true)]
+    let volumes: [VolumePoint] = [.init(date: at(-5), total: 900_000_000, free: 200_000_000),
+                                  .init(date: at(-2), total: 900_000_000, free: 400_000_000),
+                                  .init(date: at(-1), total: 900_000_000, free: 910_000_000)]
+    let scenarios: [([MemoryPoint], [BatteryPoint], [VolumePoint])] = [
+        ([], [], []), (pressureHistory, [], []), (pressureHistory, connected, []), (pressureHistory, connected, volumes)
+    ]
+    for (levels, outlets, storage) in scenarios {
+        func timeline(_ scope: ActivityRow.Scope) -> [ActivityRow] {
+            ActivityRow.timeline(memory: levels, power: outlets, disk: storage, events: model.events, now: now, scope: scope)
+        }
+        let all = timeline(.history(hours: 24, category: nil))
+        try expect(timeline(.latest).map(\.id) == all.prefix(1).map(\.id), "Dashboard agrees with the full timeline")
+        for category in ActivityRow.Category.allCases {
+            let expected = all.filter { $0.category == category && $0.date >= at(-3600) }
+            try expect(timeline(.history(hours: 1, category: category)).map(\.id) == expected.map(\.id),
+                       "Filter before formatting while retaining the previous observation at the time boundary")
+        }
+    }
+    try expect(ActivityRow.timeline(memory: [], power: [], disk: volumes, events: [], now: now).map(\.date) == [at(-2)],
+               "Ignore impossible disk values in activity")
 
     let dump = """
     Records for UID 12 : other

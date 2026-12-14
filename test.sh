@@ -2,21 +2,22 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-clang -O2 -c Sources/Measure.c -o build/Measure.test.o
-clang -O2 -fobjc-arc -c Sources/ChargeLimit.m -o build/ChargeLimit.test.o
-swiftc -swift-version 5 -import-objc-header Sources/Bridge.h \
-    Sources/Battery.swift Sources/BatteryMonitor.swift \
-    Sources/Memory.swift Sources/MemoryProcesses.swift Sources/MemoryMonitor.swift Sources/Diagnostics.swift \
-    Sources/Files.swift Sources/InstallSource.swift Sources/CaskRemoval.swift Sources/Disk.swift Sources/SpaceHistory.swift \
-    Sources/Placement.swift Sources/DevCache.swift Sources/TrashBin.swift Sources/Permissions.swift \
-    Sources/Theme.swift Sources/HouseDelegate.swift Sources/HouseModel.swift Sources/WidgetOptions.swift \
-    Sources/AppResources.swift Sources/MenuOptions.swift Sources/Activity.swift Sources/Network.swift Sources/Background.swift \
-    Sources/Tidy.swift Sources/Relocation.swift \
-    Tests/Checks.swift Tests/BatteryChecks.swift Tests/MemoryChecks.swift Tests/LifecycleChecks.swift Tests/AppResourceChecks.swift Tests/ActivityChecks.swift \
-    Tests/DiagnosisChecks.swift build/Measure.test.o build/ChargeLimit.test.o -o build/Checks
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$PWD/build/modulecache}"
+clang -O2 -mmacosx-version-min=14.0 -c Sources/Measure.c -o build/Measure.test.o
+clang -O2 -mmacosx-version-min=14.0 -fobjc-arc -c Sources/ChargeLimit.m -o build/ChargeLimit.test.o
+checks=()
+for file in Tests/*.swift; do
+    if [[ "$file" != Tests/WindowChecks.swift ]]; then checks+=("$file"); fi
+done
+compile_checks() {
+    swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -whole-module-optimization -Onone \
+        -D HOUSE_TESTS -import-objc-header Sources/Bridge.h \
+        Sources/*.swift "$@" build/Measure.test.o build/ChargeLimit.test.o
+}
+compile_checks "${checks[@]}" -o build/Checks
 build/Checks "$@"
 
 if [[ " $* " == *" --windows "* ]]; then
-    swiftc -swift-version 5 Sources/WindowVisibility.swift Tests/WindowChecks.swift -o build/WindowChecks
+    compile_checks Tests/WindowChecks.swift -o build/WindowChecks
     build/WindowChecks
 fi

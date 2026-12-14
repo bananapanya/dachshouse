@@ -30,8 +30,9 @@ struct AppFocus: Identifiable {
     }
 
     func otherPaths(apps: [MacApp], running: [MemoryGroup]) -> Set<String> {
-        let installed = apps.filter { $0.bundle == bundle }.map { $0.url.standardizedFileURL.path }
-        let live = running.filter { $0.app.bundle == bundle }.map { $0.app.url.standardizedFileURL.path }
+        let key = bundle.lowercased()
+        let installed = apps.filter { $0.bundleKey == key }.map { $0.url.standardizedFileURL.path }
+        let live = running.filter { $0.app.bundle.lowercased() == key }.map { $0.app.url.standardizedFileURL.path }
         return Set(installed + live).subtracting([path])
     }
 }

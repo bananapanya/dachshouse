@@ -110,7 +110,7 @@ func dateInName(_ name: String) -> Date? {
         guard var year = group(1), let month = group(2) else { continue }
         if i == 1 { year += 2000 }
         let parts = DateComponents(calendar: Calendar(identifier: .gregorian), year: year, month: month, day: group(3) ?? 1, hour: 12)
-        if let date = parts.date { return date }
+        if parts.isValidDate, let date = parts.date { return date }
     }
     return nil
 }
@@ -193,6 +193,7 @@ struct RuleCondition: Codable, Identifiable, Equatable {
         RuleCondition(.name, .contains, text).rawWords.filter { $0.lowercased() != word.lowercased() }.joined(separator: ", ")
     }
     func matches(_ ctx: FileContext) -> Bool {
+        guard field.ops.contains(op), number.isFinite, number >= 0 else { return false }
         let f = ctx.file
         let ext = f.url.pathExtension.lowercased()
         let name = f.name.lowercased().precomposedStringWithCanonicalMapping, stem = (name as NSString).deletingPathExtension
@@ -210,10 +211,13 @@ struct RuleCondition: Codable, Identifiable, Equatable {
         switch field {
         case .any: return true
         case .kind:
-            let found = FileKind(rawValue: text).map { $0.extensions.contains(ext) } ?? false
+            guard let kind = FileKind(rawValue: text) else { return false }
+            let found = kind.extensions.contains(ext)
             return op == .isNot ? !found : found
         case .ext:
-            let found = words.map { $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }.contains(ext)
+            let extensions = words.map { $0.hasPrefix(".") ? String($0.dropFirst()) : $0 }.filter { !$0.isEmpty }
+            guard !extensions.isEmpty else { return false }
+            let found = extensions.contains(ext)
             return op == .isNot ? !found : found
         case .name:
             switch op {
@@ -371,6 +375,7 @@ struct FolderSegment: Codable, Identifiable, Equatable {
             let stem = (f.name.precomposedStringWithCanonicalMapping as NSString).deletingPathExtension
             let parts = stem.components(separatedBy: separator == "공백" ? " " : separator).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             guard parts.count >= 2 else { return nil } // No separator: the whole name is not a folder.
+            guard position >= 0 else { return nil }
             let i = position == 0 ? parts.count - 1 : position - 1
             return parts.indices.contains(i) ? Self.clean(parts[i]).map { [$0] } : nil
         case .kind: return [FileKind.of(f.url.pathExtension)?.rawValue ?? "기타"]
@@ -516,6 +521,12 @@ struct TidySettings: Codable, Equatable {
     }
     var backupNameValid: Bool { safeComponent(backupName) }
     var versions: VersionMatcher { VersionMatcher(words: versionWords) }
+
+    func needsRescan(_ tab: TidyTab, since old: Self) -> Bool {
+        if tab == .sort { return sortTargets != old.sortTargets || rules != old.rules || others != old.others }
+        if off != old.off || extra != old.extra || backupName != old.backupName || central != old.central { return true }
+        return tab == .duplicates ? minimum != old.minimum : versionWords != old.versionWords
+    }
 }
 
 /// Finds the document a file name is a version of: "보고서 v2.docx" and "보고서_최종.docx" both give "보고서.docx".
@@ -610,14 +621,21 @@ struct TidyBatch: Codable {
 }
 struct TidyLog: Codable {
     var batches: [TidyBatch] = []
+    private(set) var readError: String?
+    private enum CodingKeys: CodingKey { case batches }
     static let limit = 20
     static var storage: URL {
         fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("DachsHouse/tidy-log-v1.json")
     }
-    static func read() -> Self { (try? Data(contentsOf: storage)).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self() }
-    func write() throws {
-        try fm.createDirectory(at: Self.storage.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: Self.storage, options: .atomic)
+    static func read(from url: URL = storage) -> Self {
+        do { return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url)) }
+        catch CocoaError.fileReadNoSuchFile { return Self() }
+        catch { return Self(readError: error.localizedDescription) }
+    }
+    func write(to url: URL = storage) throws {
+        guard readError == nil else { throw HouseError("기존 기록을 읽지 못해 원본을 그대로 두었어요.") }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
     mutating func add(_ batch: TidyBatch) {
         guard !batch.moves.isEmpty else { return }
@@ -629,9 +647,10 @@ struct TidyLog: Codable {
         var restored = [TidyMove](), failed = [String]()
         for m in moves.reversed() {
             let at = URL(fileURLWithPath: m.to), back = URL(fileURLWithPath: m.from)
-            guard let s = Stamp(m.to), m.matches(s), physical(at) else { failed.append(shortPath(at) + "  ·  옮긴 뒤 바뀌었거나 사라졌어요"); continue }
+            guard let s = Stamp(m.to), s.regular, m.matches(s), physical(at) else { failed.append(shortPath(at) + "  ·  옮긴 뒤 바뀌었거나 사라졌어요"); continue }
+            let parent = back.deletingLastPathComponent()
+            guard physical(parent), Stamp(parent.path)?.directory == true else { failed.append(shortPath(back) + "  ·  원래 폴더가 없거나 링크로 바뀌었어요"); continue }
             guard Stamp(m.from) == nil else { failed.append(shortPath(back) + "  ·  원래 자리에 같은 이름이 생겼어요"); continue }
-            guard Stamp(back.deletingLastPathComponent().path)?.directory == true else { failed.append(shortPath(back) + "  ·  원래 폴더가 없어요"); continue }
             do { try rename(at, back); restored.append(m) } catch { failed.append(shortPath(at) + "  ·  " + error.localizedDescription) }
         }
         return (restored, failed)
@@ -648,14 +667,18 @@ func renameExclusive(_ from: URL, _ to: URL) throws {
 
 /// SHA-256 of the file's bytes, or of its first `limit` bytes. Nil when the path no longer is the scanned file.
 func contentDigest(_ file: TidyFile, limit: Int? = nil) -> String? {
-    let fd = open(file.url.path, O_RDONLY | O_NOFOLLOW)
+    let fd = open(file.url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
-    var s = stat()
-    guard fstat(fd, &s) == 0, s.st_dev == file.stamp.device, s.st_ino == file.stamp.inode else { return nil }
+    func unchanged() -> Bool {
+        var s = stat()
+        return fstat(fd, &s) == 0 && Stamp(info: s) == file.stamp && s.st_size == file.size &&
+            s.st_nlink == 1 && s.st_flags & 0x4000_0000 == 0
+    }
+    guard unchanged() else { return nil }
     var hasher = SHA256()
-    var buffer = [UInt8](repeating: 0, count: 1 << 20)
     var remaining = limit ?? Int.max
+    var buffer = [UInt8](repeating: 0, count: min(1 << 20, max(1, remaining)))
     while remaining > 0 {
         let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, min($0.count, remaining)) }
         if n < 0 { if errno == EINTR { continue }; return nil }
@@ -663,6 +686,7 @@ func contentDigest(_ file: TidyFile, limit: Int? = nil) -> String? {
         buffer.withUnsafeBytes { hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: $0[0..<n])) }
         remaining -= n
     }
+    guard unchanged() else { return nil }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
 }
 
@@ -673,7 +697,15 @@ extension Layout {
         ["Library", "Applications", "Music/Music", "Music/iTunes", "Movies/TV", "Pictures/Photos Library.photoslibrary"]
             .map { home.appendingPathComponent($0).path }
     }
-    private func isProtected(_ path: String) -> Bool { protectedTrees.contains { path == $0 || path.hasPrefix($0 + "/") } }
+    private func isProtected(_ path: String) -> Bool {
+        let key = path.lowercased()
+        return protectedTrees.contains { key == $0.lowercased() || key.hasPrefix($0.lowercased() + "/") }
+    }
+    private func isManagedFolder(_ dir: URL) -> Bool {
+        if dir.lastPathComponent.lowercased() == "node_modules" { return true }
+        guard (try? dir.resourceValues(forKeys: [.isPackageKey]).isPackage) == false else { return true }
+        return Stamp(dir.appendingPathComponent(".git").path) != nil || errno != ENOENT
+    }
     /// Where a path sits, without touching the disk: inside home but not hidden or protected, or on an external disk.
     private func placeRefusal(_ path: String) -> String? {
         if path == home.path { return "홈 폴더 전체는 고를 수 없어요. 그 안의 폴더를 고르세요" }
@@ -688,17 +720,38 @@ extension Layout {
     }
     /// Why a folder cannot be tidied, or nil when it can.
     func tidyRefusal(_ url: URL) -> String? {
-        let path = url.standardizedFileURL.path
-        guard Stamp(path)?.directory == true else { return "폴더를 찾을 수 없어요" }
+        var dir = url.standardizedFileURL
+        if let reason = placeRefusal(dir.path) { return reason }
+        guard Stamp(dir.path)?.directory == true else { return "폴더를 찾을 수 없어요" }
         guard physical(url) else { return "링크로 된 폴더는 고를 수 없어요" }
-        return placeRefusal(path)
+        // A folder selected directly must have the same exclusions as one reached by traversal.
+        while dir.path != home.path && dir.path != "/Volumes" && dir.path != "/" {
+            if isManagedFolder(dir) { return "앱 패키지나 개발 프로젝트 안은 정리하지 않아요" }
+            dir.deleteLastPathComponent()
+        }
+        return nil
+    }
+
+    private func prepareDestination(_ dir: URL) throws {
+        if let reason = placeRefusal(dir.path) { throw HouseError(reason) }
+        // Validate the existing parent before creating anything below it, even for a nested rule.
+        var parent = dir, missing = [URL]()
+        while Stamp(parent.path) == nil {
+            guard errno == ENOENT, parent.path != "/" else { throw HouseError("옮길 폴더를 확인할 수 없어요") }
+            missing.append(parent)
+            parent.deleteLastPathComponent()
+        }
+        if let reason = tidyRefusal(parent) { throw HouseError(reason) }
+        for folder in missing.reversed() {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+            guard physical(folder), !isManagedFolder(folder) else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
+        }
     }
 
     /// Regular files under the roots. Hidden items, links, packages, repositories and partial downloads are left out.
     func tidyFiles(_ roots: [URL], recursive: Bool, skipping excluded: Set<String> = [], skippingNames: Set<String> = []) -> [TidyFile] {
         var seen = Set<String>(), out = [TidyFile]()
         let partial: Set<String> = ["download", "crdownload", "part", "partial", "opdownload"]
-        func repository(_ dir: URL) -> Bool { Stamp(dir.appendingPathComponent(".git").path) != nil }
         func visit(_ dir: URL, root: URL, depth: Int) {
             guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isPackageKey], options: [.skipsHiddenFiles]) else { return }
             for entry in entries {
@@ -706,18 +759,18 @@ extension Layout {
                 let url = dir.appendingPathComponent(name) // Keep the root's spelling; listing may add /private.
                 guard !name.hasPrefix("."), !name.hasPrefix("~$") else { continue }
                 var s = stat()
-                guard lstat(url.path, &s) == 0, let stamp = Stamp(url.path) else { continue }
+                guard lstat(url.path, &s) == 0 else { continue }
+                let stamp = Stamp(info: s)
                 if stamp.directory {
-                    guard recursive, depth < 8, !excluded.contains(url.path), !skippingNames.contains(name), name != "node_modules",
-                          !isProtected(url.path), (try? entry.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true,
-                          !repository(url) else { continue }
+                    guard recursive, depth < 8, !excluded.contains(url.path), !skippingNames.contains(name),
+                          !isProtected(url.path), !isManagedFolder(entry) else { continue }
                     visit(url, root: root, depth: depth + 1)
                 } else if stamp.regular, !partial.contains(url.pathExtension.lowercased()), seen.insert(url.path).inserted {
                     out.append(TidyFile(url: url, stamp: stamp, size: Int64(s.st_size), dataless: s.st_flags & 0x4000_0000 != 0, links: Int(s.st_nlink), root: root))
                 }
             }
         }
-        for root in roots where tidyRefusal(root) == nil && !repository(root) { visit(root.standardizedFileURL, root: root.standardizedFileURL, depth: 0) }
+        for root in roots where tidyRefusal(root) == nil { visit(root.standardizedFileURL, root: root.standardizedFileURL, depth: 0) }
         return out
     }
 
@@ -748,6 +801,7 @@ extension Layout {
         return files.sorted { a, b in
             switch policy {
             case .place where rank(a) != rank(b): return rank(a) < rank(b)
+            case .oldest where a.modified != b.modified: return a.modified < b.modified
             case .newest where a.modified != b.modified: return a.modified > b.modified
             case .shortest where a.id.count != b.id.count: return a.id.count < b.id.count
             default: break
@@ -839,7 +893,7 @@ extension Layout {
                    trash: (URL) throws -> Void = { try fm.trashItem(at: $0, resultingItemURL: nil) },
                    rename: (URL, URL) throws -> Void = renameExclusive) -> TidyReport {
         var report = TidyReport()
-        let selected = Set(items.map(\.id))
+        let selected = Set(items.map(\.file.stamp))
         let open = Self.openFiles(items.map(\.id))
         var verifiedKeepers = [String: Bool]()
         let allowed = roots.filter { tidyRefusal($0) == nil }.map { $0.standardizedFileURL.path }
@@ -857,18 +911,25 @@ extension Layout {
             var destination: URL?
             switch item.check {
             case .duplicate(let keeper, let digest):
-                guard !selected.contains(keeper.id) else { fail("남길 파일도 함께 골랐어요"); continue }
+                guard !selected.contains(keeper.stamp) else { fail("남길 파일도 함께 골랐어요"); continue }
                 let key = keeper.id + "\n" + digest
                 let kept = verifiedKeepers[key] ?? (Stamp(keeper.id) == keeper.stamp && physical(keeper.url) && contentDigest(keeper) == digest)
                 verifiedKeepers[key] = kept
                 guard kept else { fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼어요"); continue }
                 guard keeper.id != f.id, contentDigest(f) == digest else { fail("내용이 남길 파일과 달라요"); continue }
+                // Only the digest is cached. The keeper can disappear while another copy is being read.
+                guard Stamp(keeper.id) == keeper.stamp, physical(keeper.url) else {
+                    fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼어요"); continue
+                }
             case .version(let keeper, let key):
-                guard !selected.contains(keeper.id), keeper.id != f.id, Stamp(keeper.id) == keeper.stamp, keeper.folder.path == f.folder.path,
+                guard !selected.contains(keeper.stamp), keeper.id != f.id, Stamp(keeper.id) == keeper.stamp, keeper.folder.path == f.folder.path,
                       matcher.name(f.name)?.key == key, matcher.name(keeper.name)?.key == key else {
                     fail("남길 버전이 바뀌었거나 사라져서 남겼어요"); continue
                 }
                 destination = backupFolder(for: f, s)
+                guard s.versionAction == .trash || destination != nil else {
+                    fail("백업 위치를 확인할 수 없어요"); continue
+                }
             case .sort(let folder):
                 guard sortRoots.contains(f.folder.path), let now = Self.sortDestination(f, s), now.folder.path == folder.standardizedFileURL.path else {
                     fail("분류 규칙이 바뀌었어요. 다시 검사하세요"); continue
@@ -877,7 +938,7 @@ extension Layout {
             }
             switch item.action {
             case .trash:
-                guard destination == nil else { fail("정리 방법이 바뀌었어요. 다시 검토하세요"); continue }
+                guard destination == nil, physical(f.url), Stamp(f.id) == now else { fail("정리 방법이나 파일이 바뀌었어요. 다시 검토하세요"); continue }
                 do { try trash(f.url); report.trashed.append(f.id) } catch { fail(error.localizedDescription) }
             case .move(let folder):
                 guard let destination, destination.standardizedFileURL.path == folder.standardizedFileURL.path else {
@@ -885,11 +946,11 @@ extension Layout {
                 }
                 do {
                     let dir = destination.standardizedFileURL
-                    if let reason = placeRefusal(dir.path) { throw HouseError(reason) }
-                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                    guard physical(dir), let d = Stamp(dir.path), d.directory, tidyRefusal(dir) == nil else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
+                    try prepareDestination(dir)
+                    guard let d = Stamp(dir.path), d.directory else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
                     guard d.device == f.stamp.device else { throw HouseError("다른 디스크로는 옮기지 않아요") }
                     let target = Self.freeName(in: dir, for: f.name)
+                    guard physical(f.url), Stamp(f.id) == now else { throw HouseError("검사 후 파일이 바뀌었어요") }
                     try rename(f.url, target)
                     report.moved.append(TidyMove(from: f.id, to: target.path, device: now.device, inode: now.inode, seconds: now.seconds, nanos: now.nanos))
                 } catch { fail(error.localizedDescription) }

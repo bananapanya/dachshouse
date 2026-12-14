@@ -1,4 +1,5 @@
 #include "Measure.h"
+#include <errno.h>
 #include <fts.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,8 +13,13 @@ DSMeasure ds_measure(const char *path) {
     char *paths[] = {copy, NULL};
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
     if (!tree) { free(copy); return (DSMeasure){0, 1, 0}; }
-    FTSENT *node;
-    while ((node = fts_read(tree))) {
+    for (;;) {
+        errno = 0;
+        FTSENT *node = fts_read(tree);
+        if (!node) {
+            if (errno) result.incomplete = 1;
+            break;
+        }
         // A folder's own date does not move when nested files change, so track the newest entry.
         if ((node->fts_info == FTS_F || node->fts_info == FTS_D) && node->fts_statp->st_mtimespec.tv_sec > result.newest)
             result.newest = node->fts_statp->st_mtimespec.tv_sec;

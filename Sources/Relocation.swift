@@ -32,34 +32,68 @@ struct Relocation {
         guard leavesOriginal, original.path.hasPrefix("/Volumes/") else { return nil }
         return URL(fileURLWithPath: "/Volumes/" + original.path.split(separator: "/")[1])
     }
-    static func buildNumber(_ app: URL) -> Int? {
-        // Not Bundle: it caches a path's Info.plist, so a replaced copy would still report the old number.
-        (NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"] as? String).flatMap { Int($0) }
+    private struct Release: Equatable {
+        let bundle: String
+        let build: Int
     }
+    private static func release(_ app: URL) -> Release? {
+        // Not Bundle: it caches a path's Info.plist, so a replaced copy would still report the old number.
+        let url = app.appendingPathComponent("Contents/Info.plist")
+        guard Stamp(app.path)?.directory == true, physical(url), Stamp(url.path)?.regular == true,
+              let info = NSDictionary(contentsOf: url), info["CFBundlePackageType"] as? String == "APPL",
+              let bundle = info["CFBundleIdentifier"] as? String, !bundle.isEmpty,
+              let version = info["CFBundleVersion"] as? String, let build = Int(version) else { return nil }
+        return Release(bundle: bundle, build: build)
+    }
+    static func buildNumber(_ app: URL) -> Int? { release(app)?.build }
     /// The copy in Applications is this version or newer, so open it instead of replacing it.
     var installedIsCurrent: Bool {
-        guard let mine = Self.buildNumber(running), let theirs = Self.buildNumber(destination) else { return false }
-        return theirs >= mine
+        guard let mine = Self.release(running), let theirs = Self.release(destination) else { return false }
+        return mine.bundle == theirs.bundle && theirs.build >= mine.build
     }
 
-    /// Moves an older copy in Applications to the Trash, copies this one there and trashes the unpacked original.
+    /// Finish copying on the target volume before asking an older installation to quit.
     func perform(trash: (URL) throws -> Void = { try fm.trashItem(at: $0, resultingItemURL: nil) }) throws {
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) {
+        let parent = destination.deletingLastPathComponent()
+        let prior = Stamp(destination.path), unpacked = Stamp(original.path)
+        guard needed, let mine = Self.release(running) else { throw HouseError("옮길 앱의 정보를 확인할 수 없어요.") }
+        func checkDestination() throws {
+            guard Stamp(destination.path) == prior else { throw HouseError("설치 위치의 파일이 바뀌었어요. 다시 시도하세요.") }
+            if prior != nil {
+                guard let other = Self.release(destination), other.bundle == mine.bundle, other.build < mine.build else {
+                    throw HouseError("같은 이름의 파일이나 최신 앱이 있어 기존 항목을 그대로 두었어요.")
+                }
+            }
+        }
+        try checkDestination()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        guard physical(parent) else { throw HouseError("응용 프로그램 폴더가 링크로 연결되어 있어요.") }
+        let work = parent.appendingPathComponent(".DachsHouse-" + UUID().uuidString)
+        try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: work) }
+        let staged = work.appendingPathComponent(destination.lastPathComponent)
+        let copy = try runCommand(URL(fileURLWithPath: "/usr/bin/ditto"), [running.path, staged.path])
+        guard copy.code == 0, Self.release(staged) == mine else {
+            throw HouseError("응용 프로그램 폴더에 복사하지 못했어요. " + String(decoding: copy.data, as: UTF8.self))
+        }
+        try checkDestination()
+        if prior != nil {
             for app in NSWorkspace.shared.runningApplications
             where app.bundleURL?.resolvingSymlinksInPath().path == destination.resolvingSymlinksInPath().path {
                 app.terminate()
                 for _ in 0..<50 where !app.isTerminated { usleep(100_000) }
                 guard app.isTerminated else { throw HouseError("응용 프로그램 폴더의 DachsHouse가 종료되지 않았어요. 그 앱을 끄고 다시 시도하세요.") }
             }
+            try checkDestination()
             try trash(destination)
         }
-        let copy = try runCommand(URL(fileURLWithPath: "/usr/bin/ditto"), [running.path, destination.path])
-        guard copy.code == 0 else { throw HouseError("응용 프로그램 폴더에 복사하지 못했어요. " + String(decoding: copy.data, as: UTF8.self)) }
+        try renameExclusive(staged, destination)
         // The copy keeps the download's quarantine mark, and Gatekeeper would move it to a random path again.
         // The app is notarized, so the mark adds no check.
         _ = try? runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-dr", "com.apple.quarantine", destination.path])
-        if !leavesOriginal { try? trash(original) }
+        if let unpacked, !leavesOriginal, Stamp(original.path) == unpacked, Self.release(original) == mine {
+            try? trash(original)
+        }
     }
 
     /// The path the person opened when Gatekeeper runs the app from a randomized copy (App Translocation).
@@ -91,7 +125,7 @@ struct Relocation {
             alert.addButton(withTitle: "그대로 쓰기")
             let answer = alert.runModal()
             if alert.suppressionButton?.state == .on { defaults.set(true, forKey: declinedKey) }
-            guard answer == .alertFirstButtonReturn else { return }
+            guard answer == .alertFirstButtonReturn, plan.installedIsCurrent else { return }
             relaunch(plan)
             return
         }
