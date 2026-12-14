@@ -56,6 +56,8 @@ struct AppResourceSheet: View {
                         TrendLine.cpu(points, interval: memory.interval).frame(height: 28)
                     } else { Spacer() }
                     Text("최근 5분 · 코어 1개 기준").font(.caption).foregroundStyle(.secondary)
+                    Button(memory.diagnostics.tracked.contains(group.id) ? "추적 중지" : "메모리 추적") { memory.track(group) }
+                        .help("이 앱을 종료할 때까지 Mac 진단에서 최대 두 시간의 메모리 추이를 봅니다. 창을 가려도 약 1분마다 확인해요.")
                 }
             }
             HStack {

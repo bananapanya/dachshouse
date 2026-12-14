@@ -8,6 +8,7 @@ struct HouseApp: App {
     @StateObject var battery = BatteryMonitor()
     @StateObject var memory = MemoryMonitor()
     @StateObject var network = NetworkMonitor()
+    @StateObject private var widget = WidgetController()
     @Environment(\.openWindow) private var openWindow
     init() { Updates.shared.start() }
     var body: some Scene {
@@ -30,6 +31,7 @@ struct HouseApp: App {
                         openWindow(id: "house")
                         NSApp.activate()
                     }
+                    widget.connect(model, memory, battery, network) { [weak owner = delegate] page in owner?.openPage?(page) }
                     DispatchQueue.main.async { Relocation.offer() }
                 }
                 .environment(\.locale, Locale(identifier: "ko_KR"))
@@ -40,8 +42,13 @@ struct HouseApp: App {
             }
             UpdateCommands()
             CommandGroup(after: .toolbar) {
+                Button("닥스 위젯…") {
+                    delegate.openPage?(.mac)
+                    model.editingWidget = true
+                }.keyboardShortcut("w", modifiers: [.command, .option, .shift])
                 Button("내 Mac") { model.switchPage(.mac) }.keyboardShortcut("0")
                 Button("메모리") { model.switchPage(.memory) }.keyboardShortcut("9")
+                Button("Mac 진단") { model.switchPage(.diagnosis) }.keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("활동 기록") { model.switchPage(.activity) }.keyboardShortcut("h", modifiers: [.command, .shift])
                 Button("네트워크") { model.switchPage(.network) }.keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("백그라운드") { model.switchPage(.background) }.keyboardShortcut("b", modifiers: [.command, .shift])

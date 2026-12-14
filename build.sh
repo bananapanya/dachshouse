@@ -21,7 +21,7 @@ done
 lipo -create "${binaries[@]}" -output "$app/MacOS/DachsHouse"
 rm "${binaries[@]}"
 cp Resources/Info.plist "$app/Info.plist"
-cp Resources/DachsHouse.icns Resources/House.png Resources/Dachs-*.png "$app/Resources/"
+cp Resources/DachsHouse.icns Resources/House.png Resources/Dachs-*.png Resources/Skin-*.jpg "$app/Resources/"
 
 # A Developer ID keeps privacy permissions across rebuilds. Without one, sign ad hoc.
 identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sed -n 1p)}"

@@ -4,13 +4,14 @@ import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
     case mac = "내 Mac", memory = "메모리", overview = "저장 공간", battery = "배터리"
-    case network = "네트워크", activity = "활동 기록", background = "백그라운드"
+    case network = "네트워크", diagnosis = "Mac 진단", activity = "활동 기록", background = "백그라운드"
     case apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
     var id: Self { self }
     var scans: Bool { self == .dev || self == .agents || self == .remains }
     var symbol: String {
         switch self {
         case .mac: return "desktopcomputer"
+        case .diagnosis: return "stethoscope"
         case .memory: return "memorychip"
         case .overview: return "internaldrive"
         case .apps: return "square.grid.2x2"
@@ -35,6 +36,15 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published private(set) var events = [HouseEvent]()
     private var sleepStart: (date: Date, level: Int?)?
     private var workspaceObservers = Set<AnyCancellable>()
+    @Published var widget = WidgetOptions() {
+        didSet {
+            if let data = try? JSONEncoder().encode(widget) { preferences.set(data, forKey: "widgetOptions") }
+        }
+    }
+    @Published var editingWidget = false
+    var statusDiskVisible = false {
+        didSet { if statusDiskVisible != oldValue { scheduleDiskMenu() } }
+    }
     @Published var menuOptions: MenuOptions {
         didSet { preferences.set(menuOptions.settings, forKey: "menuOptions") }
     }
@@ -67,6 +77,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        if let data = preferences.data(forKey: "widgetOptions"),
+           let saved = try? JSONDecoder().decode(WidgetOptions.self, from: data) { widget = saved }
         if let data = preferences.data(forKey: "houseEvents"),
            let saved = try? JSONDecoder().decode([HouseEvent].self, from: data) {
             events = saved
@@ -173,7 +185,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }.store(in: &workspaceObservers)
         workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             self?.endSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
-            if self?.showDiskMenu == true { self?.refreshCapacityIfStale() }
+            if self?.showDiskMenu == true || self?.statusDiskVisible == true { self?.refreshCapacityIfStale() }
         }.store(in: &workspaceObservers)
         NSApp.appearance = appearance.native
         do {
@@ -218,7 +230,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private func scheduleDiskMenu() {
         diskMenuTimer?.invalidate()
         diskMenuTimer = nil
-        guard initialized, showDiskMenu else { return }
+        guard initialized, showDiskMenu || statusDiskVisible else { return }
         refreshCapacityIfStale()
         diskMenuTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshCapacityIfStale() }
@@ -299,10 +311,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             UserDefaults.standard.set(paths, forKey: "projectFolders")
             reloadCandidates()
         } else {
-            if !history.folders.contains(where: { $0.path == url.path }) { history.folders.append(Watched(path: url.path)) }
-            save()
-            measure(url)
+            watchFolder(url)
         }
+    }
+    func watchFolder(_ url: URL) {
+        guard !history.folders.contains(where: { $0.path == url.path }) else { return }
+        history.folders.append(Watched(path: url.path))
+        save()
+        measure(url)
     }
     func stopWatching(_ path: String) {
         history.folders.removeAll { $0.path == path }

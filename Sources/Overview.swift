@@ -16,6 +16,7 @@ struct Overview: View {
                         .buttonStyle(ActionStyle()).disabled(!model.scanningFolders.isEmpty)
                 }
                 if let p = model.disk { CapacityTile(p: p) }
+                SpaceComparisonView(model: model)
                 TrendTile(points: model.history.points)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -40,7 +41,7 @@ struct Overview: View {
                 let changes = growth
                 if !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("최근 커진 항목").font(.system(size: 19, weight: .bold))
+                        Text("직전 측정보다 커진 하위 항목").font(.system(size: 19, weight: .bold))
                         VStack(spacing: 0) {
                             ForEach(changes.prefix(6), id: \.0) { row in
                                 HStack {
@@ -54,12 +55,13 @@ struct Overview: View {
                     }
                 }
             }.padding(26)
-        }
+        }.onAppear { model.refreshCapacityIfStale() }
     }
     var growth: [(String, Int64)] {
         var changes = [String: Int64]()
         for f in model.history.folders {
-            guard let old = f.before, let new = f.last else { continue }
+            guard let old = f.before, let new = f.last, !old.partial, !new.partial,
+                  model.folderErrors[f.path] == nil else { continue }
             let earlier = Dictionary(uniqueKeysWithValues: old.rows.map { ($0.path, $0.usage) })
             for row in new.rows where !row.usage.partial && earlier[row.path]?.partial != true {
                 let delta = row.usage.bytes - (earlier[row.path]?.bytes ?? 0)
@@ -137,10 +139,7 @@ struct FolderLine: View {
     @ObservedObject var model: HouseModel
     let folder: Watched
     private var displayName: String {
-        if folder.path == "/Applications" { return "응용 프로그램" }
-        if folder.path == model.layout.claude.appendingPathComponent("projects").path { return "Claude Code 프로젝트" }
-        if folder.path == model.layout.codex.appendingPathComponent("sessions").path { return "Codex 세션" }
-        return folder.url.lastPathComponent
+        model.layout.watchLocations.first { $0.id == folder.id }?.name ?? folder.url.lastPathComponent
     }
     var body: some View {
         HStack(spacing: 12) {
@@ -156,7 +155,8 @@ struct FolderLine: View {
             else if let snapshot = folder.last {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text(diskText(snapshot.bytes) + (snapshot.partial ? "+" : "")).font(.headline.monospacedDigit())
-                    Text(folder.before.map { changeText(snapshot.bytes - $0.bytes) } ?? "첫 측정")
+                    Text(snapshot.partial || folder.before?.partial == true ? "비교 불가" :
+                         folder.before.map { changeText(snapshot.bytes - $0.bytes) } ?? "첫 측정")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -209,7 +209,7 @@ struct FolderBrowser: View {
                     HStack(spacing: 12) {
                         Image(systemName: row.directory ? "folder" : "doc").foregroundStyle(Ink.accent)
                         Text(row.url.lastPathComponent).lineLimit(1); Spacer()
-                        if reference != nil {
+                        if reference?.partial == false && !current.partial {
                             Text(changeText(row.usage.bytes - (old[row.path] ?? 0))).font(.caption).foregroundStyle(.secondary)
                         }
                         Text(row.usage.text).monospacedDigit().frame(width: 88, alignment: .trailing)

@@ -518,7 +518,9 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try checkAppResources(in: url("ResourceTest"))
         try checkMenuOptions()
         try checkActivity()
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying, battery monitoring, charge limits, Mac overview, memory statistics, history, alerts and app protection.")
+        try await checkDiagnostics()
+        try checkSpaceHistory()
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying, battery monitoring, charge limits, Mac overview, memory statistics, history, alerts, app protection, network, diagnostics, space history and widgets.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()

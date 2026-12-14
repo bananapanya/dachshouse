@@ -46,7 +46,7 @@ enum WindowClosePolicy: String, CaseIterable {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         let menu = battery?.menuInserted == true || memory?.menuInserted == true ||
             memory?.cpuMenuInserted == true || model?.diskMenuInserted == true ||
-            network?.menuInserted == true || model?.dashboardInserted == true
+            network?.menuInserted == true || model?.dashboardInserted == true || model?.widget.enabled == true
         return (model?.closePolicy ?? .followMenu).shouldQuit(hasMenu: menu)
     }
 
@@ -63,6 +63,7 @@ enum WindowClosePolicy: String, CaseIterable {
         let page: Page
         switch identifier {
         case "memory": page = .memory
+        case "growth": page = .diagnosis
         case "battery-low", "battery-high": page = .battery
         default: return
         }

@@ -13,7 +13,7 @@ struct Content: View {
                     Text("DachsHouse").font(.system(size: 18, weight: .semibold, design: .rounded)).tracking(-0.5)
                 }.padding(.top, 18).padding(.bottom, 16)
                 GeometryReader { area in
-                    let height = min(32, max(26, floor((area.size.height - 20) / CGFloat(Page.allCases.count)) - 2))
+                    let height = min(32, max(24, floor((area.size.height - 20) / CGFloat(Page.allCases.count)) - 2))
                     ScrollView {
                         VStack(spacing: 0) {
                             ForEach(Page.allCases) { p in
@@ -63,6 +63,7 @@ struct Content: View {
             Group {
                 switch model.page {
                 case .mac: MacView(model: model)
+                case .diagnosis: DiagnosisView(model: model)
                 case .activity: ActivityView(model: model)
                 case .network: NetworkView()
                 case .background: BackgroundView(model: model)
@@ -82,6 +83,7 @@ struct Content: View {
             if visible && model.page == .mac { model.refreshCapacityIfStale() }
         })
         .onDisappear { memory.setWindowVisible(false) }
+        .sheet(isPresented: $model.editingWidget) { WidgetEditor(model: model) }
         .sheet(item: $model.appFocus) { focus in
             AppResourceSheet(focus: focus, model: model).environmentObject(memory)
         }

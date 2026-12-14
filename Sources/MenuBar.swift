@@ -16,15 +16,17 @@ private enum DachsStatusArt {
         return result
     }
 
+    static let status = Dictionary(uniqueKeysWithValues: Pose.allCases.map { ($0, $0) }).compactMapValues { pose -> NSImage? in
+        guard let url = Bundle.main.url(forResource: "Dachs-" + pose.rawValue, withExtension: "png"),
+              let image = NSImage(contentsOf: url), image.size.height > 0 else { return nil }
+        let scale = min(30 / image.size.width, 18 / image.size.height)
+        image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+        return image
+    }
+
     static let icons: [MenuMetric: NSImage] = {
         let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
-        var result: [MenuMetric: NSImage] = poses.compactMapValues { pose in
-            guard let url = Bundle.main.url(forResource: "Dachs-" + pose.rawValue, withExtension: "png"),
-                  let image = NSImage(contentsOf: url), image.size.height > 0 else { return nil }
-            let scale = min(24 / image.size.width, 17 / image.size.height)
-            image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-            return image
-        }
+        var result: [MenuMetric: NSImage] = poses.compactMapValues { status[$0] }
         if let icon = Bundle.main.url(forResource: "DachsHouse", withExtension: "icns").flatMap(NSImage.init(contentsOf:)) {
             icon.size = NSSize(width: 21, height: 21)
             result[.dashboard] = icon
@@ -47,6 +49,9 @@ struct MenuReadout {
             image = Image(systemName: symbol)
         case .dachs:
             image = DachsStatusArt.icons[metric].map { Image(nsImage: $0) } ?? Image(systemName: "pawprint.fill")
+        case .mood:
+            let mood = model.mood(memory: memory, battery: battery)
+            image = DachsStatusArt.status[mood.pose].map { Image(nsImage: $0) } ?? Image(systemName: "pawprint.fill")
         case .paw:
             image = Image(systemName: "pawprint.fill")
         case .chart:
@@ -99,7 +104,7 @@ struct MenuBarControls: View {
             Picker("네트워크", selection: $model.menuOptions.networkValue) {
                 ForEach(NetworkMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.controlSize(.small)
-            Text("통합 아이콘을 누르면 전체 상태와 최근 활동이 열려요. 통합의 값은 메모리 압력이에요.")
+            Text("통합의 ‘상태 닥스’는 Mac 상태에 따라 자세가 바뀌어요. 통합의 값은 메모리 압력이에요.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if model.menuOptions[.network] == .chart {
                 Text("네트워크 그래프는 최근 12회 중 최고 속도를 기준으로 그려요. 양방향을 고르면 두 속도를 더해요.")
@@ -147,7 +152,7 @@ struct MenuBarControls: View {
                     .frame(maxWidth: .infinity).opacity(enabled.wrappedValue ? 1 : 0.55)
                 Picker(metric.title + " 아이콘", selection: glyph) {
                     ForEach(metric.glyphs, id: \.self) { Text($0.label).tag($0) }
-                }.labelsHidden().frame(width: 82)
+                }.labelsHidden().frame(width: metric == .dashboard ? 91 : 82)
                 Toggle("값", isOn: value).toggleStyle(.checkbox).disabled(glyph.wrappedValue == .none)
                     .accessibilityLabel(metric.title + " 값 표시")
             }

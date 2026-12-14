@@ -27,6 +27,9 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `HouseApp.swift` | 앱 시작점, 메뉴와 단축키, GitHub·후원 주소(`ProjectLink`) |
 | `HouseDelegate.swift` · `WindowVisibility.swift` | 시작 시 알림 등록과 이동 예약, 마지막 창을 닫을 때의 동작, 창과 팝업의 실제 표시 상태 |
 | `Memory.swift` · `MemoryMonitor.swift` | Mach CPU·메모리 통계, 압력, 스왑, 이력, 임계값 알림 |
+| `Diagnostics.swift` · `DiagnosisView.swift` | 30초 진단, 압력 상승·CPU 부하·스왑 변화 기록, 실행별 메모리 추적 |
+| `SpaceHistory.swift` · `SpaceView.swift` | 직전·1일·7일·30일 비교, 급증 기준, 추천 폴더 |
+| `WidgetOptions.swift` · `Widget.swift` · `WidgetController.swift` | 상태별 포즈, 위젯 스킨과 미리보기, 이동식 NSPanel과 표시 상태에 따른 측정 |
 | `MemoryProcesses.swift` | 현재 사용자 프로세스의 메모리·CPU 측정, 앱별 하위 프로세스 집계, 종료 직전 동일 인스턴스 확인 |
 | `MacView.swift` · `MemoryView.swift` · `MemoryList.swift` · `MemoryTrend.swift` | 내 Mac, 메모리 관리, 메뉴 막대, 앱 종료 확인, 추이와 CSV 저장 |
 | `AppResources.swift` · `AppResourceSheet.swift` | 선택한 실행과 설치 경로 대조, 앱 본체·캐시 읽기, 공통 앱 상세 |
@@ -66,9 +69,10 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 
 - 메뉴 표시 여부는 `dashboardMenu`, `cpuMenu`, `memoryMenu`, `diskMenu`, `batteryMenu`, `networkMenu`로 나누고, 모양은 `menuOptions`에 저장한다. 기존 `batteryPercent`와 `memoryMenuValue`는 그대로 쓴다.
 - 메모리 설정과 최근 24시간의 시스템 수치, 사용자가 보호한 앱 이름과 번들 ID는 UserDefaults에 둔다. 개별 프로세스 측정값과 비교 기준은 저장하지 않는다.
+- `widgetOptions`는 사용 여부, 항상 위, 크기, 정보, 스킨, 고정 포즈를 보관한다. `growthAlerts`는 사용자가 허용한 지속 증가 알림 설정이다. 실행 중인 앱의 추적 목록과 진단 기록은 메모리에만 둔다.
 - 활동 기록은 기존 시스템 이력에 `houseEvents`의 정리·잠자기 결과(최근 24시간 최대 512건)를 합친다. 새 이력에 앱 이름·PID·경로를 넣지 않는다. 앱별 CPU, 전송 속도, 로그인 항목 비교 기준은 메모리에만 둔다.
 - 배터리 설정과 최근 하루의 잔량·전원 연결 기록은 UserDefaults에 둔다. 충전 한도는 macOS가 관리하며 앱 시작 시 다시 쓰지 않는다.
-- `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 28일 보관한다.
+- `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 32일 보관한다. 모니터링 폴더는 최근 두 번의 상세 목록과 하루 한 건의 전체 크기를 보관한다. 일부만 측정한 값은 장기 비교에서 뺀다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
 - `~/Library/Application Support/DachsHouse/tidy-log-v1.json`: 폴더 정리로 옮긴 파일의 원래 위치. 한 번 실행한 것이 한 묶음이고 최근 20묶음을 남긴다. '되돌리기'는 마지막 묶음부터 돌려놓는다.
@@ -77,9 +81,10 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 ## 작업 규칙
 
 - **자동으로 파일을 훑지 않는다.** 여유 공간은 1시간마다, 내장 배터리는 전원 상태가 바뀔 때와 5분마다 확인한다. 배포본의 업데이트 확인은 실행할 때와 하루에 한 번 피드만 읽는다. 파일 검사 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 `tick()` 호출 시 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다. 내 Mac에 복귀했을 때 5분 이상 지난 용량은 `refreshCapacityIfStale()`로 갱신한다. 이때 자동 분류를 실행하지 않는다.
-- 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, 메모리 팝업 중 하나가 실제로 보이거나 앱별 알림을 켰을 때만 사용자 프로세스를 측정한다. 전체 CPU는 내 Mac 또는 통합 팝업이 보이거나 CPU 메뉴를 켰을 때만 측정한다. 메모리의 기본 백그라운드 주기는 300초이고, CPU·메모리 메뉴 아이콘은 15초, 아이콘 없이 알림만 켜면 30초다.
-- 네트워크는 해당 화면·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴만 켜면 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때만 읽는다.
-- 저장 공간 메뉴를 켜면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
+- 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.
+- 기본 메모리 측정은 300초마다, CPU·메모리 메뉴와 상태 닥스는 15초마다, 아이콘 없이 알림만 켜면 30초마다 실행한다. 위젯이 보이면 약 5초마다 시스템 CPU와 메모리를 확인한다. 위젯이나 상태 닥스만으로 주기적인 프로세스 조회를 시작하지 않는다.
+- 네트워크는 해당 화면·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 네트워크 위젯이 보이면 약 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때만 읽는다.
+- 저장 공간 메뉴나 상태 닥스를 켜거나 위젯이 보이면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
 - 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
@@ -102,4 +107,5 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 ## 그림
 
 - 마스코트: 원본과 생성 지시문은 `Artwork/poses/`, 앱에 들어가는 축소본은 `Resources/Dachs-*.png`. 설명은 [Resources/Artwork.md](Resources/Artwork.md).
+- 추가 포즈와 위젯 배경은 [생성 지시문](Artwork/widgets/prompts.md)을 참고한다. 스킨 배경은 `Resources/Skin-*.jpg`에서 읽는다.
 - README 그림은 `docs/images/`에 라이트·다크 한 쌍으로 둔다. 실제 화면 뷰에 예시 데이터를 넣고 `NSHostingView.cacheDisplay`로 그렸다. **실제 Mac의 앱·프로젝트 이름이 보이는 캡처를 올리지 않는다.** 공개 레포다.

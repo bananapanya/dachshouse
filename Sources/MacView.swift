@@ -53,13 +53,16 @@ struct MacView: View {
                 HStack {
                     PageTitle(title: "내 Mac", subtitle: advice)
                     Spacer()
+                    Button { model.editingWidget = true } label: { Label("위젯", systemImage: "rectangle.grid.2x2") }
+                        .buttonStyle(ActionStyle())
                     Button { editingMenu.toggle() } label: { Label("메뉴 막대", systemImage: "menubar.rectangle") }
                         .buttonStyle(ActionStyle())
                         .popover(isPresented: $editingMenu) {
                             MenuBarControls(model: model).environmentObject(memory).environmentObject(battery).environmentObject(network)
                                 .padding(16).frame(width: 406).background(Ink.paper)
                         }
-                    ActivityMonitorButton()
+                    Button { model.switchPage(.diagnosis) } label: { Label("Mac 진단", systemImage: "stethoscope") }
+                        .buttonStyle(ActionStyle())
                     Button {
                         model.refreshCapacity()
                         memory.refresh()

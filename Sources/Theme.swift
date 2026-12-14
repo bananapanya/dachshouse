@@ -81,7 +81,7 @@ struct PageTitle: View {
     }
 }
 /// Mascot poses. Originals and unused poses are in Artwork/poses.
-enum Pose: String { case sniff, stretch, listen, retrieve, peek }
+enum Pose: String, CaseIterable, Codable { case sniff, stretch, listen, retrieve, peek, rest, run, sleep, dig }
 struct PoseArt: View {
     let pose: Pose
     let height: CGFloat

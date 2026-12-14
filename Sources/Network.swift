@@ -86,7 +86,7 @@ struct TransferHistory {
 }
 
 @MainActor final class NetworkMonitor: ObservableObject {
-    enum Surface { case page, popup, dashboard }
+    enum Surface { case page, popup, dashboard, widget }
     @Published private(set) var history = TransferHistory()
     @Published private(set) var interfaces = [String]()
     @Published var showMenu: Bool {
@@ -122,7 +122,10 @@ struct TransferHistory {
         schedule()
     }
 
-    var cadence: TimeInterval? { !visible.isEmpty ? 2 : showMenu ? 5 : nil }
+    var cadence: TimeInterval? {
+        if !visible.isDisjoint(with: [.page, .popup, .dashboard]) { return 2 }
+        return showMenu || visible.contains(.widget) ? 5 : nil
+    }
 
     func display(_ surface: Surface, visible show: Bool) {
         if show { visible.insert(surface) } else { visible.remove(surface) }

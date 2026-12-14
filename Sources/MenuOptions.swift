@@ -3,7 +3,11 @@ import Foundation
 enum MenuMetric: String, CaseIterable {
     case dashboard, cpu, memory, disk, battery, network
     var glyphs: [MenuGlyph] {
-        MenuGlyph.allCases.filter { $0 != .chart || self == .cpu || self == .network }
+        MenuGlyph.allCases.filter {
+            if $0 == .chart { return self == .cpu || self == .network }
+            if $0 == .mood { return self == .dashboard }
+            return true
+        }
     }
     var title: String {
         switch self {
@@ -28,11 +32,12 @@ enum MenuMetric: String, CaseIterable {
 }
 
 enum MenuGlyph: String, CaseIterable {
-    case standard, dachs, paw, chart, none
+    case standard, dachs, mood, paw, chart, none
     var label: String {
         switch self {
         case .standard: return "기본"
         case .dachs: return "닥스"
+        case .mood: return "상태 닥스"
         case .paw: return "발바닥"
         case .chart: return "그래프"
         case .none: return "값만"

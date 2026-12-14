@@ -22,25 +22,42 @@ struct FolderEntry: Codable, Identifiable {
 struct FolderSnapshot: Codable {
     var date: Date
     var rows: [FolderEntry]
+    var incomplete: Bool?
     var bytes: Int64 { rows.reduce(0) { $0 + $1.usage.bytes } }
-    var partial: Bool { rows.contains { $0.usage.partial } }
+    var partial: Bool { incomplete == true || rows.contains { $0.usage.partial } }
     static func scan(_ root: URL) throws -> Self {
+        guard physical(root), Stamp(root.path)?.directory == true else { throw CocoaError(.fileReadNoSuchFile) }
         let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         var rows = [FolderEntry]()
+        var incomplete = false
         for u in files {
-            guard let stamp = Stamp(u.path), stamp.regular || stamp.directory else { continue }
+            guard let stamp = Stamp(u.path) else { incomplete = true; continue }
+            guard stamp.regular || stamp.directory else { continue }
             rows.append(FolderEntry(path: u.path, directory: stamp.directory, usage: Usage(u)))
         }
-        return .init(date: Date(), rows: rows.sorted { $0.usage.bytes > $1.usage.bytes })
+        return .init(date: Date(), rows: rows.sorted { $0.usage.bytes > $1.usage.bytes }, incomplete: incomplete)
     }
+}
+struct FolderTotal: Codable {
+    let date: Date
+    let bytes: Int64
 }
 struct Watched: Codable, Identifiable {
     var path: String
     var last: FolderSnapshot?
     var before: FolderSnapshot?
+    var daily: [FolderTotal]?
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
     mutating func record(_ snapshot: FolderSnapshot) {
+        // Keep daily totals only. Backfill the last two full measurements on upgrade.
+        let calendar = Calendar.current
+        var totals = daily ?? []
+        for value in [before, last, snapshot].compactMap({ $0 }) where !value.partial {
+            totals.removeAll { calendar.isDate($0.date, inSameDayAs: value.date) }
+            totals.append(FolderTotal(date: value.date, bytes: value.bytes))
+        }
+        daily = totals.filter { (0...32 * 86400).contains(snapshot.date.timeIntervalSince($0.date)) }
         before = last
         last = snapshot
     }
@@ -64,7 +81,7 @@ struct DiskHistory: Codable {
         points.append(p)
         // Keep one older sample per hour and minute samples for the most recent day.
         let recent = p.date.addingTimeInterval(-86400)
-        let oldest = p.date.addingTimeInterval(-28 * 86400)
+        let oldest = p.date.addingTimeInterval(-32 * 86400)
         var previousHour = Int.min
         points = points.filter {
             if $0.date < oldest { return false }

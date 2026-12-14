@@ -91,11 +91,14 @@ struct DashboardMenu: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("내 Mac").font(.title2.bold())
-                    Text("메모리 압력 " + (memory.reading?.pressure.label ?? "확인 중"))
+                    Text(model.menuOptions[.dashboard] == .mood ? model.mood(memory: memory, battery: battery).title :
+                            "메모리 압력 " + (memory.reading?.pressure.label ?? "확인 중"))
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                HouseArt().frame(width: 105, height: 58)
+                if model.menuOptions[.dashboard] == .mood {
+                    PoseArt(pose: model.mood(memory: memory, battery: battery).pose, height: 54).frame(width: 114)
+                } else { HouseArt().frame(width: 105, height: 58) }
             }
             VStack(spacing: 0) {
                 jump(.mac, "CPU", "cpu", cpuPercent(memory.cpu?.busy))
@@ -103,6 +106,7 @@ struct DashboardMenu: View {
                 jump(.overview, "여유 공간", "internaldrive", DiskMenuValue.free.text(model.disk))
                 if battery.hasBattery { jump(.battery, "배터리", "battery.75percent", battery.reading?.levelText ?? "—") }
                 jump(.network, "네트워크", "arrow.up.arrow.down", NetworkMenuValue.both.text(network.history.rate))
+                jump(.diagnosis, "Mac 진단", "stethoscope", memory.diagnostics.run == nil ? "기록 보기" : "측정 중")
             }.padding(.horizontal, 10).padding(.vertical, 4).panelStyle()
             HStack {
                 Text("최근 활동").font(.headline)
