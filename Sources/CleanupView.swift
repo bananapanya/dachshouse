@@ -134,6 +134,8 @@ struct AppsView: View {
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
+                            Button { model.appFocus = AppFocus(app) } label: { Image(systemName: "chart.bar.xaxis") }
+                                .help("메모리와 디스크 사용량 보기").accessibilityLabel("앱 사용량 보기")
                             Button { reveal(app.url) } label: { Image(systemName: "folder") }.help("앱 위치 보기")
                         }
                         Text(app.bundle + "\n" + shortPath(app.url)).font(.system(size: 11, design: .monospaced))

@@ -1,6 +1,6 @@
 # DachsHouse 개발 안내
 
-맥의 저장 공간을 보고 앱·캐시·AI 기록을 휴지통으로 옮기는 macOS 앱. SwiftUI. 소스 빌드에는 외부 의존성이 없고, 배포본에만 Sparkle(자동 업데이트)이 들어간다. 화면은 한국어.
+Mac 상태를 살펴보고 메모리, 저장 공간, 배터리를 관리하는 macOS 앱. SwiftUI. 소스 빌드에는 외부 의존성이 없고, 배포본에만 Sparkle(자동 업데이트)이 들어간다. 화면은 한국어.
 
 사용자 파일을 옮기는 앱이다. **정리 코드를 고치기 전에 [.claude/rules/cleanup.md](.claude/rules/cleanup.md)를, 화면을 고치기 전에 [.claude/rules/ui.md](.claude/rules/ui.md)를 읽는다.**
 
@@ -10,6 +10,7 @@
 ./build.sh                 # build/DachsHouse.app 생성 (현재 CPU 아키텍처, Developer ID가 있으면 그것으로 서명)
 open build/DachsHouse.app
 ./test.sh                  # 전체 검사. 성공하면 PASS 한 줄
+./test.sh --windows        # 위 검사 + 로그인한 데스크톱에서 실제 창 표시·최소화·가리기·복귀·닫기 검사
 ./test.sh --audit          # 위 검사 + 현재 Mac의 앱·AI 파일 수 집계 (읽기 전용)
 bash release.sh            # 배포본. Apple에 공증을 요청하고 build/release/files에 올릴 파일을 만든다
 ```
@@ -24,6 +25,18 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | 파일 | 맡은 일 |
 | --- | --- |
 | `HouseApp.swift` | 앱 시작점, 메뉴와 단축키, GitHub·후원 주소(`ProjectLink`) |
+| `HouseDelegate.swift` · `WindowVisibility.swift` | 시작 시 알림 등록과 이동 예약, 마지막 창을 닫을 때의 동작, 창과 팝업의 실제 표시 상태 |
+| `Memory.swift` · `MemoryMonitor.swift` | Mach CPU·메모리 통계, 압력, 스왑, 이력, 임계값 알림 |
+| `MemoryProcesses.swift` | 현재 사용자 프로세스의 메모리·CPU 측정, 앱별 하위 프로세스 집계, 종료 직전 동일 인스턴스 확인 |
+| `MacView.swift` · `MemoryView.swift` · `MemoryList.swift` · `MemoryTrend.swift` | 내 Mac, 메모리 관리, 메뉴 막대, 앱 종료 확인, 추이와 CSV 저장 |
+| `AppResources.swift` · `AppResourceSheet.swift` | 선택한 실행과 설치 경로 대조, 앱 본체·캐시 읽기, 공통 앱 상세 |
+| `MenuOptions.swift` · `MenuBar.swift` | 메뉴 막대 여섯 항목의 값·아이콘·그래프, 팝업과 표시 설정 |
+| `Activity.swift` · `ActivityView.swift` | 시스템 변화와 정리·잠자기 기록, 통합 메뉴와 관련 화면 이동 |
+| `Network.swift` · `NetworkView.swift` | 인터페이스별 전송량 차이, 다운로드·업로드 추이와 팝업, 공통 그래프 |
+| `Background.swift` · `BackgroundView.swift` | 현재 계정의 로그인 항목과 사용자 에이전트, 앱과 도우미, 잠자기 방지 요청 |
+| `Battery.swift` · `BatteryMonitor.swift` | 내장 배터리 정보와 상태, 잔량 이력, 알림, 충전 한도 변경 후 재확인 |
+| `BatteryView.swift` | 배터리 화면과 메뉴 막대 팝업 |
+| `Bridge.h` · `ChargeLimit.m` | Swift 연결 헤더와 선택적 PowerUI 연동. 지원하는 기기에서 메서드 형식과 허용값을 확인한 뒤 사용자가 고른 한도만 요청한다. |
 | `HouseModel.swift` | 화면 상태 전부(`@MainActor`). 검사·이동·비우기를 백그라운드로 보내고 결과를 받는다 |
 | `Files.swift` | 핵심 타입(`Layout`, `MacApp`, `Rule`, `Candidate`, `Stamp`, `Usage`), 앱 목록, 앱·AI 정리 규칙 |
 | `DevCache.swift` | 빌드 캐시 규칙(`devRules`), 병렬 처리(`parallelMap`) |
@@ -51,15 +64,23 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 
 ## 저장하는 값
 
+- 메뉴 표시 여부는 `dashboardMenu`, `cpuMenu`, `memoryMenu`, `diskMenu`, `batteryMenu`, `networkMenu`로 나누고, 모양은 `menuOptions`에 저장한다. 기존 `batteryPercent`와 `memoryMenuValue`는 그대로 쓴다.
+- 메모리 설정과 최근 24시간의 시스템 수치, 사용자가 보호한 앱 이름과 번들 ID는 UserDefaults에 둔다. 개별 프로세스 측정값과 비교 기준은 저장하지 않는다.
+- 활동 기록은 기존 시스템 이력에 `houseEvents`의 정리·잠자기 결과(최근 24시간 최대 512건)를 합친다. 새 이력에 앱 이름·PID·경로를 넣지 않는다. 앱별 CPU, 전송 속도, 로그인 항목 비교 기준은 메모리에만 둔다.
+- 배터리 설정과 최근 하루의 잔량·전원 연결 기록은 UserDefaults에 둔다. 충전 한도는 macOS가 관리하며 앱 시작 시 다시 쓰지 않는다.
 - `~/Library/Application Support/DachsHouse/monitor-v1.json`: 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 28일 보관한다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
 - `~/Library/Application Support/DachsHouse/tidy-log-v1.json`: 폴더 정리로 옮긴 파일의 원래 위치. 한 번 실행한 것이 한 묶음이고 최근 20묶음을 남긴다. '되돌리기'는 마지막 묶음부터 돌려놓는다.
-- UserDefaults: `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비), `tidySettings`(폴더 정리 설정과 분류 규칙. JSON. 필드마다 따로 기본값으로 돌아가서 하나가 깨져도 나머지는 남는다)
+- UserDefaults: `windowClosePolicy`(기본 `followMenu`, 항상 실행 `keepRunning`, 종료 `quit`), `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비), `tidySettings`(폴더 정리 설정과 분류 규칙. JSON. 필드마다 따로 기본값으로 돌아가서 하나가 깨져도 나머지는 남는다)
 
 ## 작업 규칙
 
-- **자동으로 파일을 훑지 않는다.** 앱이 주기적으로 하는 일은 여유 공간 확인(1시간)과, 배포본의 업데이트 확인(실행할 때와 하루에 한 번. 피드만 읽는다)뿐이다. 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 여유 공간을 확인할 때 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다.
+- **자동으로 파일을 훑지 않는다.** 여유 공간은 1시간마다, 내장 배터리는 전원 상태가 바뀔 때와 5분마다 확인한다. 배포본의 업데이트 확인은 실행할 때와 하루에 한 번 피드만 읽는다. 파일 검사 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 `tick()` 호출 시 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다. 내 Mac에 복귀했을 때 5분 이상 지난 용량은 `refreshCapacityIfStale()`로 갱신한다. 이때 자동 분류를 실행하지 않는다.
+- 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, 메모리 팝업 중 하나가 실제로 보이거나 앱별 알림을 켰을 때만 사용자 프로세스를 측정한다. 전체 CPU는 내 Mac 또는 통합 팝업이 보이거나 CPU 메뉴를 켰을 때만 측정한다. 메모리의 기본 백그라운드 주기는 300초이고, CPU·메모리 메뉴 아이콘은 15초, 아이콘 없이 알림만 켜면 30초다.
+- 네트워크는 해당 화면·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴만 켜면 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때만 읽는다.
+- 저장 공간 메뉴를 켜면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
+- 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.

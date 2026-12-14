@@ -1,19 +1,28 @@
 import AppKit
+import Combine
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case overview = "저장 공간", apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
+    case mac = "내 Mac", memory = "메모리", overview = "저장 공간", battery = "배터리"
+    case network = "네트워크", activity = "활동 기록", background = "백그라운드"
+    case apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
     var id: Self { self }
     var scans: Bool { self == .dev || self == .agents || self == .remains }
     var symbol: String {
         switch self {
-        case .overview: return "chart.bar.xaxis"
+        case .mac: return "desktopcomputer"
+        case .memory: return "memorychip"
+        case .overview: return "internaldrive"
         case .apps: return "square.grid.2x2"
         case .dev: return "hammer"
         case .agents: return "bubble.left.and.text.bubble.right"
         case .remains: return "tray.2"
         case .tidy: return "folder.badge.gearshape"
         case .trash: return "trash"
+        case .battery: return "battery.75percent"
+        case .activity: return "clock.arrow.circlepath"
+        case .network: return "arrow.up.arrow.down"
+        case .background: return "moon.zzz"
         }
     }
 }
@@ -23,6 +32,33 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
 
 @MainActor final class HouseModel: ObservableObject {
     private let preferences: UserDefaults
+    @Published private(set) var events = [HouseEvent]()
+    private var sleepStart: (date: Date, level: Int?)?
+    private var workspaceObservers = Set<AnyCancellable>()
+    @Published var menuOptions: MenuOptions {
+        didSet { preferences.set(menuOptions.settings, forKey: "menuOptions") }
+    }
+    @Published var showDiskMenu: Bool {
+        didSet {
+            guard oldValue != showDiskMenu else { return }
+            preferences.set(showDiskMenu, forKey: "diskMenu")
+            scheduleDiskMenu()
+        }
+    }
+    @Published var showDashboard: Bool {
+        didSet { preferences.set(showDashboard, forKey: "dashboardMenu") }
+    }
+    var dashboardInserted: Bool {
+        get { showDashboard }
+        set { if newValue != showDashboard { showDashboard = newValue } }
+    }
+    var diskMenuInserted: Bool {
+        get { showDiskMenu }
+        set { if newValue != showDiskMenu { showDiskMenu = newValue } }
+    }
+    @Published var closePolicy: WindowClosePolicy {
+        didSet { preferences.set(closePolicy.rawValue, forKey: "windowClosePolicy") }
+    }
     @Published var appearance: AppearanceChoice {
         didSet {
             preferences.set(appearance.rawValue, forKey: "houseAppearance")
@@ -31,6 +67,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
+        if let data = preferences.data(forKey: "houseEvents"),
+           let saved = try? JSONDecoder().decode([HouseEvent].self, from: data) {
+            events = saved
+        }
+        menuOptions = MenuOptions(settings: preferences.dictionary(forKey: "menuOptions") as? [String: String] ?? [:])
+        showDiskMenu = preferences.bool(forKey: "diskMenu")
+        showDashboard = preferences.bool(forKey: "dashboardMenu")
+        closePolicy = preferences.string(forKey: "windowClosePolicy").flatMap(WindowClosePolicy.init(rawValue:)) ?? .followMenu
         appearance = preferences.string(forKey: "houseAppearance").flatMap(AppearanceChoice.init(rawValue:)) ?? .system
         if let saved = preferences.data(forKey: "tidySettings").flatMap({ try? JSONDecoder().decode(TidySettings.self, from: $0) }) {
             tidySettings = saved
@@ -39,6 +83,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             first.sortTargets = [userHome.appendingPathComponent("Downloads").path]
             tidySettings = first
         }
+        updateEvents(events, now: Date())
     }
     @Published var tidySettings: TidySettings {
         didSet {
@@ -54,7 +99,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             tidyChecked.formIntersection((tidyGroups[tidyTab] ?? []).flatMap { $0.removable.map(\.id) })
         }
     }
-    @Published var page: Page = .overview
+    @Published var page: Page = .mac
+    @Published var appFocus: AppFocus?
+    @Published private(set) var login = LoginSnapshot()
+    @Published var backgroundTab: BackgroundTab = .login
+    @Published private(set) var loginBusy = false
+    @Published private(set) var loginRunning = Set<String>()
+    @Published private(set) var sleepRequests: [SleepRequest]?
+    @Published private(set) var sleepRequestDate: Date?
     @Published var history = DiskHistory()
     @Published var disk: VolumePoint?
     @Published var scanningFolders = Set<String>()
@@ -101,6 +153,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var inventoryJob: Task<Void, Never>?
     private var historyReadable = true
     private var clock: Timer?
+    private var diskMenuTimer: Timer?
     private var initialized = false
     var layout: Layout {
         let extra = UserDefaults.standard.stringArray(forKey: "appFolders") ?? []
@@ -114,6 +167,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     func start() {
         guard !initialized else { return }
         initialized = true
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
+            self?.beginSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
+        }.store(in: &workspaceObservers)
+        workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
+            self?.endSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
+            if self?.showDiskMenu == true { self?.refreshCapacityIfStale() }
+        }.store(in: &workspaceObservers)
         NSApp.appearance = appearance.native
         do {
             let first = !fm.fileExists(atPath: DiskHistory.storage.path)
@@ -134,7 +195,35 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             Task { @MainActor in self?.tick() }
         }
         clock?.tolerance = 600
+        scheduleDiskMenu()
         refreshRunning()
+    }
+    func record(_ event: HouseEvent) {
+        updateEvents(events + [event], now: event.date)
+    }
+    private func updateEvents(_ values: [HouseEvent], now: Date) {
+        let recent = HouseEvent.retained(values, now: now)
+        guard events != recent else { return }
+        events = recent
+        if let data = try? JSONEncoder().encode(events) { preferences.set(data, forKey: "houseEvents") }
+    }
+    func beginSleep(date: Date, level: Int?) {
+        sleepStart = (date, level)
+    }
+    func endSleep(date: Date, level: Int?) {
+        defer { sleepStart = nil }
+        guard let start = sleepStart, date > start.date else { return }
+        record(.init(kind: .sleep, date: date, start: start.date, before: start.level, after: level))
+    }
+    private func scheduleDiskMenu() {
+        diskMenuTimer?.invalidate()
+        diskMenuTimer = nil
+        guard initialized, showDiskMenu else { return }
+        refreshCapacityIfStale()
+        diskMenuTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshCapacityIfStale() }
+        }
+        diskMenuTimer?.tolerance = 30
     }
     func save() {
         guard historyReadable else { return }
@@ -142,7 +231,18 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         catch { notice = Notice(title: "측정 기록 저장 실패", detail: error.localizedDescription) }
     }
     func tick() {
+        updateEvents(events, now: Date())
         autoSortIfDue()
+        refreshCapacity()
+    }
+    func capacityIsStale(now: Date) -> Bool {
+        guard let disk else { return true }
+        return !(0..<300).contains(now.timeIntervalSince(disk.date))
+    }
+    func refreshCapacityIfStale() {
+        if initialized && capacityIsStale(now: Date()) { refreshCapacity() }
+    }
+    func refreshCapacity() {
         if let point = VolumePoint.read() {
             disk = point
             if history.points.last.map({ point.date.timeIntervalSince($0.date) >= 55 }) ?? true {
@@ -158,6 +258,27 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     func refreshRunning() {
         running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
         runningPaths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
+    }
+    func refreshLogin() {
+        guard !loginBusy else { return }
+        loginBusy = true
+        let locations = layout
+        Task {
+            let local = await Task.detached(priority: .utility) { LoginEntry.local(locations) }.value
+            if login.date == nil { login.update(local: local, registered: nil) }
+            let entries = await Task.detached(priority: .utility) { LoginEntry.registered() }.value
+            loginRunning = Set(NSWorkspace.shared.runningApplications.flatMap {
+                [$0.bundleURL, $0.executableURL].compactMap { $0?.standardizedFileURL.path }
+            })
+            login.update(local: local, registered: entries)
+            loginBusy = false
+        }
+    }
+    func refreshSleepRequests() {
+        Task {
+            sleepRequests = await Task.detached(priority: .utility) { SleepRequest.read() }.value
+            sleepRequestDate = Date()
+        }
     }
     func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundle) }
     func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundle == app.bundle && $0.id != app.id } }
@@ -275,6 +396,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             switch result {
             case .success:
                 let after = VolumePoint.read()
+                record(.init(kind: .empty, date: Date(), bytes: before.flatMap { b in after.map { $0.free - b.free } }))
                 let space = before.flatMap { b in after.map { "여유 공간 " + diskText(b.free) + " → " + diskText($0.free) + "\n" } } ?? ""
                 notice = Notice(title: "휴지통을 비웠어요", detail: space + "macOS가 공간을 정리하는 데 몇 분 걸릴 수 있어요.")
             case .failure(let error): notice = Notice(title: "휴지통 비우기 확인", detail: error.localizedDescription)
@@ -348,7 +470,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         candidates = []
         outsideOwners = []
         let target = page, app = currentApp, known = apps, locations = layout
-        if target == .overview || target == .trash || target == .tidy || (target == .apps && app == nil) { loading = false; return }
+        guard target == .apps, app != nil else { loading = false; return }
         loading = true
         Task {
             let (rows, owners): ([Candidate], [URL]) = await Task.detached(priority: .userInitiated) {
@@ -417,6 +539,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try await locations.removeCask(plan, permissions: clearPermissions ? .live : nil) }.value
                 let details = "Cask 제거 완료. 추가로 휴지통에 옮긴 파일 " + String(result.moved.count) + "개."
+                record(.init(kind: .uninstall, date: Date(), count: result.moved.count))
                 notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.notes + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
             moving = false
@@ -440,6 +563,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                                 : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")),
                             trashed: !report.moved.isEmpty)
             forget(report.moved)
+            if let event = HouseEvent.trashed(report.moved, items: items) { record(event) }
             if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil; permissions = .unknown }
             if page == .apps { discover(remeasure: false) }
             tick()
@@ -579,6 +703,11 @@ extension HouseModel {
         Task {
             let report = await Task.detached(priority: .userInitiated) { locations.applyTidy(review.items, settings: settings, roots: roots) }.value
             moving = false
+            if !report.trashed.isEmpty {
+                let paths = Set(report.trashed)
+                let bytes = review.items.filter { paths.contains($0.file.id) }.reduce(Int64(0)) { $0 + $1.file.size }
+                record(.init(kind: .trash, date: Date(), count: paths.count, bytes: bytes))
+            }
             finishTidy(report, auto: false)
             let parts = [report.trashed.isEmpty ? nil : "휴지통으로 \(report.trashed.count)개", report.moved.isEmpty ? nil : "폴더로 \(report.moved.count)개"].compactMap { $0 }
             var detail = [String]()
@@ -604,6 +733,7 @@ extension HouseModel {
             tidyChecked.subtract(gone)
         }
         if !report.moved.isEmpty {
+            record(.init(kind: auto ? .autoSort : .sort, date: Date(), count: report.moved.count))
             tidyLog.add(TidyBatch(date: Date(), auto: auto, moves: report.moved))
             do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
         }
@@ -616,6 +746,7 @@ extension HouseModel {
             let result = await Task.detached(priority: .userInitiated) { TidyLog.undo(batch.moves) }.value
             moving = false
             tidyLog.batches.removeLast()
+            if !result.restored.isEmpty { record(.init(kind: .undo, date: Date(), count: result.restored.count)) }
             do { try tidyLog.write() } catch { notice = Notice(title: "되돌리기 기록 저장 실패", detail: error.localizedDescription) }
             // Paths in the lists are stale now; the files are back where a new scan will find them.
             tidyGroups = [:]

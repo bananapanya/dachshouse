@@ -1,0 +1,149 @@
+import SwiftUI
+
+extension HouseModel {
+    func timeline(_ memory: MemoryMonitor, _ battery: BatteryMonitor, now: Date = Date()) -> [ActivityRow] {
+        ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events, now: now)
+    }
+}
+
+struct ActivityView: View {
+    @ObservedObject var model: HouseModel
+    @EnvironmentObject private var memory: MemoryMonitor
+    @EnvironmentObject private var battery: BatteryMonitor
+    @HouseState private var category: ActivityRow.Category?
+    @HouseState private var hours = 24
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { clock in
+            let now = max(clock.date, Date())
+            let rows = model.timeline(memory, battery, now: now).filter {
+                (category == nil || $0.category == category) && now.timeIntervalSince($0.date) <= Double(hours * 3600)
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    PageTitle(title: "활동 기록", subtitle: "Mac 상태가 달라진 시각과 실제로 확인한 변화를 모았어요.")
+                    Spacer()
+                    Picker("기간", selection: $hours) {
+                        Text("1시간").tag(1)
+                        Text("24시간").tag(24)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 158)
+                }
+                HStack {
+                    Picker("종류", selection: $category) {
+                        Text("전체").tag(ActivityRow.Category?.none)
+                        ForEach(ActivityRow.Category.allCases, id: \.self) { value in
+                            Text(value.rawValue).tag(Optional(value))
+                        }
+                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 480)
+                    Spacer()
+                    Text("\(rows.count)건").font(.callout).foregroundStyle(.secondary)
+                }
+                if rows.isEmpty {
+                    EmptyBlock(icon: "clock", title: "이 기간에 기록된 변화가 없어요",
+                               message: "앱 실행 중 확인한 변화가 생기면 여기에 표시해요.", pose: .listen)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).panelStyle()
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(rows) { row in
+                                Button {
+                                    if row.category == .sleep { model.backgroundTab = .sleep }
+                                    model.switchPage(row.destination)
+                                } label: {
+                                    HStack(spacing: 15) {
+                                        VStack(alignment: .trailing, spacing: 4) {
+                                            Text(row.date.formatted(.dateTime.hour().minute().second())).font(.callout.monospacedDigit())
+                                            Text(Calendar.current.isDate(row.date, inSameDayAs: now) ? "오늘" : "어제")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                        }.frame(width: 90, alignment: .trailing)
+                                        Image(systemName: row.category.symbol).foregroundStyle(Ink.accent)
+                                            .frame(width: 34, height: 34).background(Ink.active, in: Circle())
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(row.title).font(.headline)
+                                            Text(row.detail).font(.callout).foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Text(row.destination.rawValue).font(.caption).foregroundStyle(.secondary)
+                                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                                    }.padding(.horizontal, 16).padding(.vertical, 13).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                Divider().padding(.leading, 122)
+                            }
+                        }
+                    }.panelStyle()
+                }
+                Text("여유 공간은 연속 측정 사이에 100MB 이상 변한 경우를 표시해요. 휴지통에 옮긴 양과 실제 여유 공간 변화는 다를 수 있어요.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(26)
+        }
+    }
+}
+
+struct DashboardMenu: View {
+    @ObservedObject var model: HouseModel
+    let open: (Page) -> Void
+    @EnvironmentObject private var memory: MemoryMonitor
+    @EnvironmentObject private var battery: BatteryMonitor
+    @EnvironmentObject private var network: NetworkMonitor
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("내 Mac").font(.title2.bold())
+                    Text("메모리 압력 " + (memory.reading?.pressure.label ?? "확인 중"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                HouseArt().frame(width: 105, height: 58)
+            }
+            VStack(spacing: 0) {
+                jump(.mac, "CPU", "cpu", cpuPercent(memory.cpu?.busy))
+                jump(.memory, "메모리", "memorychip", memoryText(memory.reading?.used))
+                jump(.overview, "여유 공간", "internaldrive", DiskMenuValue.free.text(model.disk))
+                if battery.hasBattery { jump(.battery, "배터리", "battery.75percent", battery.reading?.levelText ?? "—") }
+                jump(.network, "네트워크", "arrow.up.arrow.down", NetworkMenuValue.both.text(network.history.rate))
+            }.padding(.horizontal, 10).padding(.vertical, 4).panelStyle()
+            HStack {
+                Text("최근 활동").font(.headline)
+                Spacer()
+                Button("전체 보기") { open(.activity) }.buttonStyle(.plain).foregroundStyle(Ink.accent)
+            }
+            if let row = model.timeline(memory, battery).first {
+                Button {
+                    if row.category == .sleep { model.backgroundTab = .sleep }
+                    open(row.destination)
+                } label: {
+                    HStack {
+                        Image(systemName: row.category.symbol)
+                        Text(row.title).lineLimit(1)
+                        Spacer()
+                        Text(row.date.formatted(.dateTime.hour().minute())).font(.caption).foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.caption)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else {
+                Text("최근 24시간에 기록된 변화가 없어요.").font(.callout).foregroundStyle(.secondary)
+            }
+        }.background(WindowVisibility { visible in
+            memory.display(.dashboard, visible: visible)
+            network.display(.dashboard, visible: visible)
+            if visible { model.refreshCapacityIfStale() }
+        }).onDisappear {
+            memory.display(.dashboard, visible: false)
+            network.display(.dashboard, visible: false)
+        }
+    }
+
+    private func jump(_ page: Page, _ label: String, _ icon: String, _ value: String) -> some View {
+        Button { open(page) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon).frame(width: 21).foregroundStyle(Ink.accent)
+                Text(label)
+                Spacer(minLength: 2)
+                Text(value).font(.callout.monospacedDigit().weight(.semibold)).lineLimit(1).minimumScaleFactor(0.76)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }.frame(height: 32).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}

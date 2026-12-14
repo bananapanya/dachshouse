@@ -1,0 +1,171 @@
+import AppKit
+import Combine
+import IOKit.ps
+import UserNotifications
+
+enum BatteryAlert {
+    case low, high
+    static func crossing(from previous: Int?, to level: Int, pluggedIn: Bool, low: Int, high: Int) -> Self? {
+        guard let previous else { return nil }
+        if pluggedIn, high > 0, previous < high, level >= high { return .high }
+        if !pluggedIn, low > 0, previous > low, level <= low { return .low }
+        return nil
+    }
+}
+
+struct BatterySequence {
+    private var last: BatteryPoint?
+
+    mutating func observe(_ sample: BatteryReading?, low: Int, high: Int) -> (point: BatteryPoint, alert: BatteryAlert?)? {
+        guard let sample, sample.state != .unknown else { return nil }
+        // A known change of power source breaks continuity even if its level is missing.
+        if last?.connected != sample.pluggedIn { last = nil }
+        guard let level = sample.level else { return nil }
+        let point = BatteryPoint(date: sample.date, level: level, connected: sample.pluggedIn)
+        defer { last = point }
+        guard let last, last.connection(until: point) != nil else { return (point, nil) }
+        return (point, BatteryAlert.crossing(from: last.level, to: level, pluggedIn: point.connected, low: low, high: high))
+    }
+}
+
+@MainActor final class BatteryMonitor: NSObject, ObservableObject {
+    @Published private(set) var reading: BatteryReading?
+    @Published private(set) var limit: ChargeLimit?
+    @Published private(set) var points: [BatteryPoint] = []
+    @Published private(set) var refreshing = false
+    @Published private(set) var setting: Int?
+    @Published private(set) var limitError: String?
+    @Published private(set) var alertError: String?
+    @Published private(set) var lowAlert: Int
+    @Published private(set) var highAlert: Int
+    @Published var showMenu: Bool { didSet { preferences.set(showMenu, forKey: "batteryMenu") } }
+    @Published var showPercentage: Bool { didSet { preferences.set(showPercentage, forKey: "batteryPercent") } }
+    private(set) var hasBattery = false
+    var menuInserted: Bool {
+        get { showMenu && hasBattery }
+        // MenuBarExtra echoes its visibility when SwiftUI updates the status item.
+        set { if hasBattery && showMenu != newValue { showMenu = newValue } }
+    }
+
+    private let preferences: UserDefaults
+    private var events: CFRunLoopSource?
+    private var observers = Set<AnyCancellable>()
+    private var timer: Timer?
+    private var profile: BatteryHealth?
+    private var profileDate = Date.distantPast
+    private var pending = false
+    private var sequence = BatterySequence()
+
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+        showMenu = preferences.object(forKey: "batteryMenu") as? Bool ?? true
+        showPercentage = preferences.object(forKey: "batteryPercent") as? Bool ?? true
+        lowAlert = preferences.integer(forKey: "batteryLowAlert")
+        highAlert = preferences.integer(forKey: "batteryHighAlert")
+        if let data = preferences.data(forKey: "batteryPoints"),
+           let saved = try? JSONDecoder().decode([BatteryPoint].self, from: data) {
+            points = saved.filter { (0...100).contains($0.level) && (-86400...0).contains($0.date.timeIntervalSinceNow) }
+        }
+    }
+
+    func start() {
+        guard observers.isEmpty else { return }
+        if let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let monitor = Unmanaged<BatteryMonitor>.fromOpaque(context).takeUnretainedValue()
+            Task { @MainActor in monitor.refresh() }
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            events = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        let center = NotificationCenter.default
+        for publisher in [center.publisher(for: NSApplication.didBecomeActiveNotification),
+                          center.publisher(for: .NSProcessInfoPowerStateDidChange),
+                          NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)] {
+            publisher.receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }.store(in: &observers)
+        }
+        refresh()
+    }
+    deinit {
+        if let events { CFRunLoopSourceInvalidate(events) }
+        timer?.invalidate()
+    }
+
+    func refresh(health: Bool = false) {
+        if health { profileDate = .distantPast; limitError = nil }
+        guard !refreshing, setting == nil else { pending = true; return }
+        pending = false
+        refreshing = true
+        let cached = profile, checkHealth = Date().timeIntervalSince(profileDate) >= 3600
+        if checkHealth { profileDate = Date() }
+        Task {
+            let (sample, limits, info) = await Task.detached(priority: .utility) { () -> (BatteryReading?, ChargeLimit?, BatteryHealth?) in
+                guard var sample = BatteryReading.read(profile: cached) else { return (nil, nil, nil) }
+                let info = checkHealth ? BatteryHealth.read() : cached
+                if checkHealth { sample = BatteryReading.read(profile: info) ?? sample }
+                return (sample, ChargeLimit.read(), info)
+            }.value
+            if sample != nil { profile = info }
+            else if !hasBattery { profileDate = .distantPast }
+            limit = limits
+            if let (alert, level) = accept(sample) { notify(alert, level: level) }
+            refreshing = false
+            if pending { refresh() }
+        }
+    }
+
+    func accept(_ sample: BatteryReading?) -> (BatteryAlert, Int)? {
+        defer { reading = sample }
+        guard let sample else { return nil }
+        if timer == nil {
+            hasBattery = true
+            timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+            timer?.tolerance = 30
+        }
+        guard let (point, alert) = sequence.observe(sample, low: lowAlert, high: highAlert) else { return nil }
+        var updated = points
+        BatteryPoint.record(point, in: &updated)
+        if updated.last?.date == sample.date {
+            points = updated
+            if let data = try? JSONEncoder().encode(updated) { preferences.set(data, forKey: "batteryPoints") }
+        }
+        return alert.map { ($0, point.level) }
+    }
+
+    private func notify(_ alert: BatteryAlert, level: Int) {
+        let content = UNMutableNotificationContent()
+        content.title = alert == .high ? "배터리가 \(level)%까지 충전됐어요" : "배터리가 \(level)% 남았어요"
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "battery-\(alert)", content: content, trigger: nil)
+        Task {
+            do { try await UNUserNotificationCenter.current().add(request) }
+            catch { alertError = "알림을 보내지 못했어요. 시스템 설정에서 알림 권한을 확인하세요." }
+        }
+    }
+
+    func setLimit(_ percent: Int) {
+        guard !refreshing, setting == nil, reading != nil, let limit, limit.options.contains(percent), limit.current != percent else { return }
+        setting = percent
+        limitError = nil
+        Task {
+            let verified = await Task.detached(priority: .userInitiated) { await limit.apply(percent) }.value
+            if !verified { limitError = "한도 변경을 확인하지 못했어요. 시스템 설정에서 확인하세요." }
+            setting = nil
+            refresh()
+        }
+    }
+
+    func setAlert(_ alert: BatteryAlert, level: Int, authorize: () async -> Bool = requestHouseNotifications) async {
+        alertError = nil
+        if level != 0 {
+            guard await authorize() else {
+                alertError = "시스템 설정의 알림에서 DachsHouse 알림을 허용하세요."
+                return
+            }
+        }
+        if alert == .low { lowAlert = level; preferences.set(level, forKey: "batteryLowAlert") }
+        else { highAlert = level; preferences.set(level, forKey: "batteryHighAlert") }
+    }
+}

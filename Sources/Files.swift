@@ -66,6 +66,8 @@ struct MacApp: Identifiable, Hashable {
     var bodyMovable: Bool { !protected && source.cask == nil && !source.manual }
 }
 struct Layout {
+    static let appProfiles = ["com.anthropic.claudefordesktop": "Claude", "com.openai.codex": "Codex",
+                              "com.microsoft.VSCode": "Code", "com.google.Chrome": "Google/Chrome"]
     var home = userHome
     var appRoots: [URL]
     var brewPrefixes: [URL]
@@ -255,9 +257,7 @@ extension Layout {
             list.append(rule(u, rel.components(separatedBy: "/")[0], kind))
         }
         // Conventional display names can also be shared vendor folders. Only map verified product profiles.
-        let profiles = ["com.anthropic.claudefordesktop": "Claude", "com.openai.codex": "Codex",
-                        "com.microsoft.VSCode": "Code", "com.google.Chrome": "Google/Chrome"]
-        if let profile = profiles[id] {
+        if let profile = Self.appProfiles[id] {
             list.append(rule(lib.appendingPathComponent("Application Support/" + profile), profile + " 로컬 프로필", .data))
         }
         list.append(rule(temp.appendingPathComponent(id), "앱 임시 파일", .temp))

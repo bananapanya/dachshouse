@@ -1,0 +1,106 @@
+import Foundation
+import Darwin
+
+// A running row pins one launch. An installed row represents one on-disk copy.
+struct AppFocus: Identifiable {
+    let id = UUID()
+    let name: String
+    let bundle: String
+    let url: URL
+    let instance: MemoryProcess.ID?
+    var path: String { url.standardizedFileURL.path }
+
+    init(_ group: MemoryGroup) {
+        name = group.app.name
+        bundle = group.app.bundle
+        url = group.app.url
+        instance = group.id
+    }
+
+    init(_ app: MacApp) {
+        name = app.name
+        bundle = app.bundle
+        url = app.url
+        instance = nil
+    }
+
+    func matches(_ group: MemoryGroup) -> Bool {
+        group.app.bundle == bundle && group.app.url.standardizedFileURL.path == path &&
+            (instance == nil || instance == group.id)
+    }
+
+    func otherPaths(apps: [MacApp], running: [MemoryGroup]) -> Set<String> {
+        let installed = apps.filter { $0.bundle == bundle }.map { $0.url.standardizedFileURL.path }
+        let live = running.filter { $0.app.bundle == bundle }.map { $0.app.url.standardizedFileURL.path }
+        return Set(installed + live).subtracting([path])
+    }
+}
+
+struct AppDiskUsage {
+    struct Cache: Identifiable {
+        let url: URL
+        let size: Usage
+        var id: String { url.path }
+    }
+    let date: Date
+    let source: InstallSource
+    let body: Usage
+    let caches: [Cache]
+    let incomplete: Bool
+    let shared: Bool
+
+    var cacheText: String {
+        guard !caches.isEmpty else { return incomplete ? "확인 불가" : "발견 안 됨" }
+        return diskText(caches.reduce(0) { $0 + $1.size.bytes }) + (incomplete ? "+" : "")
+    }
+}
+
+extension Layout {
+    // This is a read-only measurement, independent of removal eligibility and inventory scans.
+    func measureApp(_ focus: AppFocus, otherPaths: Set<String>, source: InstallSource? = nil) -> AppDiskUsage? {
+        let url = focus.url.standardizedFileURL
+        let info = url.appendingPathComponent("Contents/Info.plist")
+        guard safeComponent(focus.bundle), url.pathExtension.lowercased() == "app",
+              physical(url), let stamp = Stamp(url.path), stamp.directory,
+              physical(info), let metadata = Stamp(info.path), metadata.regular,
+              let data = try? Data(contentsOf: info),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              plist["CFBundleIdentifier"] as? String == focus.bundle else { return nil }
+        let channel = source ?? identifySource(url, catalog: CaskCatalog(prefixes: brewPrefixes))
+        let body = Usage(url)
+        guard !Task.isCancelled else { return nil }
+        let shared = !otherPaths.isEmpty || registeredCopies(focus.bundle).contains {
+            $0.standardizedFileURL.path != focus.path && fm.fileExists(atPath: $0.path)
+        }
+        let library = home.appendingPathComponent("Library")
+        let bundle = focus.bundle
+        var paths = ["Caches/" + bundle, "Caches/" + bundle + ".ShipIt",
+                     "Containers/" + bundle + "/Data/Library/Caches"]
+        // Only known product profiles. Do not scan arbitrary folders matching the display name.
+        if let profile = Self.appProfiles[bundle] {
+            paths.append("Caches/" + profile)
+            for folder in ["Cache", "Code Cache", "GPUCache", "CachedData"] {
+                paths.append("Application Support/" + profile + "/" + folder)
+            }
+        }
+        var caches = [AppDiskUsage.Cache]()
+        var incomplete = false
+        var seen = Set<String>()
+        for path in paths {
+            guard !Task.isCancelled else { return nil }
+            let location = library.appendingPathComponent(path)
+            guard let item = Stamp(location.path) else {
+                if errno != ENOENT { incomplete = true }
+                continue
+            }
+            guard (item.directory || item.regular), physical(location) else { incomplete = true; continue }
+            guard seen.insert("\(item.device):\(item.inode)").inserted else { continue }
+            let usage = Usage(location)
+            if usage.partial { incomplete = true }
+            caches.append(.init(url: location, size: usage))
+        }
+        guard Stamp(url.path) == stamp, Stamp(info.path) == metadata else { return nil }
+        return AppDiskUsage(date: Date(), source: channel, body: body, caches: caches,
+                          incomplete: incomplete, shared: shared)
+    }
+}

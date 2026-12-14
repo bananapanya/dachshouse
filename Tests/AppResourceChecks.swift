@@ -1,0 +1,94 @@
+import AppKit
+
+@MainActor func checkAppResources(in base: URL) throws {
+    func file(_ path: String, _ data: Data = Data(repeating: 9, count: 8192)) throws {
+        let url = base.appendingPathComponent(path)
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+    }
+    let bundle = "org.example.Editor"
+    let path = "Apps/Editor.app"
+    let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": bundle, "CFBundlePackageType": "APPL"],
+                                                  format: .xml, options: 0)
+    try file(path + "/Contents/Info.plist", info)
+    try file(path + "/Contents/Resources/data")
+    try file("Library/Caches/" + bundle + "/one")
+    try file("Library/Caches/" + bundle + "-copy/two")
+    try file("Library/Caches/Editor/not-owned")
+    try file("Library/Containers/" + bundle + "/Data/Library/Caches/three")
+    try file("Library/Containers/" + bundle + "/Data/Documents/four")
+    var layout = Layout(home: base, roots: [base.appendingPathComponent("Apps")])
+    let app = layout.inventory()[0]
+    let focus = AppFocus(app)
+    layout.strayFinder = { fatalError("Measuring one app must never start inventory") }
+    guard let usage = layout.measureApp(focus, otherPaths: [], source: app.source) else {
+        throw TestFailure(message: "Measure the selected bundle")
+    }
+    try expect(usage.body.bytes == Usage(app.url).bytes && usage.caches.count == 2 && !usage.shared && !usage.incomplete,
+               "Measure the bundle and only its direct and sandbox caches")
+    try expect(Set(usage.caches.map(\.id)) == Set(["Library/Caches/" + bundle, "Library/Containers/" + bundle + "/Data/Library/Caches"].map { base.appendingPathComponent($0).path }),
+               "Do not claim name-only folders, documents or other bundle prefixes")
+    let copy = base.appendingPathComponent("Other/Editor.app")
+    try file("Other/Editor.app/Contents/Info.plist", info)
+    layout.registeredCopies = { _ in [app.url, copy] }
+    try expect(layout.measureApp(focus, otherPaths: [], source: app.source)?.shared == true, "Flag another registered copy")
+    func group(_ url: URL, _ start: UInt64) -> MemoryGroup {
+        let process = MemoryProcess(id: .init(pid: 64, start: start), parent: 1, name: "Editor", bytes: 200, peak: 400, resident: 300)
+        let owner = MemoryApp(pid: 64, name: "Editor", bundle: bundle, url: url, launched: Date(), hidden: false)
+        return MemoryGroup(app: owner, root: process, members: [process], bytes: process.bytes)
+    }
+    let first = group(app.url, 1), second = group(copy, 1), later = group(app.url, 2)
+    try expect(focus.matches(first) && !focus.matches(second) && focus.matches(later), "Installation matches the exact path")
+    let launch = AppFocus(first)
+    try expect(launch.matches(first) && !launch.matches(second) && !launch.matches(later), "Never substitute a different copy or a new process for an open row")
+    try expect(launch.otherPaths(apps: [app], running: [first, second]) == [copy.path], "Distinguish a second running copy")
+    let link = base.appendingPathComponent("Library/Caches/" + bundle + ".ShipIt")
+    try fm.createSymbolicLink(at: link, withDestinationURL: copy)
+    let partial = layout.measureApp(launch, otherPaths: [], source: app.source)
+    try expect(partial?.incomplete == true && partial?.caches.count == 2 && partial?.cacheText.hasSuffix("+") == true,
+               "Do not follow a cache link or report a complete total")
+    try file(path + "/Contents/Info.plist", Data())
+    try expect(layout.measureApp(launch, otherPaths: [], source: app.source) == nil, "Do not attribute a replacement bundle to the old app")
+}
+
+@MainActor func checkMenuOptions() throws {
+    let domain = "DachsHouse.MenuChecks." + UUID().uuidString
+    let preferences = UserDefaults(suiteName: domain)!
+    defer { preferences.removePersistentDomain(forName: domain) }
+    let model = HouseModel(preferences: preferences)
+    let monitor = MemoryMonitor(preferences: preferences)
+    let delegate = HouseDelegate()
+    delegate.model = model
+    delegate.memory = monitor
+    try expect(!model.diskMenuInserted && !monitor.cpuMenuInserted && !monitor.menuInserted, "New outputs start hidden")
+    monitor.cpuMenuInserted = true
+    try expect(monitor.needsCPU && !monitor.needsProcesses && monitor.cadence == 15 &&
+               !delegate.applicationShouldTerminateAfterLastWindowClosed(.shared), "CPU alone keeps only aggregate sampling active")
+    monitor.display(.cpuMenu, visible: true)
+    try expect(monitor.cadence == 5 && !monitor.needsProcesses, "CPU popup never walks processes")
+    monitor.display(.cpuMenu, visible: false)
+    monitor.cpuMenuInserted = false
+    model.diskMenuInserted = true
+    try expect(!monitor.needsCPU && !monitor.needsProcesses && monitor.cadence == 300 &&
+               !delegate.applicationShouldTerminateAfterLastWindowClosed(.shared), "Disk alone keeps the app alive without memory scans")
+    monitor.display(.detail, visible: true)
+    monitor.setWindowVisible(true)
+    try expect(monitor.needsProcesses && !monitor.needsCPU, "Installed app detail reads running processes")
+    monitor.setWindowVisible(false)
+    try expect(!monitor.needsProcesses && monitor.cadence == 300, "Minimized detail returns to idle")
+    monitor.display(.detail, visible: false)
+    model.menuOptions[.cpu] = .paw
+    model.menuOptions[.disk] = .none
+    model.menuOptions[.battery] = .dachs
+    model.menuOptions.setValue(false, for: .memory)
+    model.menuOptions.diskValue = .percent
+    monitor.cpuMenuInserted = true
+    let restored = HouseModel(preferences: preferences)
+    let options = restored.menuOptions
+    try expect(restored.diskMenuInserted && MemoryMonitor(preferences: preferences).cpuMenuInserted &&
+               options[.cpu] == .paw && options[.battery] == .dachs && options[.disk] == .none &&
+               !options.showsValue(.memory) && options.showsValue(.cpu), "Restore independent output settings")
+    try expect(options.glyph(.disk, valueVisible: false) == .standard, "Never produce an empty status button")
+    try expect(options.diskValue.text(VolumePoint(date: Date(), total: 100, free: 36)) == "64%" &&
+               options.diskValue.text(nil) == "—", "Format space used and missing readings")
+}

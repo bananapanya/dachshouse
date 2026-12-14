@@ -512,7 +512,13 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             model.switchPage(.tidy)
             try expect(!model.loading && model.tidyBusy.isEmpty && model.tidyScanned.isEmpty, "Opening the tidy page alone scans nothing")
         }
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying.")
+        try await checkBattery()
+        try await checkMemory()
+        try checkLifecycle()
+        try checkAppResources(in: url("ResourceTest"))
+        try checkMenuOptions()
+        try checkActivity()
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying, battery monitoring, charge limits, Mac overview, memory statistics, history, alerts and app protection.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()

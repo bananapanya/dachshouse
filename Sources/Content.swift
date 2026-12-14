@@ -4,29 +4,34 @@ import SwiftUI
 struct Content: View {
     @ObservedObject var model: HouseModel
     @ObservedObject var updates = Updates.shared
+    @EnvironmentObject private var memory: MemoryMonitor
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 40, height: 40)
                     Text("DachsHouse").font(.system(size: 18, weight: .semibold, design: .rounded)).tracking(-0.5)
-                }.padding(.top, 24).padding(.bottom, 28)
-                ForEach(Page.allCases) { p in
-                    Button { model.switchPage(p) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: p.symbol).frame(width: 19)
-                            Text(p.rawValue).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
-                            Spacer()
-                            if model.page == p { Circle().fill(Ink.accent).frame(width: 5, height: 5) }
-                        }.padding(.horizontal, 12).padding(.vertical, 11).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .foregroundStyle(model.page == p ? Ink.navText : Ink.navText.opacity(0.78))
-                        .background(model.page == p ? Ink.navSelected : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        .padding(.bottom, 4)
-                }
-                Spacer()
-                if model.page != .overview {
-                    HouseArt().frame(height: 70).padding(.bottom, 15)
+                }.padding(.top, 18).padding(.bottom, 16)
+                GeometryReader { area in
+                    let height = min(32, max(26, floor((area.size.height - 20) / CGFloat(Page.allCases.count)) - 2))
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(Page.allCases) { p in
+                                if p == .apps { Divider().overlay(Ink.navText.opacity(0.14)).padding(.vertical, 9) }
+                                Button { model.switchPage(p) } label: {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: p.symbol).frame(width: 19)
+                                        Text(p.rawValue).font(.system(size: 13, weight: .medium)).lineLimit(1).fixedSize()
+                                        Spacer()
+                                        if model.page == p { Circle().fill(Ink.accent).frame(width: 5, height: 5) }
+                                    }.padding(.horizontal, 12).frame(height: height).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                    .foregroundStyle(model.page == p ? Ink.navText : Ink.navText.opacity(0.78))
+                                    .background(model.page == p ? Ink.navSelected : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                    .padding(.bottom, 2)
+                            }
+                        }
+                    }.scrollBounceBehavior(.basedOnSize)
                 }
                 if let version = updates.available {
                     Button { updates.check() } label: {
@@ -46,20 +51,40 @@ struct Content: View {
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small)
                     .accessibilityLabel("화면 테마").padding(.bottom, 12)
                 Divider().overlay(Ink.navText.opacity(0.14)).padding(.bottom, 12)
-                Text(model.tidySettings.autoSort > 0 ? "용량·자동 분류만 스스로 확인" : "디스크 용량만 1시간마다 확인").font(.system(size: 10)).foregroundStyle(Ink.navText.opacity(0.72))
-                    .padding(.bottom, 17)
+                HStack {
+                    Label(model.tidySettings.autoSort > 0 ? "폴더 자동 분류 중" : "이 Mac에만 기록 저장",
+                          systemImage: model.tidySettings.autoSort > 0 ? "folder.badge.gearshape" : "lock")
+                        .font(.system(size: 10)).foregroundStyle(Ink.navText.opacity(0.72))
+                    Spacer(minLength: 0)
+                    SettingsLink { Image(systemName: "gearshape") }.buttonStyle(.plain)
+                        .help("DachsHouse 설정").accessibilityLabel("DachsHouse 설정")
+                }.padding(.bottom, 17)
             }.padding(.horizontal, 12).frame(width: 177).frame(maxHeight: .infinity).foregroundStyle(Ink.navText).background(Ink.side)
             Group {
                 switch model.page {
+                case .mac: MacView(model: model)
+                case .activity: ActivityView(model: model)
+                case .network: NetworkView()
+                case .background: BackgroundView(model: model)
+                case .memory: MemoryView().environmentObject(model)
                 case .overview: Overview(model: model)
                 case .apps: AppsView(model: model)
                 case .trash: TrashView(model: model)
                 case .tidy: TidyView(model: model)
+                case .battery: BatteryView()
                 case .dev, .agents, .remains: CleanupPage(model: model).id(model.page)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Ink.paper)
         }
         .tint(Ink.accent)
+        .background(WindowVisibility { visible in
+            memory.setWindowVisible(visible)
+            if visible && model.page == .mac { model.refreshCapacityIfStale() }
+        })
+        .onDisappear { memory.setWindowVisible(false) }
+        .sheet(item: $model.appFocus) { focus in
+            AppResourceSheet(focus: focus, model: model).environmentObject(memory)
+        }
         .sheet(item: $model.caskReview) { CaskSheet(plan: $0, model: model) }
         .sheet(isPresented: $model.confirmPermissions) { PermissionSheet(model: model) }
         .sheet(isPresented: $model.confirmEmpty) { EmptyTrashSheet(model: model) }
