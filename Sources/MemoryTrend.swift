@@ -48,22 +48,21 @@ struct MemoryTrend: View {
                             Text("1시간").tag(3600)
                             Text("24시간").tag(86400)
                         }.pickerStyle(.segmented).labelsHidden().frame(width: 205)
-                        Button {
+                        ExportHistoryButton(disabled: points.isEmpty || exporting) {
                             exportError = nil
                             report = MemoryReport(points)
                             exporting = true
-                        } label: { Label("CSV 저장", systemImage: "square.and.arrow.up") }
-                            .disabled(points.isEmpty).help("선택한 기간의 사용량, 압축, 스왑과 압력을 저장합니다.")
+                        }
                     }
                     if let error = exportError { Text(error).font(.caption).foregroundStyle(Ink.clay) }
                     if seconds == 86400 {
-                        Text("24시간 그래프와 CSV는 약 5분 간격으로 요약하고 메모리 압력 변화도 함께 기록해요.")
+                        Text("24시간 기록은 약 5분 간격으로 요약하며 압력 변화를 포함합니다.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if points.count > 1, let peak = points.compactMap(series.value).max() {
                         chart(points, now: now, peak: peak)
                     } else {
-                        Text(points.count > 1 ? "이 시간대에 기록된 값이 없어요." : "측정값이 두 개 이상 쌓이면 그래프가 나타나요.")
+                        Text(points.count > 1 ? "선택한 기간의 기록 없음" : "두 번째 측정부터 그래프가 표시됩니다.")
                             .frame(maxWidth: .infinity).foregroundStyle(.secondary).padding(24)
                     }
                 }.padding(16).panelStyle()
@@ -81,7 +80,7 @@ struct MemoryTrend: View {
                                 LabeledContent("스왑 쓰기", value: "\(sample.swapOuts.formatted())페이지")
                             }
                         }.font(.callout.monospacedDigit())
-                        Text("캐시된 파일은 필요할 때 다시 쓸 수 있어요. 스왑 읽기와 쓰기는 Mac을 켠 후의 누적 페이지 수예요.")
+                        Text("스왑 읽기와 쓰기는 시동 후 누적 페이지 수입니다.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).panelStyle()
                 }

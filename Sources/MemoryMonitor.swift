@@ -463,12 +463,12 @@ struct AppMemoryAlerts {
 
     private func sendGrowthAlert(_ names: [String]) {
         let content = UNMutableNotificationContent()
-        content.title = "추적 중인 앱의 메모리가 계속 늘고 있어요"
+        content.title = "추적 앱의 메모리 사용량 증가"
         content.body = names.joined(separator: ", ") + " · Mac 진단에서 변화를 확인하세요."
         let request = UNNotificationRequest(identifier: "growth", content: content, trigger: nil)
         Task {
             do { try await UNUserNotificationCenter.current().add(request) }
-            catch { alertError = "알림을 보내지 못했어요. 시스템 설정에서 알림 권한을 확인하세요." }
+            catch { alertError = "알림 전송 실패 · 시스템 설정에서 알림 권한을 확인하세요." }
         }
     }
 
@@ -498,11 +498,11 @@ struct AppMemoryAlerts {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             let done = requests.filter(\.isTerminated).count
-            var detail = ["선택한 앱 \(review.groups.count)개 중 \(done)개가 종료됐어요."]
-            if sent.count < review.groups.count { detail.append("이미 종료됐거나 보호 중이거나 요청할 수 없는 앱 \(review.groups.count - sent.count)개를 건너뛰었어요.") }
-            if done < sent.count { detail.append("\(sent.count - done)개는 아직 실행 중이에요. 앱에 저장 확인 창이 있는지 확인하세요.") }
+            var detail = ["선택한 앱 \(review.groups.count)개 중 \(done)개 종료"]
+            if sent.count < review.groups.count { detail.append("건너뜀 \(review.groups.count - sent.count)개 · 이미 종료, 보호 중 또는 요청 불가") }
+            if done < sent.count { detail.append("아직 실행 중인 앱 \(sent.count - done)개 · 저장 확인 창을 확인하세요.") }
             if done > 0, let before, let after = MemoryReading.read()?.available {
-                detail.append("Mac 전체의 사용 가능 메모리\n\(memoryText(before)) → \(memoryText(after))\n다른 앱의 사용량 변화도 포함돼요.")
+                detail.append("Mac 전체의 사용 가능 메모리\n\(memoryText(before)) → \(memoryText(after))\n다른 앱의 사용량 변화 포함")
             }
             result = Notice(title: "앱 종료 결과", detail: detail.joined(separator: "\n\n"))
             quitting = false
@@ -534,25 +534,25 @@ struct AppMemoryAlerts {
         var messages = [String]()
         if let limit = alerts[.pressure], sample.pressure != .unknown,
            pressureThreshold.crossed(value: Int(sample.pressure.rawValue), limit: limit) {
-            messages.append("메모리 압력이 ‘\(sample.pressure.label)’ 단계예요.")
+            messages.append("메모리 압력 \(sample.pressure.label)")
         }
         if let limit = alerts[.percent], usageThreshold.crossed(value: sample.percent, limit: limit, margin: 3) {
-            messages.append("전체 메모리의 \(sample.percent)%를 사용 중이에요.")
+            messages.append("메모리 사용률 \(sample.percent)%")
         }
         if let limit = alerts[.app], let apps {
             for group in appThresholds.crossings(apps, limit: limit, now: sample.date) {
-                messages.append("\(group.app.name)에서 \(memoryText(group.bytes))를 사용 중이에요.")
+                messages.append("\(group.app.name) 사용량 \(memoryText(group.bytes))")
             }
         }
         guard !messages.isEmpty else { return }
         let content = UNMutableNotificationContent()
-        content.title = "메모리 사용량을 확인하세요"
-        content.body = messages.joined(separator: " ")
+        content.title = "메모리 알림"
+        content.body = messages.joined(separator: " · ")
         content.sound = .default
         let request = UNNotificationRequest(identifier: "memory", content: content, trigger: nil)
         Task {
             do { try await UNUserNotificationCenter.current().add(request) }
-            catch { alertError = "알림을 보내지 못했어요. 시스템 설정에서 알림 권한을 확인하세요." }
+            catch { alertError = "알림 전송 실패 · 시스템 설정에서 알림 권한을 확인하세요." }
         }
     }
 }

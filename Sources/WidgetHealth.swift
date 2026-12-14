@@ -84,7 +84,7 @@ struct WidgetWeek: View {
         let selected = days.first { $0.date == hover } ?? days.last
         VStack(alignment: .leading, spacing: compact ? 8 : 6) {
             HStack(spacing: 5) {
-                Label("주간 리포트", systemImage: "calendar").font(.system(size: 12, weight: .bold))
+                Label("주간 요약", systemImage: "calendar").font(.system(size: 12, weight: .bold))
                 Spacer(minLength: 0)
                 Text("일별 최고").font(.system(size: 10, weight: .semibold)).foregroundStyle(p.muted)
             }

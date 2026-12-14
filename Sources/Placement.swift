@@ -17,11 +17,11 @@ enum Placement: String {
     }
     var explanation: String {
         switch self {
-        case .installed: return "응용 프로그램 폴더에 설치된 앱이에요."
-        case .loose: return "설치 폴더 밖에 있는 앱 파일이에요. 실행만 해도 macOS [앱] 목록에 나타납니다. 계속 쓰려면 응용 프로그램 폴더로 옮기세요."
-        case .build: return "개발 도구가 만든 앱이에요. 다시 빌드하면 생기며, 설치된 앱에는 영향을 주지 않습니다."
-        case .web: return "브라우저가 만든 웹사이트 바로가기예요. 같은 이름의 앱과는 별개입니다."
-        case .system: return "macOS에 포함된 앱이에요."
+        case .installed: return "응용 프로그램 폴더에 설치됨"
+        case .loose: return "설치 폴더 밖에 있는 앱입니다. 계속 사용하려면 응용 프로그램 폴더로 옮기세요."
+        case .build: return "개발 도구의 빌드 결과입니다. 설치된 앱에는 영향을 주지 않습니다."
+        case .web: return "브라우저가 만든 웹사이트 바로가기입니다."
+        case .system: return "macOS 기본 앱"
         }
     }
     static func of(_ url: URL, bundle: String, stray: Bool, home: URL) -> Placement {

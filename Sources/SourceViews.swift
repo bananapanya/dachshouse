@@ -94,11 +94,11 @@ struct PlacementInfo: View {
                         }.font(.system(size: 11)).contentShape(Rectangle())
                     }.buttonStyle(.plain).help(copy.id)
                 }
-                Text(app.placement.stray ? "이 사본만 지웁니다. 설정과 데이터는 남겨요." : copies.contains { !$0.placement.stray } ? "두 번 설치되어 있어 설정과 데이터는 표시하지 않아요. 한쪽을 먼저 지우세요." : "설정과 데이터를 함께 지우면 사본에서도 초기화됩니다.")
+                Text(app.placement.stray ? "사본만 제거 · 설정과 데이터 유지" : copies.contains { !$0.placement.stray } ? "여러 사본이 설정과 데이터를 공유합니다. 한쪽을 먼저 제거하세요." : "설정과 데이터를 함께 지우면 사본에서도 초기화됩니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !model.outsideOwners.isEmpty {
-                Text("다른 곳에 같은 앱이 있어 설정과 데이터는 표시하지 않아요. 그 사본이 같은 데이터를 씁니다: " + model.outsideOwners.map(shortPath).joined(separator: ", "))
+                Text("설정과 데이터를 공유하는 다른 사본이 있습니다." + model.outsideOwners.map(shortPath).joined(separator: ", "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
             }
             if !admin.isEmpty {

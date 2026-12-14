@@ -6,32 +6,30 @@ struct Overview: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack {
-                    PageTitle(title: "저장 공간", subtitle: "디스크 사용량과 폴더별 변화를 확인하세요.")
+                    PageTitle(title: Page.overview.rawValue)
                     Spacer()
-                    Button("공간 경고") { model.care.section = .storage; model.switchPage(.care) }.buttonStyle(ActionStyle())
+                    Button("여유 공간 알림") { model.care.section = .storage; model.switchPage(.care) }.buttonStyle(ActionStyle())
                     if let p = model.disk {
                         Label(p.date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Button { model.refreshOverview() } label: { Label(model.scanningFolders.isEmpty ? "새로 고침" : "측정 중…", systemImage: "arrow.clockwise") }
-                        .buttonStyle(ActionStyle()).disabled(!model.scanningFolders.isEmpty)
+                    RefreshButton(busy: !model.scanningFolders.isEmpty) { model.refreshOverview() }
                 }
                 if let p = model.disk { CapacityTile(p: p) }
                 SpaceComparisonView(model: model)
                 TrendTile(points: model.history.points)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("모니터링 폴더").font(.system(size: 19, weight: .bold))
+                        Text("측정 폴더").font(.system(size: 19, weight: .bold))
                         Text("\(model.history.folders.count)").foregroundStyle(.secondary)
                         Spacer()
-                        Button { model.pickFolder() } label: { Label("폴더 추가", systemImage: "plus") }
-                            .buttonStyle(ActionStyle())
+                        AddFolderButton(title: "폴더 추가") { model.pickFolder() }
                     }
-                    Text("새로 고침을 누를 때만 측정합니다. 폴더를 열면 하위 항목의 크기와 증감을 볼 수 있어요.")
+                    Text("폴더를 추가하거나 새로 고칠 때 크기를 측정합니다.")
                         .font(.caption).foregroundStyle(.secondary)
                     VStack(spacing: 0) {
                         if model.history.folders.isEmpty {
-                            EmptyBlock(icon: "folder.badge.plus", title: "관찰할 폴더를 추가하세요", message: "작업 폴더나 다운로드 폴더의 크기를 비교할 수 있어요.")
+                            EmptyBlock(icon: "folder.badge.plus", title: "측정 폴더 없음", message: "크기 변화를 비교할 폴더를 추가하세요.")
                         }
                         ForEach(model.history.folders) { folder in
                             FolderLine(model: model, folder: folder)
@@ -42,7 +40,7 @@ struct Overview: View {
                 let changes = growth
                 if !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("직전 측정보다 커진 하위 항목").font(.system(size: 19, weight: .bold))
+                        Text("크기가 늘어난 항목").font(.system(size: 19, weight: .bold))
                         VStack(spacing: 0) {
                             ForEach(changes.prefix(6), id: \.0) { row in
                                 HStack {
@@ -165,7 +163,7 @@ struct FolderLine: View {
             Menu {
                 Button("지금 측정") { model.measure(folder.url) }
                 Button("폴더 열기") { showFolder(folder.url) }
-                Button("모니터링 목록에서 제거") { model.stopWatching(folder.path) }
+                Button("측정 목록에서 제거") { model.stopWatching(folder.path) }
             } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }.padding(14).contentShape(Rectangle()).onTapGesture { model.openFolder = folder.url }
     }

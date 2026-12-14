@@ -11,7 +11,7 @@ enum WindowClosePolicy: String, CaseIterable {
     var label: String {
         switch self {
         case .followMenu: return "메뉴 막대나 위젯 사용 시 계속 실행"
-        case .keepRunning: return "항상 백그라운드에서 계속 실행"
+        case .keepRunning: return "백그라운드에서 계속 실행"
         case .quit: return "앱 종료"
         }
     }

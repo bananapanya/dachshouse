@@ -72,7 +72,7 @@ struct NetworkMenu: View {
             NetworkCard(download: true, compact: true)
             NetworkCard(download: false, compact: true)
             if network.history.rate == nil {
-                Text(network.interfaces.isEmpty ? "활성 연결을 확인하고 있어요." : "두 번째 측정부터 속도가 표시돼요.")
+                Text(network.interfaces.isEmpty ? "네트워크 연결 확인 중…" : "전송 속도 측정 중…")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -87,7 +87,7 @@ struct NetworkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                PageTitle(title: "네트워크", subtitle: "이 Mac의 최근 2분간 전송 속도예요. 화면이 보이면 2초마다 확인해요.")
+                PageTitle(title: "네트워크", subtitle: "최근 2분 · 화면을 보는 동안 2초 간격")
                 Spacer()
                 Button("연결 품질") { model.care.section = .network; model.switchPage(.care) }.buttonStyle(ActionStyle())
                 Toggle("메뉴 막대 표시", isOn: $network.menuInserted).toggleStyle(.switch)
@@ -96,12 +96,12 @@ struct NetworkView: View {
                 NetworkCard(download: download, compact: false).padding(16).panelStyle()
             }
             if network.interfaces.isEmpty {
-                Label("측정 가능한 네트워크 연결을 찾고 있어요.", systemImage: "network")
+                Label("네트워크 연결 확인 중…", systemImage: "network")
             } else {
                 Label("측정 대상  " + network.interfaces.joined(separator: " · "), systemImage: "network")
                     .lineLimit(2)
             }
-            Text("Wi-Fi와 유선 등 지원하는 인터페이스의 수신·송신량을 합산해요. 로컬 통신도 포함되며 VPN 터널은 중복 집계하지 않아요. 접속 주소와 전송 내용은 수집하지 않아요.")
+            Text("로컬 통신 포함 · VPN 중복 집계 제외 · 접속 주소와 전송 내용은 수집하지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }.padding(26)

@@ -10,14 +10,13 @@ struct BatteryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    PageTitle(title: "배터리", subtitle: "배터리 성능을 확인하고 충전 한도와 잔량 알림을 설정하세요.")
+                    PageTitle(title: Page.battery.rawValue)
                     Spacer()
                     if let date = monitor.reading?.date {
                         Label(date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Button { monitor.refresh(health: true) } label: { Label("새로 고침", systemImage: "arrow.clockwise") }
-                        .buttonStyle(ActionStyle()).disabled(monitor.refreshing || monitor.setting != nil)
+                    RefreshButton(busy: monitor.refreshing, disabled: monitor.setting != nil) { monitor.refresh(health: true) }
                 }
                 if let sample = monitor.reading {
                     BatterySummary(sample: sample)
@@ -31,8 +30,8 @@ struct BatteryView: View {
                         LimitControls()
                         if let limit = monitor.limit {
                             Text((sample.level ?? 0) > limit.current
-                                 ? "현재 잔량이 한도보다 높아요. 배터리를 사용하면 잔량이 자연스럽게 줄어듭니다."
-                                 : "선택한 한도는 앱을 종료해도 유지돼요. 100%로 설정하면 충전 한도를 해제할 수 있어요.")
+                                 ? "현재 잔량이 설정한 한도보다 높습니다. 강제로 방전하지 않습니다."
+                                 : "앱을 종료해도 한도가 유지됩니다. 100%로 설정하면 해제됩니다.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }.padding(17).panelStyle()
@@ -46,13 +45,13 @@ struct BatteryView: View {
                 } else if monitor.refreshing {
                     ProgressView("배터리 확인 중…").frame(maxWidth: .infinity).padding(40)
                 } else if monitor.hasBattery {
-                    EmptyBlock(icon: "battery.0percent", title: "배터리 정보를 읽지 못했어요",
-                               message: "잠시 후 다시 확인할게요. 새로 고침을 눌러 다시 시도할 수도 있어요.", pose: .listen)
+                    EmptyBlock(icon: "battery.0percent", title: "배터리 정보 확인 불가",
+                               message: "새로 고침을 눌러 다시 시도하세요.", pose: .listen)
                         .panelStyle()
                     preferences
                 } else {
-                    EmptyBlock(icon: "battery.0percent", title: "내장 배터리를 찾지 못했어요",
-                               message: "Mac 노트북에서 사용할 수 있어요. 배터리가 있다면 새로 고침을 눌러 보세요.", pose: .listen)
+                    EmptyBlock(icon: "battery.0percent", title: "내장 배터리 없음",
+                               message: "내장 배터리가 있는 Mac에서 사용할 수 있습니다.", pose: .listen)
                         .panelStyle()
                 }
             }.padding(26)
@@ -73,7 +72,7 @@ struct BatteryView: View {
                 alertPicker(.low, title: "배터리 사용 중", levels: [10, 15, 20, 25, 30])
                 alertPicker(.high, title: "충전 중", levels: [60, 70, 75, 80, 85, 90, 95, 100])
             }
-            Text("앱이 실행 중일 때 선택한 잔량을 지나면 알려 드려요. 알림은 충전을 멈추지 않아요.")
+            Text("앱 실행 중에만 알립니다. 알림은 충전을 중단하지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error = monitor.alertError { Text(error).foregroundStyle(Ink.clay).font(.caption) }
         }.padding(17).panelStyle()
@@ -143,7 +142,7 @@ private struct LimitControls: View {
                 }
             }
         } else {
-            Text("이 Mac에서 충전 한도를 읽을 수 없어요. Apple Silicon이 탑재된 Mac과 macOS 26.4 이상이 필요합니다.")
+            Text("충전 한도 확인 불가 · Apple Silicon 및 macOS 26.4 이상 필요")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         if let target = monitor.setting {
@@ -203,10 +202,10 @@ struct BatteryUsagePanel: View {
                             Text("앞선 \(usage.comparisonCount)개 구간 중앙값 \(rate(typical))%p/시간 대비 " + change)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("앞선 구간이 3개 이상이면 소모 속도를 비교해요.").foregroundStyle(.secondary)
+                            Text("이전 기록이 3개 이상이면 비교할 수 있습니다.").foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("전원 연결이나 잠자기 없이 30분 이상 측정하면 시간당 잔량 감소를 보여 줘요.")
+                        Text("전원 연결이나 잠자기 없이 30분 이상 측정해야 합니다.")
                             .foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -219,14 +218,14 @@ struct BatteryUsagePanel: View {
                             value(a == b ? "변화 없음" : "\(abs(b - a))%p " + (b < a ? "감소" : "증가"))
                             interval(start, sleep.date, a, b)
                         } else {
-                            Text("잠자기 전후의 잔량을 비교할 수 없어요.").foregroundStyle(.secondary)
+                            Text("잠자기 전후 잔량 비교 불가").foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("잠자기에서 돌아오면 전후 잔량을 비교해요.").foregroundStyle(.secondary)
+                        Text("잠자기 기록 없음").foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.fixedSize(horizontal: false, vertical: true)
-            Text("Mac 전체의 잔량 변화예요. 잠자기 중 전원 연결 여부나 앱별 소모량은 알 수 없어요.")
+            Text("Mac 전체 기준 · 잠자기 중 전원 연결 여부와 앱별 소모량은 확인할 수 없습니다.")
                 .foregroundStyle(.secondary)
         }.font(.caption).padding(17).panelStyle()
     }
@@ -264,7 +263,7 @@ private struct BatteryTrend: View {
                 }
             }
             if points.count < 2 {
-                Text("잔량을 5분마다 기록해요. 두 번째 기록부터 그래프가 나타납니다.").font(.callout).foregroundStyle(.secondary)
+                Text("5분 간격으로 측정합니다. 두 번째 기록부터 그래프가 표시됩니다.").font(.callout).foregroundStyle(.secondary)
             } else {
                 HStack(spacing: 10) {
                     VStack(alignment: .trailing) { Text("100%"); Spacer(); Text("50%"); Spacer(); Text("0%") }

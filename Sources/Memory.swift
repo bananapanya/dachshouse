@@ -22,9 +22,9 @@ enum MemoryPressure: Int32, Codable {
         case .unknown: return "확인 불가"
         }
     }
-    var advice: String {
+    var advice: String? {
         switch self {
-        case .normal: return "지금은 메모리를 정리할 필요가 없어요."
+        case .normal: return nil
         case .warning: return "쓰지 않는 앱이나 브라우저 탭을 닫아 보세요."
         case .critical: return "작업을 저장하고 사용량이 큰 앱부터 확인하세요."
         case .unknown: return "활성 상태 보기에서 메모리 압력을 확인하세요."

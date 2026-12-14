@@ -10,13 +10,13 @@ struct UpdatePanel: View {
 
     var body: some View {
         CareCard {
-            CareAction(title: "설치 앱 업데이트", button: "앱 목록 확인", busy: center.busy.contains(.updates)) {
+            CareAction(title: "앱 업데이트", button: "앱 목록 확인", busy: center.busy.contains(.updates)) {
                 center.checkUpdates(model.layout)
             }
-            CareHint("설치된 버전과 출처를 이 Mac에서 확인해요. App Store 버전 조회는 선택한 앱의 번들 ID를 Apple에 보내요. Homebrew는 로컬 카탈로그와 비교하며 네트워크를 사용할 수 있어요.")
+            CareHint("App Store 조회 시 선택한 앱의 번들 ID와 지역을 Apple에 보냅니다. Homebrew 조회도 네트워크를 사용할 수 있습니다.")
             if let report = center.updates {
                 HStack {
-                    TextField("앱 검색", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 190)
+                    ListSearch(placeholder: "앱 검색", text: $search).frame(maxWidth: 190)
                     Picker("설치 출처", selection: $channel) {
                         Text("모든 출처").tag(Channel?.none)
                         ForEach(Channel.allCases, id: \.self) { Text($0.rawValue).tag(Optional($0)) }
@@ -104,13 +104,13 @@ struct StartupPanel: View {
                 Spacer()
                 Button("로그인 항목 설정") { SMAppService.openSystemSettingsLoginItems() }
             }
-            CareHint("두 설정을 켜면 로그인 후 DachsHouse가 시작된 시점부터 측정해요. 코어 하나의 50% 이상을 사용한 시간을 합산해요. 등록 여부만으로 실행 원인을 알 수는 없어요.")
+            CareHint("DachsHouse 실행 후 코어 1개의 50% 이상을 사용한 시간을 합산합니다. 로그인 항목 등록만으로 실행 원인을 알 수 없습니다.")
             if let session = memory.startup {
                 let label = session.interrupted ? "중단" : session.active ? "측정 중" : "완료"
                 Text("\(label)  ·  \(session.elapsed)초  ·  \(session.samples)회  ·  " + dayTime(session.start)).font(.headline)
                 if session.active { ProgressView(value: min(1, Double(session.elapsed) / 60)) }
-                if model.login.partial { CareHint("로그인 항목 일부만 확인했어요.") }
-                if session.rows.isEmpty && !session.active { CareHint("비교할 앱을 확인하지 못했어요.") }
+                if model.login.partial { CareHint("로그인 항목 일부만 확인됨") }
+                if session.rows.isEmpty && !session.active { CareHint("비교할 앱 없음") }
                 ForEach(session.rows) { row in
                     Divider()
                     HStack {
@@ -139,7 +139,7 @@ struct QualityPanel: View {
     var body: some View {
         CareCard {
             CareAction(title: "인터넷 품질", button: "측정 시작…", busy: center.busy.contains(.network)) { confirm = true }
-            CareHint("macOS의 networkQuality로 인터넷 응답 지연과 양방향 속도를 측정해요. 데이터가 많이 전송될 수 있어요.")
+            CareHint("응답 지연과 양방향 속도 측정 시 데이터를 많이 사용합니다.")
             if let sample = center.quality {
                 HStack {
                     metric("유휴 지연", sample.latency, "ms")
@@ -147,12 +147,12 @@ struct QualityPanel: View {
                     metric("다운로드", sample.down.map { $0 / 1e6 }, "Mbps")
                     metric("업로드", sample.up.map { $0 / 1e6 }, "Mbps")
                 }
-                CareHint(dayTime(sample.date) + " 측정 · RPM은 부하가 걸린 상태에서 1분 동안 가능한 왕복 횟수예요.")
+                CareHint(dayTime(sample.date) + " 측정 · RPM은 부하가 걸린 상태에서 1분간 가능한 왕복 횟수입니다.")
             }
         }.alert("인터넷 품질을 측정할까요?", isPresented: $confirm) {
             Button("취소", role: .cancel) {}
             Button("측정") { center.checkNetwork() }
-        } message: { Text("외부 서버와 데이터를 주고받아요. 핫스팟이나 종량제 연결에서는 요금이 발생할 수 있어요.") }
+        } message: { Text("외부 서버와 데이터를 주고받습니다. 핫스팟이나 종량제 연결에서는 요금이 발생할 수 있습니다.") }
         CareCard {
             HStack {
                 Text("측정 중 누적 전송량").font(.headline)
@@ -163,7 +163,7 @@ struct QualityPanel: View {
                 Text("수신 " + bytes(network.history.received) + "   ·   송신 " + bytes(network.history.sent) +
                      "   ·   \(Int(network.history.seconds))초 측정").font(.title3.monospacedDigit())
             }
-            CareHint("이번 실행에서 속도를 측정한 시간만 합산해요. 로컬 전송량과 품질 검사 트래픽이 포함될 수 있어요.")
+            CareHint("이번 실행에서 측정한 구간의 합계 · 로컬 전송 및 품질 검사 포함")
         }.background(WindowVisibility { network.display(.quality, visible: $0) })
             .onDisappear { network.display(.quality, visible: false) }
     }
@@ -187,7 +187,7 @@ struct ToolsPanel: View {
             CareAction(title: "개발 도구별 사용량", button: "측정 시작", busy: center.busy.contains(.developer)) {
                 center.checkTools(model.layout)
             }
-            CareHint("현재 계정의 앱과 프로세스, Docker 가상 디스크, Xcode 빌드 캐시, Node 의존성·캐시와 AI 세션 폴더를 읽어요. 프로젝트가 많으면 시간이 걸릴 수 있어요.")
+            CareHint("현재 계정의 프로세스와 Docker, Xcode, Node, Claude, Codex 폴더를 측정합니다.")
             if let date = center.toolDate { Text(dayTime(date) + " 측정").font(.caption).foregroundStyle(.secondary) }
             ForEach(center.tools ?? []) { tool in
                 Divider()
@@ -215,9 +215,9 @@ struct ToolsPanel: View {
             }
             HStack {
                 Button("빌드 캐시") { model.switchPage(.dev) }.buttonStyle(ActionStyle())
-                Button("AI 저장 공간") { model.switchPage(.agents) }.buttonStyle(ActionStyle())
+                Button(Page.agents.rawValue) { model.switchPage(.agents) }.buttonStyle(ActionStyle())
             }
-            CareHint("프로세스는 확인 가능한 앱과 실행 이름 기준이에요. 폴더별 실측값이며 모두 지울 수 있는 용량은 아니에요.")
+            CareHint("측정값에는 작업 파일과 대화 기록이 포함될 수 있습니다.")
         }
     }
 }

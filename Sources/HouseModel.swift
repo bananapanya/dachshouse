@@ -6,13 +6,13 @@ enum Page: String, CaseIterable, Identifiable {
     case mac = "내 Mac", memory = "메모리", overview = "저장 공간", battery = "배터리"
     case care = "Mac 관리"
     case network = "네트워크", diagnosis = "Mac 진단", activity = "활동 기록", background = "백그라운드"
-    case apps = "설치 앱", dev = "빌드 캐시", agents = "AI 저장 공간", remains = "잔여 파일", tidy = "폴더 정리", trash = "휴지통"
+    case apps = "응용 프로그램", dev = "빌드 캐시", agents = "Claude·Codex", remains = "남은 파일과 권한", tidy = "폴더 정리", trash = "휴지통"
     var id: Self { self }
     var scans: Bool { self == .dev || self == .agents || self == .remains }
     var symbol: String {
         switch self {
         case .mac: return "desktopcomputer"
-        case .care: return "square.grid.2x2"
+        case .care: return "wrench.and.screwdriver"
         case .diagnosis: return "stethoscope"
         case .memory: return "memorychip"
         case .overview: return "internaldrive"
@@ -79,6 +79,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var closePolicy: WindowClosePolicy {
         didSet { preferences.set(closePolicy.rawValue, forKey: "windowClosePolicy") }
     }
+    @Published var compactSidebar: Bool {
+        didSet { preferences.set(compactSidebar, forKey: "compactSidebar") }
+    }
     @Published var appearance: AppearanceChoice {
         didSet {
             preferences.set(appearance.rawValue, forKey: "houseAppearance")
@@ -97,6 +100,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         showDiskMenu = preferences.bool(forKey: "diskMenu")
         showDashboard = preferences.bool(forKey: "dashboardMenu")
         closePolicy = preferences.string(forKey: "windowClosePolicy").flatMap(WindowClosePolicy.init(rawValue:)) ?? .followMenu
+        compactSidebar = preferences.bool(forKey: "compactSidebar")
         appearance = preferences.string(forKey: "houseAppearance").flatMap(AppearanceChoice.init(rawValue:)) ?? .system
         if let saved = preferences.data(forKey: "tidySettings").flatMap({ try? JSONDecoder().decode(TidySettings.self, from: $0) }) {
             tidySettings = saved
@@ -214,11 +218,11 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
         catch {
             historyReadable = false
-            notice = Notice(title: "이전 측정 기록을 열 수 없어요", detail: error.localizedDescription)
+            notice = Notice(title: "측정 기록 읽기 실패", detail: error.localizedDescription)
         }
         tidyLog = TidyLog.read()
         if let issue = tidyLog.readError {
-            notice = Notice(title: "되돌리기 기록을 열 수 없어요", detail: "새로 옮긴 파일은 이번 실행 중에만 되돌릴 수 있어요.\n" + issue)
+            notice = Notice(title: "되돌리기 기록 읽기 실패", detail: "새로 옮긴 파일은 앱을 종료하기 전까지만 되돌릴 수 있습니다.\n" + issue)
         }
         tick()
         // Reading free space is nearly free. Anything that walks files waits for the user, except sorting the user scheduled.
@@ -299,7 +303,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
     }
     func refreshOverview() {
-        tick()
+        refreshCapacity()
         history.folders.forEach { measure($0.url) }
     }
     func refreshRunning() {
@@ -329,12 +333,13 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundleKey) }
     func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundleKey == app.bundleKey && $0.id != app.id } }
-    func pickFolder(appRoot: Bool = false, projectRoot: Bool = false) {
+    @discardableResult
+    func pickFolder(appRoot: Bool = false, projectRoot: Bool = false) -> Bool {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = appRoot || projectRoot ? "검색 폴더 추가" : "모니터링 시작"
-        guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath().standardizedFileURL else { return }
+        panel.prompt = projectRoot ? "프로젝트 폴더 추가" : appRoot ? "검색 폴더 추가" : "폴더 추가"
+        guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath().standardizedFileURL else { return false }
         if appRoot {
             var paths = preferences.stringArray(forKey: "appFolders") ?? []
             if !layout.appRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
@@ -348,6 +353,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         } else {
             watchFolder(url)
         }
+        return true
     }
     func watchFolder(_ url: URL) {
         guard !history.folders.contains(where: { $0.path == url.path }) else { return }
@@ -449,7 +455,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                 let after = VolumePoint.read()
                 record(.init(kind: .empty, date: Date(), bytes: before.flatMap { b in after.map { $0.free - b.free } }))
                 let space = before.flatMap { b in after.map { "여유 공간 " + diskText(b.free) + " → " + diskText($0.free) + "\n" } } ?? ""
-                notice = Notice(title: "휴지통을 비웠어요", detail: space + "macOS가 공간을 정리하는 데 몇 분 걸릴 수 있어요.")
+                notice = Notice(title: "휴지통 비우기 완료", detail: space + "여유 공간이 갱신되기까지 몇 분 걸릴 수 있습니다.")
             case .failure(let error): notice = Notice(title: "휴지통 비우기 확인", detail: error.localizedDescription)
             }
         }
@@ -481,8 +487,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             permissionsBusy = false
             checkedPermissions.removeAll()
             permissions = report.state
-            notice = Notice(title: "앱 \(report.cleared.count)개의 권한을 지웠어요",
-                            detail: report.failed.isEmpty ? "권한 기록에서 사라진 것까지 확인했어요." : "지우지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"))
+            notice = Notice(title: "앱 \(report.cleared.count)개 권한 초기화",
+                            detail: report.failed.isEmpty ? "권한 기록에서 삭제를 확인했습니다." : "지우지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n"))
         }
     }
     func discover(remeasure: Bool = true) {
@@ -566,7 +572,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         let known = apps, locations = layout
         Task {
             let items = await Task.detached(priority: .userInitiated) { locations.bodies(of: chosen, apps: known) }.value
-            if items.isEmpty { notice = Notice(title: "옮길 앱이 없어요", detail: "선택한 앱이 이미 옮겨졌거나 바뀌었어요. 목록을 새로 고치세요.") }
+            if items.isEmpty { notice = Notice(title: "이동할 앱 없음", detail: "선택한 앱이 이동되거나 변경됐습니다. 목록을 새로 고치세요.") }
             else { review = Review(items: items) }
         }
     }
@@ -610,7 +616,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             let report = await Task.detached(priority: .userInitiated) { locations.moveToTrash(items, permissions: clearPermissions ? .live : nil) }.value
             moving = false
             notice = Notice(title: "휴지통으로 \(report.moved.count)개 이동",
-                            detail: report.notes.map { $0 + "\n" }.joined() + (report.failed.isEmpty ? "휴지통을 비워야 저장 공간이 늘어납니다. 비우기 전에는 되돌릴 수 있어요."
+                            detail: report.notes.map { $0 + "\n" }.joined() + (report.failed.isEmpty ? "휴지통을 비우기 전까지 Finder에서 복원할 수 있습니다."
                                 : "이동하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")),
                             trashed: !report.moved.isEmpty)
             forget(report.moved)
@@ -647,7 +653,7 @@ extension HouseModel {
         panel.canCreateDirectories = true
         panel.prompt = prompt
         guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return nil }
-        if let reason = layout.tidyRefusal(url) { notice = Notice(title: "이 폴더는 고를 수 없어요", detail: reason); return nil }
+        if let reason = layout.tidyRefusal(url) { notice = Notice(title: "선택할 수 없는 폴더", detail: reason); return nil }
         return url
     }
     func addTidyFolder(sort: Bool) {
@@ -667,7 +673,7 @@ extension HouseModel {
         let settings = tidySettings, locations = layout
         let roots = tab == .sort ? sortRoots : activeTidyRoots
         guard !roots.isEmpty else {
-            notice = Notice(title: "정리할 폴더가 없어요", detail: tab == .sort ? "분류할 폴더를 먼저 고르세요." : "검사할 폴더를 하나 이상 켜세요.")
+            notice = Notice(title: "선택한 폴더 없음", detail: tab == .sort ? "분류할 폴더를 먼저 고르세요." : "검사할 폴더를 하나 이상 켜세요.")
             return
         }
         tidyBusy.insert(tab)
@@ -736,7 +742,7 @@ extension HouseModel {
                     if s.versionAction == .trash { action = .trash }
                     else if let folder = l.backupFolder(for: f, s) { action = .move(folder) }
                     else {
-                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름에 / 를 쓰거나 점으로 시작할 수 없어요." : "백업 폴더를 고르세요. 정리할 수 있는 폴더여야 해요.")
+                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리가 허용된 폴더를 백업 위치로 선택하세요.")
                         return
                     }
                     items.append(TidyItem(file: f, check: .version(keeper: keeper, key: key), action: action))
@@ -765,11 +771,11 @@ extension HouseModel {
             let logError = finishTidy(report, auto: false)
             let parts = [report.trashed.isEmpty ? nil : "휴지통으로 \(report.trashed.count)개", report.moved.isEmpty ? nil : "폴더로 \(report.moved.count)개"].compactMap { $0 }
             var detail = [String]()
-            if !report.trashed.isEmpty { detail.append("휴지통을 비우기 전에는 되돌릴 수 있어요.") }
-            if !report.moved.isEmpty { detail.append("옮긴 파일은 폴더 정리 화면의 '되돌리기'로 제자리에 돌려놓을 수 있어요.") }
+            if !report.trashed.isEmpty { detail.append("휴지통을 비우기 전까지 복원할 수 있습니다.") }
+            if !report.moved.isEmpty { detail.append("폴더 정리 › 되돌리기에서 복원할 수 있습니다.") }
             if let logError { detail.append(logError) }
             if !report.failed.isEmpty { detail.append("정리하지 못한 항목 \(report.failed.count)개\n\n" + report.failed.joined(separator: "\n")) }
-            notice = Notice(title: parts.isEmpty ? "정리한 파일이 없어요" : parts.joined(separator: ", ") + " 정리했어요",
+            notice = Notice(title: parts.isEmpty ? "이동한 파일 없음" : parts.joined(separator: ", ") + " 정리 완료",
                             detail: detail.joined(separator: "\n"), trashed: !report.trashed.isEmpty)
         }
     }
@@ -792,7 +798,7 @@ extension HouseModel {
             record(.init(kind: auto ? .autoSort : .sort, date: Date(), count: report.moved.count))
             tidyLog.add(TidyBatch(date: Date(), auto: auto, moves: report.moved))
             do { try tidyLog.write() }
-            catch { return "되돌리기 기록을 저장하지 못했어요. 이번 실행 중에만 되돌릴 수 있어요.\n" + error.localizedDescription }
+            catch { return "되돌리기 기록 저장 실패. 앱을 종료하기 전까지만 되돌릴 수 있습니다.\n" + error.localizedDescription }
         }
         return nil
     }
@@ -804,14 +810,14 @@ extension HouseModel {
             moving = false
             tidyLog.batches.removeLast()
             if !result.restored.isEmpty { record(.init(kind: .undo, date: Date(), count: result.restored.count)) }
-            var detail = result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 돌려놓았어요."
+            var detail = result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 복원했습니다."
                 : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n")
             do { try tidyLog.write() }
-            catch { detail += "\n\n되돌리기 기록을 저장하지 못했어요. " + error.localizedDescription }
+            catch { detail += "\n\n되돌리기 기록 저장 실패. " + error.localizedDescription }
             // Paths in the lists are stale now; the files are back where a new scan will find them.
             tidyGroups = [:]
             tidyChecked.removeAll()
-            notice = Notice(title: "\(result.restored.count)개를 제자리로 돌려놓았어요", detail: detail)
+            notice = Notice(title: "\(result.restored.count)개 복원", detail: detail)
         }
     }
     /// Sorting the user scheduled. Checked on launch and with the hourly free-space reading.

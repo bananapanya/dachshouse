@@ -145,7 +145,7 @@ struct MenuPetEditor: View {
                     Image(systemName: "pawprint.fill").font(.title).foregroundStyle(Ink.accent).frame(width: 52)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(metric.title + " 아이콘 고르기").font(.headline)
-                        Text("아래에서 친구를 고르고 동작을 바꿔 보세요.")
+                        Text("강아지나 고양이를 선택하세요.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -159,10 +159,10 @@ struct MenuPetEditor: View {
     }
 
     private func hint(_ mood: DachsMood) -> String {
-        if !inserted { return "이 항목은 숨겨져 있어요. 위에서 ‘메뉴 막대에 표시’를 켜세요." }
-        if pet != nil && glyph == .mood { return "현재 상태 · " + mood.title + "   Mac 상태에 맞춰 그림이 바뀌어요." }
-        if glyph.runs { return "CPU 사용률에 따라 빨라져요. 동작 줄이기나 저전력 모드에서는 멈춰요." }
-        return "항목마다 다른 동물을 고를 수 있어요. 선택하면 바로 적용돼요."
+        if !inserted { return "현재 메뉴 막대에서 숨김" }
+        if pet != nil && glyph == .mood { return "현재 상태 · " + mood.title }
+        if glyph.runs { return "CPU 사용률에 따라 속도가 바뀝니다. 동작 줄이기 또는 저전력 모드에서는 정지합니다." }
+        return "선택한 항목에만 적용됩니다."
     }
 }
 

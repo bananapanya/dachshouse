@@ -19,7 +19,7 @@ struct ActivityView: View {
             let rows = model.timeline(memory, battery, now: now, scope: .history(hours: hours, category: category))
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    PageTitle(title: "활동 기록", subtitle: "Mac 상태가 달라진 시각과 실제로 확인한 변화를 모았어요.")
+                    PageTitle(title: Page.activity.rawValue)
                     Spacer()
                     Picker("기간", selection: $hours) {
                         Text("1시간").tag(1)
@@ -37,8 +37,8 @@ struct ActivityView: View {
                     Text("\(rows.count)건").font(.callout).foregroundStyle(.secondary)
                 }
                 if rows.isEmpty {
-                    EmptyBlock(icon: "clock", title: "이 기간에 기록된 변화가 없어요",
-                               message: "앱 실행 중 확인한 변화가 생기면 여기에 표시해요.", pose: .listen)
+                    EmptyBlock(icon: "clock", title: "최근 \(hours)시간 기록 없음",
+                               message: "DachsHouse가 실행되는 동안의 변화만 기록합니다.", pose: .listen)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).panelStyle()
                 } else {
                     ScrollView {
@@ -70,10 +70,13 @@ struct ActivityView: View {
                         }
                     }.panelStyle()
                 }
-                Text(category == .thermal
-                     ? "발열은 macOS가 알려 준 Mac 전체 상태예요. 같은 시각에 측정한 CPU 사용률만으로 원인을 알 수는 없어요."
-                     : "여유 공간은 연속 측정 사이에 100MB 이상 변한 경우를 표시해요. 휴지통에 옮긴 양과 실제 여유 공간 변화는 다를 수 있어요.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if category == .thermal {
+                    Text("Mac 전체의 발열 단계입니다. CPU 사용률만으로 원인을 판단할 수 없습니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if category == .disk || category == .cleanup {
+                    Text("여유 공간은 100MB 이상 변할 때 기록합니다. 휴지통으로 옮긴 용량과 다를 수 있습니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }.padding(26)
         }
     }
@@ -135,7 +138,7 @@ struct DashboardMenu: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             } else {
-                Text("최근 24시간에 기록된 변화가 없어요.").font(.callout).foregroundStyle(.secondary)
+                Text("최근 24시간 기록 없음").font(.callout).foregroundStyle(.secondary)
             }
         }.background(WindowVisibility { visible in
             memory.display(.dashboard, visible: visible)

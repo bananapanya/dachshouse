@@ -23,16 +23,15 @@ struct MemoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                PageTitle(title: "메모리", subtitle: monitor.reading?.pressure.advice ?? "앱별 사용량과 메모리 압력을 확인하세요.")
+                PageTitle(title: Page.memory.rawValue, subtitle: monitor.reading?.pressure.advice)
                 Spacer()
                 ActivityMonitorButton()
-                Button { monitor.refresh() } label: { Label("새로 고침", systemImage: "arrow.clockwise") }
-                    .buttonStyle(ActionStyle()).disabled(monitor.refreshing)
+                RefreshButton(busy: monitor.refreshing) { monitor.refresh() }
             }
             if let sample = monitor.reading {
                 MemorySummary(sample: sample)
             } else {
-                Text(monitor.refreshing ? "메모리 확인 중…" : "메모리를 읽을 수 없어요. 잠시 후 새로 고침을 눌러 보세요.")
+                Text(monitor.refreshing ? "메모리 확인 중…" : "메모리 정보 확인 불가 · 잠시 후 새로 고침하세요.")
                     .frame(maxWidth: .infinity).padding(24).panelStyle()
             }
             HStack {
@@ -90,7 +89,7 @@ private struct MemorySummary: View {
             Divider()
             VStack(spacing: 13) {
                 LabeledContent("사용 가능", value: memoryText(sample.available)).font(.headline)
-                    .help("전체에서 사용 중인 양을 뺀 추정치로, 재사용할 수 있는 캐시도 포함돼요.")
+                    .help("전체 메모리에서 사용량을 뺀 추정치로, 재사용 가능한 캐시 포함")
                 LabeledContent("캐시된 파일", value: memoryText(sample.cached))
                 LabeledContent("스왑 사용", value: memoryText(sample.swapUsed))
                     .help("시동 디스크를 가상 메모리로 사용하는 양")
@@ -144,7 +143,7 @@ private struct MemorySettings: View {
                             ForEach(MemoryMonitor.intervals, id: \.self) { value in Text("\(value)초").tag(value) }
                         }.labelsHidden().pickerStyle(.segmented).frame(width: 240)
                     }
-                    Text("내 Mac, 메모리 화면과 팝업이 보일 때 적용돼요. 창을 닫은 뒤 계속 실행할지는 DachsHouse 설정(⌘,)에서 고를 수 있어요.")
+                    Text("내 Mac, 메모리 화면과 팝업이 보일 때 적용됩니다.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.padding(16).panelStyle()
                 VStack(alignment: .leading, spacing: 12) {
@@ -156,13 +155,13 @@ private struct MemorySettings: View {
                         Spacer()
                         alertPicker(.app, title: "앱 한 개당")
                     }
-                    Text("앱 실행 중 기준을 넘어설 때 알려 드려요. 앱별 알림을 켜면 백그라운드에서도 앱 사용량을 확인해요. 자동으로 종료하는 앱은 없어요.")
+                    Text("앱별 알림을 켜면 백그라운드에서도 사용량을 측정합니다. 앱은 자동 종료되지 않습니다.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let error = monitor.alertError { Text(error).font(.caption).foregroundStyle(Ink.clay) }
                 }.padding(16).panelStyle()
                 VStack(alignment: .leading, spacing: 12) {
                     Label("종료 보호", systemImage: "shield").font(.headline)
-                    Text("앱 관리에서 방패를 누르면 이 목록에 추가돼요. Finder와 DachsHouse는 항상 보호돼요.")
+                    Text("앱 관리에서 방패 버튼으로 추가하세요. Finder와 DachsHouse는 항상 보호됩니다.")
                         .font(.caption).foregroundStyle(.secondary)
                     ForEach(monitor.protectedApps.keys.sorted(), id: \.self) { bundle in
                         HStack {

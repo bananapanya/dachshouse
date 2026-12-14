@@ -89,7 +89,7 @@ struct WidgetEditor: View {
                 }
             }
             HStack {
-                Text("드래그해 옮기고 두 번 누르면 관련 화면이 열려요. 우클릭으로 정보와 레이아웃을 바꿀 수 있어요.")
+                Text("드래그로 이동 · 이중 클릭으로 열기 · 우클릭으로 설정")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("완료") { dismiss() }.buttonStyle(ActionStyle(primary: true)).keyboardShortcut(.defaultAction)
@@ -102,7 +102,7 @@ struct WidgetEditor: View {
                                                                    set: { if !$0 { removing = nil } }), presenting: removing) { id in
                 Button("취소", role: .cancel) {}
                 Button("삭제", role: .destructive) { model.widgetBoard.remove(id) }
-            } message: { _ in Text("이 위젯의 설정과 위치가 삭제돼요. 측정 기록은 유지돼요.") }
+            } message: { _ in Text("설정과 위치만 삭제합니다. 측정 기록은 유지됩니다.") }
     }
 
     private var options: some View {
@@ -197,44 +197,33 @@ struct WidgetEditor: View {
                     model.widget.channels = Array(items.dropFirst()) + [items[0]]
                 } label: { Label("순서 회전", systemImage: "arrow.triangle.2.circlepath") }
             }.font(.callout)
-            Text("2~4개를 고르세요. 선택한 순서로 배치하고 각 칸을 두 번 누르면 해당 화면이 열려요.")
+            Text("2~4개 선택 · 선택 순서대로 배치")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var hint: String {
         switch style.design {
-        case .dials:
-            return "왼쪽부터 CPU와 메모리 사용률, 디스크 여유 비율, 배터리 잔량이에요. 배터리가 없는 Mac에서는 세 개만 표시해요. 각 링을 두 번 누르면 해당 화면이 열려요."
-        case .compare:
-            return "최근 2분 동안 같은 눈금으로 그린 CPU와 메모리 사용률이에요. 포인터를 올리면 두 지표를 실제로 측정한 시각과 값을 확인할 수 있어요."
-        case .columns:
-            return "시간대별 막대에 포인터를 올려 값을 확인하세요. 마지막 막대는 최신값이에요. 측정하지 않은 시간은 비워 둬요."
-        case .companion:
-            return "친구의 말풍선으로 Mac 상태를 보고, 아래나 옆에 있는 차트로 수치 변화를 확인하세요."
-        case .vitals:
-            return "전체 CPU와 메모리 압력, 발열 단계, 스왑 사용량을 확인하세요. 위쪽을 두 번 누르면 Mac 진단이, 아래쪽을 두 번 누르면 활동 기록이 열려요."
-        case .week:
-            return "최근 7일 동안 관찰한 최고 메모리 압력과 발열 단계예요. 날짜 위에 포인터를 올려 상세 값을 확인하세요. 기록이 없으면 —로 표시해요. 두 번 누르면 주간 리포트가 열려요."
-        case .history:
-            if !style.compact && [.cpu, .memory].contains(style.content) {
-                return "그래프 위에 포인터를 올려 값을 확인하세요. 기록이 쌓이면 평소 수치를 표시하고 그래프 범위 안에 점선을 그려요."
-            }
-            return (style.content == .summary ? "CPU 추이와 넓은 화면의 메모리 요약을 표시해요. " : "") +
-                "그래프에 포인터를 올려 측정 시각과 값을 확인하세요."
-        case .track where !style.usesDachsMotion: return "CPU 사용률에 따라 달려요. 동작 줄이기나 저전력 모드에서는 멈춰요."
-        case .track: return style.movement == .day ? "숨을 고르고, 귀를 기울이고, 기지개를 켜며 쉬어요." : "아래 눈금은 CPU 사용률이에요. 저전력 모드와 동작 줄이기에서는 그림이 멈춰요."
-        case .clock: return "24시간 시계 아래에 선택한 지표를 표시해요."
-        case .gauges where style.content == .summary: return "바깥쪽부터 CPU, 메모리, 배터리 순서예요. 배터리가 없으면 여유 공간을 표시해요."
-        case .gauges where style.content == .network: return "최근 2분간 양방향 최고 속도를 기준으로 바깥쪽에 다운로드, 안쪽에 업로드를 표시해요."
+        case .dials: return "왼쪽부터 CPU, 메모리, 여유 공간, 배터리 순서입니다."
+        case .compare: return "최근 2분간 CPU와 메모리 사용률 · 같은 눈금으로 비교"
+        case .columns: return "마지막 막대는 최신값, 빈칸은 측정 기록이 없는 시간입니다."
+        case .companion: return "말풍선은 Mac 상태, 그래프는 선택한 지표의 변화입니다."
+        case .vitals: return "위쪽을 이중 클릭하면 Mac 진단, 아래쪽은 활동 기록이 열립니다."
+        case .week: return "최근 7일간 일별 최고 메모리 압력과 발열 단계"
+        case .history: return "그래프에 포인터를 올리면 측정 시각과 값이 표시됩니다."
+        case .track: return style.usesDachsMotion && style.movement == .day
+            ? "시간에 따라 자세가 바뀝니다." : "CPU 사용률에 따라 달리기 속도가 바뀝니다."
+        case .clock: return "24시간 시계와 선택한 지표"
+        case .gauges where style.content == .summary: return "바깥쪽부터 CPU, 메모리, 배터리 순서입니다. 배터리가 없으면 여유 공간을 표시합니다."
+        case .gauges where style.content == .network: return "바깥쪽은 다운로드, 안쪽은 업로드 · 최근 2분 최고 속도 기준"
         default:
             switch style.content {
-            case .summary: return "최근 CPU 변화와 주요 자원의 사용률을 함께 확인하세요."
-            case .cpu: return "전체 CPU 사용률과 최근 변화를 표시해요."
-            case .memory: return "메모리 압력과 사용량을 함께 확인하세요."
-            case .disk: return "용량과 눈금은 남아 있는 저장 공간 기준이에요."
-            case .network: return "다운로드는 위쪽, 업로드는 아래쪽에 같은 배율로 그려요."
-            case .battery: return "내장 배터리 잔량과 macOS가 제공한 예상 시간을 표시해요."
+            case .summary: return "CPU, 메모리, 여유 공간, 배터리"
+            case .cpu: return "전체 코어 기준 CPU 사용률"
+            case .memory: return "메모리 압력과 사용량"
+            case .disk: return "남은 저장 공간 기준"
+            case .network: return "위쪽은 다운로드, 아래쪽은 업로드"
+            case .battery: return "배터리 잔량과 macOS 예상 시간"
             }
         }
     }

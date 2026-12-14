@@ -22,29 +22,22 @@ struct TidyView: View {
     @HouseState private var editingRules = false
     @HouseState private var pendingAuto: Int?
     private var tab: TidyTab { model.tidyTab }
-    private var subtitle: String {
-        switch tab {
-        case .duplicates: return "내용이 똑같은 파일을 찾아 하나만 남기고 나머지를 휴지통으로 옮겨요."
-        case .sort: return "정해 둔 규칙대로 흩어진 파일을 폴더로 옮겨요. 자동 실행을 켜면 알아서 정리해요."
-        case .versions: return "이름만 조금 다른 이전 버전을 찾아 백업 폴더나 휴지통으로 옮겨요."
-        }
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                PageTitle(title: "폴더 정리", subtitle: subtitle)
+                PageTitle(title: Page.tidy.rawValue)
                 Spacer()
                 if let batch = model.tidyLog.batches.last {
                     Button { model.undoTidy() } label: { Label("되돌리기", systemImage: "arrow.uturn.backward") }
                         .buttonStyle(ActionStyle()).disabled(model.moving)
-                        .help(dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 \(batch.moves.count)개를 제자리로 돌려놓아요")
+                        .help(dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 \(batch.moves.count)개 복원")
                 }
                 if let date = model.tidyScanned[tab] {
                     Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary).padding(.top, 8)
                 }
-                Button { model.scanTidy(tab) } label: {
-                    Label(model.tidyScanned[tab] == nil ? "검사 시작" : "다시 검사", systemImage: "arrow.clockwise")
-                }.buttonStyle(ActionStyle()).disabled(model.tidyBusy.contains(tab) || model.moving)
+                let initial = model.tidyScanned[tab] == nil
+                RefreshButton(title: initial ? "검사 시작" : "다시 검사", busy: model.tidyBusy.contains(tab),
+                              disabled: model.moving, primary: initial) { model.scanTidy(tab) }
             }
             Picker("정리 방식", selection: $model.tidyTab) {
                 ForEach(TidyTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -67,7 +60,7 @@ struct TidyView: View {
                 pendingAuto = nil
             }
         } message: {
-            Text("지금 한 번 실행하고, 앱이 켜져 있는 동안 \(TidySettings.autoLabel(pendingAuto ?? 0)) 분류할 폴더의 파일을 규칙대로 옮겨요. 확인 창 없이 옮기지만 휴지통에는 넣지 않아요. 1시간 안에 바뀐 파일과 열려 있는 파일은 건드리지 않고, 옮긴 파일은 '되돌리기'로 돌려놓을 수 있어요.\n\n먼저 '검사 시작'으로 무엇이 옮겨질지 볼 수 있어요.")
+            Text("지금 한 번, 이후 앱 실행 중 \(TidySettings.autoLabel(pendingAuto ?? 0)) 확인 없이 파일을 옮깁니다.\n\n열려 있거나 1시간 이내에 변경된 파일은 제외합니다. 휴지통은 사용하지 않습니다. ‘되돌리기’로 최근 이동을 취소할 수 있습니다.")
         }
     }
     @ViewBuilder private var options: some View {
@@ -100,7 +93,7 @@ struct TidyView: View {
                     }.fixedSize()
                 }
                 if model.tidySettings.autoSort > 0 {
-                    Label("자동 분류 켜짐 · \(TidySettings.autoLabel(model.tidySettings.autoSort)) · 앱이 켜져 있을 때만 돌아요" + (model.autoStatus.map { " · 마지막 " + $0 } ?? ""),
+                    Label("자동 분류 켜짐 · \(TidySettings.autoLabel(model.tidySettings.autoSort)) · 앱 실행 중에만 적용" + (model.autoStatus.map { " · 마지막 " + $0 } ?? ""),
                           systemImage: "clock.arrow.circlepath").font(.caption).foregroundStyle(Ink.accent)
                 }
             }.font(.callout)
@@ -142,7 +135,7 @@ struct VersionOptions: View {
                 Text("버전 표시 단어").foregroundStyle(.secondary)
                 TextField("final, 최종, 수정", text: $words).textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(apply)
                 if words != model.tidySettings.versionWords.joined(separator: ", ") { Button("적용", action: apply) }
-                Text("쉼표로 구분해요. (1), copy, 복사본, v2는 따로 적지 않아도 찾아요.").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("쉼표로 구분하세요. (1), copy, 복사본, v2는 자동 인식합니다.").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }.font(.callout)
         .onAppear { words = model.tidySettings.versionWords.joined(separator: ", ") }
@@ -183,8 +176,7 @@ struct FolderChips: View {
                     }
                 }
             }
-            Button { model.addTidyFolder(sort: sort) } label: { Label("폴더 추가", systemImage: "folder.badge.plus") }
-                .buttonStyle(ActionStyle()).fixedSize()
+            AddFolderButton(title: "폴더 추가", disabled: model.moving) { model.addTidyFolder(sort: sort) }.fixedSize()
         }
     }
 }
@@ -209,10 +201,10 @@ struct TidyResults: View {
             }
             Divider()
             if model.tidyBusy.contains(tab) {
-                SniffingProgress(text: tab == .duplicates ? "같은 파일을 찾는 중… 파일이 많으면 몇 분 걸려요." : "파일을 살펴보는 중…")
+                SniffingProgress(text: tab == .duplicates ? "중복 파일 검사 중…" : "파일 검사 중…")
             } else if let groups {
                 if groups.isEmpty {
-                    EmptyBlock(icon: "tray", title: "정리할 게 없어요", message: emptyMessage(tab), pose: .stretch).frame(maxHeight: .infinity)
+                    EmptyBlock(icon: "tray", title: "정리할 항목 없음", message: emptyMessage(tab), pose: .stretch).frame(maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -230,10 +222,8 @@ struct TidyResults: View {
                     }
                 }
             } else {
-                VStack(spacing: 0) {
-                    EmptyBlock(icon: "folder", title: "아직 검사하지 않았어요", message: startMessage(tab), pose: .listen)
-                    Button("검사 시작") { model.scanTidy(tab) }.buttonStyle(ActionStyle(primary: true)).disabled(model.moving)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyBlock(icon: "folder", title: tab.rawValue, message: startMessage(tab), pose: .listen)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             HStack {
@@ -242,7 +232,7 @@ struct TidyResults: View {
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
                 Button { model.reviewTidy() } label: { Label(actionTitle(tab), systemImage: tab == .duplicates || (tab == .versions && model.tidySettings.versionAction == .trash) ? "trash" : "folder") }
-                    .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving).opacity(chosen.isEmpty ? 0.48 : 1)
+                    .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving)
             }
         }
     }
@@ -258,23 +248,23 @@ struct TidyResults: View {
     }
     private func emptyMessage(_ tab: TidyTab) -> String {
         switch tab {
-        case .duplicates: return "켜 둔 폴더에서 내용이 같은 파일을 찾지 못했어요."
-        case .versions: return "이름에 버전 표시가 붙은 문서를 찾지 못했어요."
-        case .sort: return "규칙에 맞는 흩어진 파일이 없어요. 폴더 바로 아래의 파일만 옮겨요."
+        case .duplicates: return "내용이 같은 파일이 없습니다."
+        case .versions: return "버전 표시가 있는 문서가 없습니다."
+        case .sort: return "폴더 바로 아래에 규칙과 일치하는 파일이 없습니다."
         }
     }
     private func startMessage(_ tab: TidyTab) -> String {
         switch tab {
-        case .duplicates: return "켜 둔 폴더를 모두 읽어서 내용이 같은 파일을 찾아요. iCloud에만 있는 파일은 내려받지 않고 건너뛰어요."
-        case .versions: return "'보고서 v2', '보고서_최종', '보고서 (1)'처럼 이름만 다른 문서를 찾아요. 사진·동영상·음악은 빼요."
-        case .sort: return "분류할 폴더 바로 아래의 파일을 규칙에 맞춰 어디로 옮길지 보여 줘요. 확인하기 전에는 아무것도 옮기지 않아요."
+        case .duplicates: return "파일 내용을 비교합니다. iCloud에만 있는 파일은 제외합니다."
+        case .versions: return "‘보고서 v2’, ‘보고서_최종’처럼 이름이 비슷한 문서를 찾습니다. 사진·동영상·음악은 제외합니다."
+        case .sort: return "폴더 바로 아래의 파일만 검사합니다. 이동할 위치를 먼저 확인할 수 있습니다."
         }
     }
     private func actionTitle(_ tab: TidyTab) -> String {
         switch tab {
-        case .duplicates: return "휴지통으로 옮기기 검토"
-        case .versions: return model.tidySettings.versionAction == .trash ? "휴지통으로 옮기기 검토" : "백업 폴더로 옮기기 검토"
-        case .sort: return "폴더로 옮기기 검토"
+        case .duplicates: return "휴지통으로 이동…"
+        case .versions: return model.tidySettings.versionAction == .trash ? "휴지통으로 이동…" : "백업 폴더로 이동…"
+        case .sort: return "폴더로 이동…"
         }
     }
 }
@@ -389,9 +379,9 @@ struct TidySheet: View {
                 }
             }
             VStack(alignment: .leading, spacing: 4) {
-                if review.tab == .duplicates { Text("옮기기 직전에 남길 파일과 내용이 같은지 다시 확인해요.") }
-                if trashing { Text("휴지통을 비우기 전에는 Finder에서 되돌릴 수 있어요.") }
-                if moving { Text("같은 이름이 있으면 뒤에 숫자를 붙여요. 덮어쓰지 않아요. 옮긴 뒤 '되돌리기'로 제자리에 돌려놓을 수 있어요.") }
+                if review.tab == .duplicates { Text("이동 직전에 남길 파일과 내용을 다시 비교합니다.") }
+                if trashing { Text("휴지통을 비우기 전까지 Finder에서 복원할 수 있습니다.") }
+                if moving { Text("이름이 겹치면 뒤에 숫자를 붙입니다. 최근 이동은 ‘되돌리기’로 취소할 수 있습니다.") }
             }.font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -413,7 +403,7 @@ struct SortRulesSheet: View {
     @HouseState private var loaded = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PageTitle(title: "분류 규칙", subtitle: "위에 있는 규칙부터 차례로 보고, 처음 맞는 규칙대로 옮겨요. 폴더 바로 아래의 파일만 옮겨요.")
+            PageTitle(title: "분류 규칙", subtitle: "폴더 바로 아래의 파일에 처음 일치하는 규칙을 적용합니다.")
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
                     List(selection: $selection) {
@@ -440,7 +430,7 @@ struct SortRulesSheet: View {
                         Button { shift(-1) } label: { Image(systemName: "arrow.up") }.help("우선순위 올리기").disabled(index == 0 || index == nil)
                         Button { shift(1) } label: { Image(systemName: "arrow.down") }.help("우선순위 내리기").disabled(index == nil || index == rules.count - 1)
                     }
-                    Text("위에 있을수록 먼저 적용돼요. 끌어서 순서를 바꿀 수 있어요.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("드래그해 우선순위를 변경하세요.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.frame(width: 230)
                 Divider().padding(.horizontal, 12)
                 if let i = index {
@@ -565,7 +555,7 @@ struct RuleEditor: View {
                     if !rule.segments.isEmpty || rule.destination != nil {
                         Text("모양: " + shape).font(.caption.bold()).foregroundStyle(Ink.accent).lineLimit(1).truncationMode(.head)
                     }
-                    Text("없는 폴더는 새로 만들어요. 어느 단계든 값이 없는 파일은 다음 규칙으로 넘어가요.").font(.caption).foregroundStyle(.secondary)
+                    Text("없는 폴더는 새로 만듭니다. 폴더 이름을 만들 수 없으면 다음 규칙을 적용합니다.").font(.caption).foregroundStyle(.secondary)
                 }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Ink.card, in: RoundedRectangle(cornerRadius: 8))
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.09)))
                 Divider()
@@ -793,14 +783,14 @@ struct SuggestionPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(source + "에 자주 나온 단어").font(.headline)
-            Text("분류할 폴더의 파일 \(files)개에서 찾았어요. 누르면 넣고, 다시 누르면 빼요. 숫자는 그 단어가 나온 파일 수예요.")
+            Text("파일 \(files)개에서 찾은 단어 · 숫자는 해당 단어를 포함한 파일 수")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("찾기", text: $filter).textFieldStyle(.roundedBorder)
             if let items {
                 let matching = items.filter { filter.isEmpty || $0.word.localizedCaseInsensitiveContains(filter) }
                 let shown = Array(matching.prefix(40))
                 if shown.isEmpty {
-                    Text(items.isEmpty ? "고를 단어가 없어요. 분류할 폴더에 파일이 있는지 확인하세요." : "'\(filter)'가 든 단어가 없어요.")
+                    Text(items.isEmpty ? "이 폴더에서 찾은 단어 없음" : "‘\(filter)’ 검색 결과 없음")
                         .font(.caption).foregroundStyle(.secondary).padding(.vertical, 8)
                 } else {
                     // A popover sizes to its content, so a scroll view would collapse; the list is capped instead.
@@ -811,7 +801,7 @@ struct SuggestionPicker: View {
                         }
                     }.padding(.vertical, 2)
                     if matching.count > shown.count {
-                        Text("자주 나온 \(shown.count)개만 보여요. 나머지 \(matching.count - shown.count)개는 찾기로 찾으세요.").font(.caption).foregroundStyle(.secondary)
+                        Text("빈도순 상위 \(shown.count)개 표시 · 나머지 \(matching.count - shown.count)개는 검색 가능").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 let common = items.filter { $0.count >= 2 && !chosen.contains($0.word.lowercased()) }.map(\.word)
@@ -836,7 +826,7 @@ struct PasteWords: View {
         let count = RuleCondition(.name, .contains, RuleCondition.adding(pasted, to: "")).rawWords.count
         VStack(alignment: .leading, spacing: 8) {
             Text("여러 단어 한꺼번에 넣기").font(.headline)
-            Text("줄바꿈·쉼표·탭으로 나눠요. 엑셀 열을 복사해 그대로 붙여 넣어도 돼요.").font(.caption).foregroundStyle(.secondary)
+            Text("줄바꿈, 쉼표, 탭으로 구분하세요. 엑셀 열을 붙여 넣을 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $pasted).font(.system(size: 12)).frame(height: 140)
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.primary.opacity(0.15)))
             HStack {

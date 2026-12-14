@@ -10,7 +10,7 @@ struct DiskAccessBlock: View {
     var body: some View {
         VStack(spacing: 4) {
             EmptyBlock(icon: "lock", title: title,
-                       message: "시스템 설정의 ‘전체 디스크 접근 권한’에서 DachsHouse를 켜고 앱을 다시 실행하세요.\n목록에 없으면 + 버튼으로 추가하면 됩니다." + note, pose: .peek)
+                       message: "시스템 설정 › 전체 디스크 접근 권한에서 DachsHouse를 허용한 뒤 다시 실행하세요.\n목록에 없으면 + 버튼으로 추가하세요." + note, pose: .peek)
             HStack {
                 Button("시스템 설정 열기") { openPrivacy("AllFiles") }.buttonStyle(ActionStyle(primary: true))
                 Button("앱 위치 보기") { reveal(Bundle.main.bundleURL) }.buttonStyle(ActionStyle())
@@ -22,10 +22,10 @@ struct PermissionsPanel: View {
     @ObservedObject var model: HouseModel
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("외장 디스크에 있는 앱이라면 디스크를 연결하고 다시 검사하세요. 파일 경로로 된 항목은 시스템 설정에서 직접 꺼야 합니다.")
+            Text("외장 디스크를 연결한 뒤 다시 검사하세요. 경로로 표시된 항목은 시스템 설정에서 해제하세요.")
                 .font(.caption).foregroundStyle(.secondary)
             if case .ready(_, true) = model.permissions {
-                Label("권한 기록 일부를 찾지 못해 빠진 항목이 있을 수 있어요.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Ink.clay)
+                Label("일부 권한 기록을 읽을 수 없습니다.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Ink.clay)
             }
             let items = model.permissions.items
             if !items.isEmpty && !model.permissionsBusy {
@@ -44,7 +44,7 @@ struct PermissionsPanel: View {
                 Spacer()
                 let ready = !model.checkedPermissions.isEmpty && !model.moving && !model.permissionsBusy
                 Button { model.confirmPermissions = true } label: { Label("권한 지우기", systemImage: "hand.raised.slash") }
-                    .buttonStyle(ActionStyle(primary: true)).disabled(!ready).opacity(ready ? 1 : 0.48)
+                    .buttonStyle(ActionStyle(primary: true)).disabled(!ready)
             }
         }.onAppear { if case .unknown = model.permissions { model.refreshPermissions() } }
     }
@@ -54,10 +54,10 @@ struct PermissionsPanel: View {
         } else {
             switch model.permissions {
             case .unknown: Color.clear
-            case .denied: DiskAccessBlock(title: "권한 기록을 보려면 허용이 필요해요")
-            case .failed(let message): EmptyBlock(icon: "exclamationmark.triangle", title: "권한 기록을 읽지 못했어요", message: message)
+            case .denied: DiskAccessBlock(title: "전체 디스크 접근 권한 필요")
+            case .failed(let message): EmptyBlock(icon: "exclamationmark.triangle", title: "권한 기록 읽기 실패", message: message)
             case .ready(let items, _) where items.isEmpty:
-                EmptyBlock(icon: "hand.raised", title: "남은 권한이 없어요", message: "지운 앱이 남긴 권한을 찾지 못했습니다.", pose: .stretch)
+                EmptyBlock(icon: "hand.raised", title: "남은 권한 없음", pose: .stretch)
             case .ready(let items, _):
                 ScrollView {
                     LazyVStack(spacing: 0) { ForEach(items) { item in PermissionRow(model: model, item: item); Divider() } }
@@ -104,7 +104,7 @@ struct PermissionSheet: View {
         let clients = model.checkedPermissions.sorted()
         VStack(alignment: .leading, spacing: 14) {
             PageTitle(title: "권한을 지울까요?", subtitle: "선택한 앱 \(clients.count)개")
-            Label("되돌릴 수 없습니다. 앱을 다시 설치하면 권한을 새로 허용해야 해요.", systemImage: "exclamationmark.triangle.fill")
+            Label("되돌릴 수 없습니다. 재설치하면 권한을 다시 허용해야 합니다.", systemImage: "exclamationmark.triangle.fill")
                 .font(.callout.bold()).foregroundStyle(Ink.clay)
             Text("각 앱의 카메라, 파일, 손쉬운 사용 등 모든 권한을 macOS에서 초기화합니다.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -127,7 +127,7 @@ struct PermissionToggle: View {
         Toggle(isOn: $on) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name + "의 권한도 초기화").font(.callout)
-                Text("카메라, 파일, 손쉬운 사용 등 허용한 권한을 지웁니다. 앱을 되살려도 권한은 돌아오지 않아요.").font(.caption).foregroundStyle(.secondary)
+                Text("카메라, 파일, 손쉬운 사용 등 모든 권한을 초기화합니다. 앱을 복원해도 권한은 복구되지 않습니다.").font(.caption).foregroundStyle(.secondary)
             }
         }.toggleStyle(.checkbox)
     }

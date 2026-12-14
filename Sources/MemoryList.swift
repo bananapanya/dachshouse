@@ -57,8 +57,8 @@ struct MemoryList: View {
         let visible = rows
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField(showProcesses ? "프로세스 이름 또는 PID" : "앱 이름 또는 PID", text: $query)
-                    .textFieldStyle(.roundedBorder).frame(minWidth: 125, maxWidth: 205)
+                ListSearch(placeholder: showProcesses ? "프로세스 이름 또는 PID" : "앱 이름 또는 PID", text: $query)
+                    .frame(minWidth: 125, maxWidth: 205)
                 if !showProcesses {
                     Picker("표시할 앱", selection: $filter) {
                         ForEach(AppFilter.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
@@ -82,7 +82,6 @@ struct MemoryList: View {
                     Button(monitor.quitting ? "종료 확인 중…" : selection.isEmpty ? "선택한 앱 종료" : "앱 \(selection.count)개 종료") {
                         review = MemoryReview(groups: selection, force: false)
                     }.buttonStyle(ActionStyle(primary: true)).disabled(selection.isEmpty || monitor.quitting)
-                        .opacity(selection.isEmpty ? 0.55 : 1)
                 }
             }.padding(.horizontal, 14).frame(height: 52)
             HStack(spacing: 12) {
@@ -99,7 +98,7 @@ struct MemoryList: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if visible.isEmpty {
-                        Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록을 읽을 수 없어요. 새로 고침을 눌러 보세요.") : "조건에 맞는 항목이 없어요.")
+                        Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록 조회 실패 · 다시 시도하세요.") : "검색 결과 없음")
                             .foregroundStyle(.secondary).padding(26)
                     }
                     ForEach(visible) { row in
@@ -110,11 +109,11 @@ struct MemoryList: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity).id(showProcesses)
             Divider()
             HStack {
-                Text(showProcesses ? "현재 사용자의 읽을 수 있는 프로세스만 표시해요." : "하위 프로세스를 합산한 추정치예요. 방패를 누르면 앱을 보호해요.")
+                Text(showProcesses ? "현재 계정에서 확인 가능한 프로세스" : "하위 프로세스 포함 · 방패 버튼으로 종료 보호")
                 Spacer()
                 if let start = monitor.baseline?.date {
                     Text(start.formatted(.dateTime.hour().minute().second()) + " 이후 변화").monospacedDigit()
-                        .help("기준을 정한 뒤 실행한 앱은 처음 측정한 값을 기준으로 해요.")
+                        .help("이후 실행한 앱은 첫 측정값 기준")
                 }
                 Button("기준 재설정") { monitor.resetBaseline() }.controlSize(.small).disabled(monitor.processes == nil)
                     .help("현재 사용량을 앱과 프로세스의 새 비교 기준으로 저장")
@@ -158,7 +157,7 @@ struct MemoryList: View {
             Text(String(row.id.pid)).frame(width: 58, alignment: .trailing).foregroundStyle(.secondary)
             if !showProcesses {
                 Text(cpuPercent(monitor.appCPU.current[row.id])).frame(width: 55, alignment: .trailing)
-                    .help("코어 한 개가 100%예요. 하위 프로세스 사용량을 포함해요.")
+                    .help("코어 1개 기준 100%, 하위 프로세스 포함")
             }
             Text(row.group.map { "\($0.members.count)개" } ?? memoryText(row.process.peak))
                 .frame(width: showProcesses ? 89 : 52, alignment: .trailing).foregroundStyle(.secondary)
@@ -249,10 +248,10 @@ private struct MemoryQuitSheet: View {
         VStack(alignment: .leading, spacing: 15) {
             Text(plan.force ? "앱을 강제 종료할까요?" : "선택한 앱을 종료할까요?").font(.title2.bold())
             if plan.force {
-                Text("저장하지 않은 작업이 사라질 수 있으며 되돌릴 수 없어요. 응답하지 않는 앱에만 사용하세요.")
+                Text("저장하지 않은 작업이 사라질 수 있습니다. 강제 종료는 되돌릴 수 없습니다.")
                     .foregroundStyle(Ink.clay).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("작업을 먼저 저장하세요. 앱에 종료를 요청하면 저장 여부를 묻거나 종료가 취소될 수 있어요.")
+                Text("작업을 먼저 저장하세요. 앱에서 저장 여부를 묻거나 종료를 취소할 수 있습니다.")
                     .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
@@ -268,7 +267,7 @@ private struct MemoryQuitSheet: View {
                     }
                 }
             }.frame(height: min(185, CGFloat(plan.groups.count) * 34))
-            Text("표시된 사용량과 실제로 확보되는 메모리는 다를 수 있어요.").font(.caption).foregroundStyle(.secondary)
+            Text("실제로 확보한 메모리는 표시된 사용량과 다를 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)

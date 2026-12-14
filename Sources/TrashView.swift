@@ -6,10 +6,10 @@ struct TrashView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                PageTitle(title: "휴지통", subtitle: "비워야 저장 공간이 늘어납니다. 되돌릴 파일은 Finder에서 꺼내세요.")
+                PageTitle(title: Page.trash.rawValue)
                 Spacer()
                 Button { NSWorkspace.shared.open(TrashBin.home) } label: { Label("Finder에서 열기", systemImage: "folder") }.buttonStyle(ActionStyle())
-                Button { model.refreshTrash() } label: { Label("다시 검사", systemImage: "arrow.clockwise") }.buttonStyle(ActionStyle())
+                RefreshButton(busy: model.trashBusy, disabled: model.emptying) { model.refreshTrash() }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -18,7 +18,7 @@ struct TrashView: View {
                     Spacer()
                     if model.emptying { ProgressView().controlSize(.small); Text("비우는 중…").font(.caption).foregroundStyle(.secondary) }
                     Button { model.confirmEmpty = true } label: { Label("휴지통 비우기", systemImage: "trash.slash") }
-                        .buttonStyle(ActionStyle(primary: true)).disabled(!canEmpty).opacity(canEmpty ? 1 : 0.48)
+                        .buttonStyle(ActionStyle(primary: true)).disabled(!canEmpty)
                 }
                 Divider()
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -26,18 +26,18 @@ struct TrashView: View {
         }.padding(24)
     }
     private var canEmpty: Bool {
-        if model.moving || model.trashBusy { return false }
+        if model.moving || model.trashBusy || model.emptying { return false }
         if case .ready(let items) = model.trash { return !items.isEmpty }
         return true
     }
     @ViewBuilder private var content: some View {
         switch model.trash {
-        case .unknown: SniffingProgress(text: "휴지통을 살펴보는 중…")
-        case .failed(let message): EmptyBlock(icon: "exclamationmark.triangle", title: "휴지통을 읽지 못했어요", message: message)
+        case .unknown: SniffingProgress(text: "휴지통 확인 중…")
+        case .failed(let message): EmptyBlock(icon: "exclamationmark.triangle", title: "휴지통 읽기 실패", message: message)
         case .denied:
-            DiskAccessBlock(title: "휴지통을 보려면 권한이 필요해요", note: " 비우기는 이 권한 없이도 할 수 있어요.")
+            DiskAccessBlock(title: "전체 디스크 접근 권한 필요", note: " 목록을 읽지 못해도 비울 수 있습니다.")
         case .ready(let items) where items.isEmpty:
-            EmptyBlock(icon: "trash", title: "휴지통이 비어 있어요", message: "정리한 파일이 여기에 모입니다.", pose: .stretch)
+            EmptyBlock(icon: "trash", title: "휴지통이 비어 있습니다", pose: .stretch)
         case .ready(let items):
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -64,13 +64,13 @@ struct EmptyTrashSheet: View {
     @ObservedObject var model: HouseModel
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageTitle(title: "휴지통을 비울까요?", subtitle: model.trash.summary ?? "안에 든 파일을 확인하지 못한 상태예요.")
+            PageTitle(title: "휴지통을 비울까요?", subtitle: model.trash.summary ?? "휴지통 내용 확인 불가")
             Label("완전히 삭제되어 되돌릴 수 없습니다.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(Ink.clay)
             BackupLine(center: model.care)
-            Text("DachsHouse로 옮긴 것뿐 아니라 휴지통에 있는 모든 파일이 지워집니다. 연결된 외장 디스크와 iCloud Drive의 휴지통도 함께 비워질 수 있어요.")
+            Text("휴지통의 모든 파일을 삭제합니다. 연결된 외장 디스크와 iCloud Drive의 휴지통도 비워질 수 있습니다.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             if model.trash.items.isEmpty {
-                Text("먼저 Finder에서 내용을 확인하는 것이 좋아요.").font(.callout).foregroundStyle(.secondary)
+                Text("삭제 전에 Finder에서 내용을 확인하세요.").font(.callout).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(model.trash.items.prefix(5)) { item in

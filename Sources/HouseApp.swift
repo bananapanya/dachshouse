@@ -30,7 +30,7 @@ struct HouseApp: App {
                     memory.start()
                     network.start()
                     delegate.openPage = { [model, openWindow] page in
-                        model.switchPage(page)
+                        if model.page != page { model.switchPage(page) }
                         openWindow(id: "house")
                         NSApp.activate()
                     }
@@ -40,39 +40,7 @@ struct HouseApp: App {
                 .environment(\.locale, Locale(identifier: "ko_KR"))
         }.defaultSize(width: 1100, height: 700)
         .commands {
-            CommandGroup(replacing: .appInfo) {
-                Button("DachsHouse에 관하여") { showAbout() }
-            }
-            UpdateCommands()
-            CommandGroup(after: .toolbar) {
-                Button("닥스 위젯…") {
-                    delegate.openPage?(.mac)
-                    model.editingWidget = true
-                }.keyboardShortcut("w", modifiers: [.command, .option, .shift])
-                Button("내 Mac") { model.switchPage(.mac) }.keyboardShortcut("0")
-                Button("Mac 관리") { delegate.openPage?(.care) }.keyboardShortcut("m", modifiers: [.command, .shift])
-                Button("메모리") { model.switchPage(.memory) }.keyboardShortcut("9")
-                Button("Mac 진단") { model.switchPage(.diagnosis) }.keyboardShortcut("d", modifiers: [.command, .shift])
-                Button("활동 기록") { model.switchPage(.activity) }.keyboardShortcut("h", modifiers: [.command, .shift])
-                Button("네트워크") { model.switchPage(.network) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("백그라운드") { model.switchPage(.background) }.keyboardShortcut("b", modifiers: [.command, .shift])
-                Button("저장 공간") { model.switchPage(.overview) }.keyboardShortcut("1")
-                Button("설치 앱") { model.switchPage(.apps) }.keyboardShortcut("2")
-                Button("빌드 캐시") { model.switchPage(.dev) }.keyboardShortcut("3")
-                Button("AI 저장 공간") { model.switchPage(.agents) }.keyboardShortcut("4")
-                Button("잔여 파일") { model.switchPage(.remains) }.keyboardShortcut("5")
-                Button("폴더 정리") { model.switchPage(.tidy) }.keyboardShortcut("6")
-                Button("휴지통") { model.switchPage(.trash) }.keyboardShortcut("7")
-                Button("배터리") { model.switchPage(.battery) }.keyboardShortcut("8")
-            }
-            CommandGroup(replacing: .help) {
-                Link("DachsHouse 웹페이지", destination: ProjectLink.website)
-                Link("DachsHouse GitHub", destination: ProjectLink.repository)
-                Link("문제 신고·제안", destination: ProjectLink.issues)
-                Link("이메일 문의", destination: ProjectLink.contact)
-                Divider()
-                Link("DachsHouse 후원하기", destination: ProjectLink.sponsor)
-            }
+            HouseCommands(model: model) { delegate.openPage?($0) }
         }
         Settings {
             HouseSettings(model: model)
@@ -126,23 +94,37 @@ private struct RunnerLabel: View {
 struct HouseSettings: View {
     @ObservedObject var model: HouseModel
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            MenuBarControls(model: model)
-            Divider()
-            Label("마지막 창을 닫을 때", systemImage: "macwindow").font(.headline)
-            Picker("마지막 창을 닫을 때", selection: $model.closePolicy) {
-                ForEach(WindowClosePolicy.allCases, id: \.self) { policy in Text(policy.label).tag(policy) }
-            }.labelsHidden().pickerStyle(.radioGroup)
-            Divider()
-            Text("앱을 종료하면 기록과 알림, 예약한 폴더 자동 분류도 멈춰요. 계속 실행 중일 때는 Dock에서 다시 열거나 ⌘Q로 종료할 수 있어요.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }.padding(22).frame(width: 426, alignment: .leading).background(Ink.paper).tint(Ink.accent)
+        MenuBarControls(model: model, includesGeneral: true)
+            .padding(20).frame(width: 460, alignment: .leading).background(Ink.paper)
+    }
+}
+
+struct GeneralSettings: View {
+    @ObservedObject var model: HouseModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                Picker("화면 모드", selection: $model.appearance) {
+                    ForEach(AppearanceChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
+                }.pickerStyle(.segmented)
+                Toggle("사이드바에 아이콘만 표시", isOn: $model.compactSidebar)
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
+            VStack(alignment: .leading, spacing: 10) {
+                Text("마지막 창을 닫을 때").font(.headline)
+                Picker("마지막 창을 닫을 때", selection: $model.closePolicy) {
+                    ForEach(WindowClosePolicy.allCases, id: \.self) { policy in Text(policy.label).tag(policy) }
+                }.labelsHidden().pickerStyle(.radioGroup)
+                Text("앱을 종료하면 측정, 알림, 자동 분류가 중지됩니다.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
+        }
     }
 }
 
 enum ProjectLink {
     static let website = URL(string: "https://bananapanya.com/apps/dachshouse/")!
     static let repository = URL(string: "https://github.com/bananapanya/dachshouse")!
+    static let guide = URL(string: repository.absoluteString + "#readme")!
     static let issues = repository.appendingPathComponent("issues")
     static let contact = URL(string: "mailto:contact@bananapanya.com?subject=DachsHouse%20%EB%AC%B8%EC%9D%98")!
     static let sponsor = URL(string: "https://github.com/sponsors/splatoon-git")!
@@ -154,7 +136,7 @@ enum ProjectLink {
     center.paragraphSpacing = 6
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                .foregroundColor: NSColor.labelColor, .paragraphStyle: center]
-    let credits = NSMutableAttributedString(string: "Mac의 상태를 살펴보고 메모리, 저장 공간, 배터리를 관리하는 앱\n", attributes: base)
+    let credits = NSMutableAttributedString(string: "Mac 상태 확인 및 파일 정리\n", attributes: base)
     let links = [("웹페이지", ProjectLink.website), ("GitHub", ProjectLink.repository),
                  ("문의", ProjectLink.contact), ("후원하기", ProjectLink.sponsor)]
     for (index, (title, url)) in links.enumerated() {

@@ -165,12 +165,12 @@ struct BatterySequence {
 
     private func notify(_ alert: BatteryAlert, level: Int) {
         let content = UNMutableNotificationContent()
-        content.title = alert == .high ? "배터리가 \(level)%까지 충전됐어요" : "배터리가 \(level)% 남았어요"
+        content.title = alert == .high ? "배터리 \(level)% 충전" : "배터리 \(level)% 남음"
         content.sound = .default
         let request = UNNotificationRequest(identifier: "battery-\(alert)", content: content, trigger: nil)
         Task {
             do { try await UNUserNotificationCenter.current().add(request) }
-            catch { alertError = "알림을 보내지 못했어요. 시스템 설정에서 알림 권한을 확인하세요." }
+            catch { alertError = "알림 전송 실패 · 시스템 설정에서 알림 권한을 확인하세요." }
         }
     }
 
@@ -180,7 +180,7 @@ struct BatterySequence {
         limitError = nil
         Task {
             let verified = await Task.detached(priority: .userInitiated) { await limit.apply(percent) }.value
-            if !verified { limitError = "한도 변경을 확인하지 못했어요. 시스템 설정에서 확인하세요." }
+            if !verified { limitError = "한도 변경 여부를 시스템 설정에서 확인하세요." }
             setting = nil
             refresh()
         }

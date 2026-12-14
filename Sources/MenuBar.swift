@@ -103,19 +103,23 @@ struct MenuBarControls: View {
     @EnvironmentObject private var battery: BatteryMonitor
 
     var initialMetric: MenuMetric = .dashboard
-    private enum Tab { case outputs, pets, styling }
-    @HouseState private var tab = Tab.outputs
+    var includesGeneral = false
+    private enum Tab { case general, outputs, pets, styling }
+    @HouseState private var selection: Tab?
+    private var tab: Tab { selection ?? (includesGeneral ? .general : .outputs) }
     @HouseState private var target: MenuMetric?
     private var metric: MenuMetric { target ?? initialMetric }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("표시 설정", selection: $tab) {
+            Picker("설정", selection: Binding(get: { tab }, set: { selection = $0 })) {
+                if includesGeneral { Text("일반").tag(Tab.general) }
                 Text("메뉴 막대").tag(Tab.outputs)
                 Text("강아지·고양이").tag(Tab.pets)
-                Text("닥스와 헤더").tag(Tab.styling)
+                Text("닥스 꾸미기").tag(Tab.styling)
             }.labelsHidden().pickerStyle(.segmented)
             switch tab {
+            case .general: GeneralSettings(model: model)
             case .outputs: outputs
             case .pets:
                 MenuPetEditor(model: model, metric: Binding(get: { metric }, set: { target = $0 }),
@@ -144,14 +148,13 @@ struct MenuBarControls: View {
             Picker("네트워크", selection: $model.menuOptions.networkValue) {
                 ForEach(NetworkMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.controlSize(.small)
-            Text("미리보기를 누르면 항목마다 강아지나 고양이를 고를 수 있어요. 달리기는 CPU 사용률에 따라 빨라져요.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if model.menuOptions.showsValue(.dashboard) && model.dashboardInserted {
+                Text("통합 아이콘 옆에는 메모리 압력이 표시됩니다.").font(.caption).foregroundStyle(.secondary)
+            }
             if model.menuOptions[.network] == .chart {
-                Text("네트워크 그래프는 최근 12회 중 최고 속도를 기준으로 그려요. 양방향을 고르면 두 속도를 더해요.")
+                Text("그래프 기준은 최근 12회 최고 속도입니다. 양방향은 다운로드와 업로드를 합산합니다.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Text("모두 숨겨도 내 Mac이나 설정(⌘,)에서 다시 켤 수 있어요.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.tint(Ink.accent)
     }
 
@@ -189,13 +192,14 @@ struct MenuBarControls: View {
             } else {
                 Button {
                     target = metric
-                    tab = .pets
+                    selection = .pets
                 } label: {
                     HStack(spacing: 4) { output.label }
                         .font(.callout).lineLimit(1).minimumScaleFactor(0.72)
                         .frame(maxWidth: .infinity, minHeight: 32).contentShape(Rectangle())
                         .opacity(enabled.wrappedValue ? 1 : 0.55)
                 }.buttonStyle(.plain).help(metric.title + " 강아지·고양이 선택")
+                    .accessibilityLabel(metric.title + " 아이콘 꾸미기")
                 Picker(metric.title + " 아이콘", selection: glyph) {
                     ForEach(metric.glyphs, id: \.self) { item in
                         Text(item == .mood && output.pet != nil ? "상태 반응" : item.label).tag(item)
@@ -267,15 +271,7 @@ struct StatusPopup: View {
         }
     }
 
-    private var openLabel: String {
-        switch metric {
-        case .dashboard, .cpu: return "내 Mac 열기"
-        case .network: return "네트워크 열기"
-        case .memory: return "메모리 관리 열기"
-        case .disk: return "저장 공간 열기"
-        case .battery: return "배터리 관리 열기"
-        }
-    }
+    private var openLabel: String { destination.rawValue + " 열기" }
 
     private var cpu: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -302,7 +298,7 @@ struct StatusPopup: View {
             }
             if let disk = model.disk {
                 Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .bold, design: .rounded))
-                Meter(fraction: 1 - Double(disk.free) / Double(disk.total), color: Ink.colors[2])
+                Meter(fraction: Double(disk.free) / Double(disk.total), color: Ink.colors[2])
                 LabeledContent("사용 중", value: DiskMenuValue.used.text(disk))
                 LabeledContent("전체", value: diskText(disk.total))
                 Text(dayTime(disk.date) + " 측정").font(.caption).foregroundStyle(.secondary)

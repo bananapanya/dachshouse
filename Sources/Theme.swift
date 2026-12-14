@@ -56,27 +56,31 @@ extension Color {
 }
 extension View {
     func panelStyle() -> some View {
-        background(RoundedRectangle(cornerRadius: 14).fill(Ink.card))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.09)))
+        background(RoundedRectangle(cornerRadius: 11).fill(Ink.card))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.09)))
     }
 }
 struct ActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .foregroundStyle(primary ? Color.white : Ink.accent)
-            .background(primary ? Ink.walnut : Ink.active, in: RoundedRectangle(cornerRadius: 7))
-            .opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 11).frame(minHeight: 30)
+            .foregroundStyle(primary ? Ink.paper : Ink.accent)
+            .background(primary ? Ink.accent : Ink.active, in: RoundedRectangle(cornerRadius: 7))
+            .opacity(!enabled ? 0.48 : configuration.isPressed ? 0.7 : 1)
     }
 }
 struct PageTitle: View {
     let title: String
-    let subtitle: String
+    var subtitle: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 30, weight: .bold)).tracking(-1.1)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 24, weight: .bold)).accessibilityAddTraits(.isHeader)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }
@@ -132,14 +136,14 @@ struct PoseArt: View {
 struct EmptyBlock: View {
     let icon: String
     let title: String
-    let message: String
+    var message = ""
     var pose: Pose?
     var body: some View {
         VStack(spacing: 9) {
-            if let pose { PoseArt(pose: pose, height: 120).padding(.bottom, 4) }
+            if let pose { PoseArt(pose: pose, height: 80).padding(.bottom, 4) }
             else { Image(systemName: icon).font(.system(size: 24)).foregroundStyle(Ink.accent) }
             Text(title).font(.headline)
-            Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if !message.isEmpty { Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center) }
         }.frame(maxWidth: .infinity).padding(26)
     }
 }

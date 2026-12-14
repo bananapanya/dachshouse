@@ -16,9 +16,9 @@ struct AppResourceSheet: View {
     private var shared: Bool { storage?.shared == true || !otherPaths.isEmpty }
     private var known: MacApp? { model.apps.first { $0.id == focus.path && $0.bundle == focus.bundle } }
     private var processNote: String {
-        if memory.processes == nil { return memory.refreshing ? "프로세스 확인 중…" : "프로세스 목록을 읽지 못했어요." }
-        if matches.count > 1 { return "이 위치의 앱이 여러 개 실행 중이에요. 메모리에서 PID별로 확인하세요." }
-        return focus.instance == nil ? "이 위치에서 실행 중인 앱을 찾지 못했어요." : "선택한 실행을 찾지 못했어요. 재실행했다면 앱을 다시 선택하세요."
+        if memory.processes == nil { return memory.refreshing ? "프로세스 확인 중…" : "프로세스 목록 조회 실패" }
+        if matches.count > 1 { return "같은 앱이 여러 개 실행 중입니다. 메모리에서 PID를 확인하세요." }
+        return focus.instance == nil ? "이 경로에서 실행 중인 앱 없음" : "선택한 프로세스가 종료됐습니다. 앱을 다시 선택하세요."
     }
 
     var body: some View {
@@ -57,7 +57,7 @@ struct AppResourceSheet: View {
                     } else { Spacer() }
                     Text("최근 5분 · 코어 1개 기준").font(.caption).foregroundStyle(.secondary)
                     Button(memory.diagnostics.tracked.contains(group.id) ? "추적 중지" : "메모리 추적") { memory.track(group) }
-                        .help("이 앱을 종료할 때까지 Mac 진단에서 최대 두 시간의 메모리 추이를 봅니다. 창을 가려도 약 1분마다 확인해요.")
+                        .help("앱 종료 전까지 최대 2시간 기록 · 백그라운드에서 약 1분 간격")
                 }
             }
             HStack {
@@ -67,7 +67,7 @@ struct AppResourceSheet: View {
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 202)
                 Spacer()
                 if cacheTab {
-                    Text("확인한 캐시 폴더만 합산해요.")
+                    Text("확인된 캐시 폴더 합계")
                 } else if let group {
                     Text("PID \(String(group.id.pid))  ·  하위 프로세스 \(group.members.count - 1)개 포함")
                 }
@@ -80,10 +80,10 @@ struct AppResourceSheet: View {
                 .padding(14).panelStyle()
             HStack {
                 if shared {
-                    Label("같은 앱의 다른 사본이 있어 캐시를 공유할 수 있어요.", systemImage: "square.on.square")
+                    Label("같은 앱의 다른 사본과 캐시를 공유할 수 있습니다.", systemImage: "square.on.square")
                         .foregroundStyle(Ink.clay)
                 } else {
-                    Text(cacheTab ? "앱 본체 용량에는 캐시와 사용자 데이터가 포함되지 않아요." : "메모리는 하위 프로세스를 합산해요. 상주 메모리에는 공유 영역이 포함될 수 있어요.")
+                    Text(cacheTab ? "앱 본체 용량에서 캐시와 사용자 데이터 제외" : "하위 프로세스 포함 · 상주 메모리는 공유 영역을 포함할 수 있습니다.")
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -124,7 +124,7 @@ struct AppResourceSheet: View {
                 metric("기준 대비 변화", change.map { memoryChangeText($0.bytes) } ?? "—",
                        highlight: (change?.bytes ?? 0) > 0)
             }
-            Text(change.map { dayTime($0.date) + " 기준" } ?? "비교할 측정값이 없어요.")
+            Text(change.map { dayTime($0.date) + " 기준" } ?? "비교 기록 없음")
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(16).panelStyle()
     }
@@ -142,8 +142,8 @@ struct AppResourceSheet: View {
                 metric("앱 본체", storage?.body.text ?? pending)
                 metric(shared ? "공유 캐시" : "캐시", storage?.cacheText ?? pending)
             }
-            Text(storage?.incomplete == true || storage?.body.partial == true ? "일부 경로를 읽지 못했어요." :
-                (storage == nil && !measuring ? "앱 위치 또는 접근 권한을 확인하세요." : "사용자 문서와 설정은 제외해요."))
+            Text(storage?.incomplete == true || storage?.body.partial == true ? "일부 경로 확인 불가" :
+                (storage == nil && !measuring ? "앱 위치 또는 접근 권한을 확인하세요." : "사용자 문서와 설정 제외"))
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(16).panelStyle()
     }
@@ -175,7 +175,7 @@ struct AppResourceSheet: View {
             }
         } else {
             message(measuring ? "캐시 확인 중…" : storage?.incomplete == false ?
-                    "이 앱에 연결할 수 있는 캐시 폴더를 찾지 못했어요." : "캐시 위치를 확인할 수 없어요.")
+                    "확인된 캐시 폴더 없음" : "캐시 위치 확인 불가")
         }
     }
 

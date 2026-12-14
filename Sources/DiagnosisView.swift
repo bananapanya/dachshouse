@@ -10,7 +10,7 @@ struct DiagnosisView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                PageTitle(title: "Mac 진단", subtitle: "느려진 시각의 기록을 보거나 지금부터 30초 동안 측정하세요.")
+                PageTitle(title: Page.diagnosis.rawValue)
                 Spacer()
                 ActivityMonitorButton()
             }
@@ -21,7 +21,7 @@ struct DiagnosisView: View {
                     if let run = log.run {
                         Text("진단 중  ·  \(min(run.seconds, 30)) / 30초").font(.headline.monospacedDigit())
                         Meter(fraction: Double(run.seconds) / 30, color: Ink.accent)
-                        Text("다른 화면을 보셔도 측정은 계속돼요.").font(.caption)
+                        Text("화면을 바꿔도 측정이 계속됩니다.").font(.caption)
                     } else {
                         Text("메모리 압력 " + pressure.label + (log.load.sustained ? "  ·  CPU 부하 지속" : ""))
                             .font(.title3.bold())
@@ -33,7 +33,7 @@ struct DiagnosisView: View {
                 }
                 Spacer()
                 if log.run == nil {
-                    Button { tracking = false; memory.startDiagnosis() } label: { Label("30초 정밀 진단", systemImage: "waveform.path.ecg") }
+                    Button { tracking = false; memory.startDiagnosis() } label: { Label("30초 진단 시작", systemImage: "waveform.path.ecg") }
                         .buttonStyle(ActionStyle(primary: true))
                 } else {
                     Button("진단 중지") { memory.cancelDiagnosis() }.buttonStyle(ActionStyle())
@@ -91,8 +91,8 @@ struct DiagnosisView: View {
                 }
                 if log.events.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("아직 기록된 변화가 없어요", systemImage: "clock").font(.headline)
-                        Text("압력이 높아지면 그 순간의 메모리 상위 앱을 기록해요. 측정 중 CPU 부하가 1분 이상 지속되거나 스왑이 빠르게 늘어도 기록해요.")
+                        Label("진단 기록 없음", systemImage: "clock").font(.headline)
+                        Text("메모리 압력 상승, 1분 이상 지속된 CPU 부하, 스왑 급증을 기록합니다.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).panelStyle()
                 }
@@ -124,7 +124,7 @@ struct DiagnosisView: View {
                 }
             }
         }
-        Text("기록은 이번 실행 중 최근 24시간만 남아요. 30초 진단은 메모리 변화와 앱별 최고 CPU를 보여 줘요. 함께 관찰된 앱이 원인이라고 단정할 수는 없어요.")
+        Text("이번 실행에서 최근 24시간, 최대 32건까지 보관합니다.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -135,7 +135,7 @@ struct DiagnosisView: View {
                 let rows = log.watching + log.rising.filter { !log.tracked.contains($0.id) }
                 if rows.isEmpty {
                     EmptyBlock(icon: "chart.line.uptrend.xyaxis", title: "추적할 앱을 선택하세요",
-                               message: "선택한 앱은 창을 가려도 측정해요. 앱을 다시 실행하면 추적을 새로 시작하세요.")
+                               message: "창을 가려도 측정합니다. 추적 중인 앱을 종료하면 추적도 끝납니다.")
                         .frame(maxWidth: .infinity).padding(24).panelStyle()
                 }
                 ForEach(rows) { trace in
@@ -170,7 +170,7 @@ struct DiagnosisView: View {
                 }
             }
         }
-        Text("선택한 앱은 최대 2시간의 추이를 보관해요. 15분 이상 여러 구간에서 256MB 이상, 처음보다 20% 이상 늘면 표시해요. 지속적인 증가만으로 메모리 누수를 확정할 수 없어요.")
+        Text("최대 2시간 기록 · 약 15분간 3개 구간에서 연속 증가하고 총 256MB 이상, 20% 이상 늘면 표시합니다. 누수 여부는 별도 확인이 필요합니다.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

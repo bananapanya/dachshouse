@@ -24,23 +24,18 @@ struct MacView: View {
             (usage[$0.id] ?? 0) > (usage[$1.id] ?? 0)
         }.prefix(4))
     }
-    private var advice: String {
+    private var warning: String? {
         let thermal = ProcessInfo.processInfo.thermalState
-        if thermal == .serious || thermal == .critical { return "발열이 높아요. 무거운 작업을 잠시 멈춰 보세요." }
-        guard let sample = memory.reading else {
-            return memory.refreshing ? "메모리 상태를 확인하고 있어요." : "메모리를 읽지 못했어요. 새로 고침을 눌러 보세요."
+        if thermal == .serious || thermal == .critical { return "발열 상태 " + thermal.label }
+        if let pressure = memory.reading?.pressure, pressure == .warning || pressure == .critical {
+            return "메모리 압력 " + pressure.label
         }
-        if sample.pressure == .critical || sample.pressure == .warning {
-            return "메모리 압력 \(sample.pressure.label) · 사용량이 큰 앱을 확인하세요."
-        }
-        if DachsMood.lowSpace(model.disk) {
-            return "여유 공간이 5% 미만이에요. 저장 공간을 확인하세요."
-        }
+        if DachsMood.lowSpace(model.disk) { return "여유 공간 5% 미만" }
         if DachsMood.lowBattery(battery.reading), let level = battery.reading?.level {
-            return "배터리가 \(level)% 남았어요. 전원을 연결하세요."
+            return "배터리 \(level)% 남음"
         }
-        if memory.diagnostics.load.sustained { return "CPU 사용률이 1분 이상 높아요. CPU순으로 앱을 확인하세요." }
-        return sample.pressure == .normal ? "메모리 압력이 정상이에요. 지금은 정리할 필요가 없어요." : sample.pressure.advice
+        if memory.diagnostics.load.sustained { return "CPU 사용률 85% 이상 · 1분 이상 지속" }
+        return nil
     }
     private var description: String {
         let version = ProcessInfo.processInfo.operatingSystemVersion
@@ -50,12 +45,10 @@ struct MacView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 17) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    PageTitle(title: "내 Mac", subtitle: advice)
+                    PageTitle(title: Page.mac.rawValue, subtitle: description)
                     Spacer()
-                    Button { model.editingWidget = true } label: { Label("위젯", systemImage: "rectangle.grid.2x2") }
-                        .buttonStyle(ActionStyle())
                     Button { editingMenu.toggle() } label: { Label("메뉴 막대", systemImage: "menubar.rectangle") }
                         .buttonStyle(ActionStyle())
                         .popover(isPresented: $editingMenu) {
@@ -64,48 +57,67 @@ struct MacView: View {
                         }
                     Button { model.switchPage(.diagnosis) } label: { Label("Mac 진단", systemImage: "stethoscope") }
                         .buttonStyle(ActionStyle())
-                    Button {
+                    RefreshButton(busy: memory.refreshing) {
                         model.refreshCapacity()
                         memory.refresh()
                         battery.refresh()
-                    } label: { Label("새로 고침", systemImage: "arrow.clockwise") }
-                        .buttonStyle(ActionStyle()).disabled(memory.refreshing)
+                    }
                 }
-                CPUOverview(model: model, cpu: memory.cpu, measuredAt: memory.cpuDate, description: description)
+                if let warning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline).foregroundStyle(Ink.clay)
+                }
+                CPUOverview(model: model)
                 HStack(spacing: 13) {
                     let sample = memory.reading
                     tile(.memory, value: memoryText(sample?.used), suffix: "사용 중",
                          fraction: sample.map { Double($0.used) / Double($0.total) }, color: Ink.colors[0],
-                         caption: sample.map { "압력 \($0.pressure.label)  ·  \(memoryText($0.available)) 사용 가능" } ?? "측정 대기 중",
+                         caption: sample.map { "압력 \($0.pressure.label)  ·  \(memoryText($0.available)) 사용 가능" } ?? (memory.refreshing ? "측정 중…" : "메모리 확인 불가"),
                          measuredAt: sample?.date)
                     let disk = model.disk
                     tile(.overview, value: disk.map { diskText($0.free) } ?? "—", suffix: "여유",
-                         fraction: disk.map { 1 - Double($0.free) / Double($0.total) }, color: Ink.colors[2],
+                         fraction: disk.map { Double($0.free) / Double($0.total) }, color: Ink.colors[2],
                          caption: disk.map { "전체 \(diskText($0.total))  ·  \(diskText(max(0, $0.total - $0.free))) 사용 중" } ?? "용량 확인 불가",
                          measuredAt: disk?.date)
-                    if let reading = battery.reading {
-                        tile(.battery, value: reading.levelText, suffix: reading.state == .charging ? "충전 중" : "잔량",
+                    if battery.hasBattery && battery.reading == nil {
+                        tile(.battery, value: "—", suffix: "잔량", fraction: nil, color: Ink.colors[1],
+                             caption: battery.refreshing ? "측정 중…" : "배터리 확인 불가")
+                    } else if let reading = battery.reading {
+                        tile(.battery, value: reading.levelText, suffix: "잔량",
                              fraction: reading.level.map { Double($0) / 100 }, color: Ink.colors[1],
                              caption: reading.estimate ?? reading.state.rawValue, measuredAt: reading.date)
                     }
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("사용량이 높은 앱").font(.system(size: 18, weight: .bold))
+                        Text("사용량 상위 앱").font(.system(size: 17, weight: .semibold))
                         Picker("앱 정렬", selection: $byCPU) {
-                            Text("메모리").tag(false)
-                            Text("CPU").tag(true)
+                            Text("메모리순").tag(false)
+                            Text("CPU순").tag(true)
                         }.pickerStyle(.segmented).labelsHidden().frame(width: 146)
                         Spacer()
-                        Button { model.switchPage(.memory) } label: { Label("메모리 관리", systemImage: "arrow.right") }
-                            .buttonStyle(ActionStyle(primary: true))
+                        Button { model.switchPage(.memory) } label: { Label("전체 앱 보기", systemImage: "arrow.right") }
+                            .buttonStyle(.plain).foregroundStyle(Ink.accent).font(.callout.weight(.medium))
                     }
                     VStack(spacing: 0) {
                         let apps = leaders
-                        if byCPU && apps.isEmpty && !memory.groups.isEmpty {
-                            Text("두 번째 측정부터 앱별 CPU 사용률이 표시돼요.").foregroundStyle(.secondary).padding(20)
+                        if !apps.isEmpty {
+                            HStack(spacing: 12) {
+                                Text("앱")
+                                Spacer()
+                                Text("CPU").frame(width: 78, alignment: .trailing)
+                                    .help("코어 1개 기준 100%, 하위 프로세스 포함")
+                                Text("메모리 변화").frame(width: 96, alignment: .trailing)
+                                Text(byCPU ? "CPU 추이" : "상대 사용량").frame(width: 105)
+                                Text("메모리").frame(width: 88, alignment: .trailing)
+                                Color.clear.frame(width: 10, height: 1)
+                            }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 16).frame(height: 29)
+                            Divider()
+                        } else if byCPU && !memory.groups.isEmpty {
+                            Text("앱별 CPU 사용률 측정 중…").foregroundStyle(.secondary).padding(20)
                         } else if memory.groups.isEmpty {
-                            Text(memory.refreshing ? "앱 확인 중…" : "실행 중인 앱의 사용량을 읽을 수 없어요.")
+                            Text(memory.refreshing ? "앱 확인 중…" : "앱 사용량 확인 불가")
                                 .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(20)
                         }
                         ForEach(apps) { group in
@@ -115,24 +127,26 @@ struct MacView: View {
                                     AppLogo(url: group.app.url, size: 26)
                                     Text(group.app.name).font(.headline).lineLimit(1).truncationMode(.middle)
                                     Spacer()
-                                    Text("CPU " + cpuPercent(memory.appCPU.current[group.id]))
-                                        .font(.callout.monospacedDigit()).frame(width: 83, alignment: .trailing)
-                                        .help("코어 한 개가 100%예요. 하위 프로세스 사용량을 포함해요.")
+                                    Text(cpuPercent(memory.appCPU.current[group.id]))
+                                        .font(.callout.monospacedDigit()).frame(width: 78, alignment: .trailing)
+                                        .help("코어 1개 기준 100%, 하위 프로세스 포함")
                                     if let change = memory.baseline?.change(for: group) {
                                         Text(memoryChangeText(change.bytes)).font(.caption.monospacedDigit())
                                             .foregroundStyle(change.bytes > 0 ? Ink.clay : .secondary)
-                                            .frame(width: 88, alignment: .trailing).help(dayTime(change.date) + " 기준")
+                                            .frame(width: 96, alignment: .trailing).help(dayTime(change.date) + " 기준")
+                                    } else {
+                                        Text("—").frame(width: 96, alignment: .trailing)
                                     }
                                     if byCPU {
                                         TrendLine.cpu(memory.appCPU.samples[group.id] ?? [], interval: memory.interval)
                                             .frame(width: 105, height: 23)
                                     } else {
                                         Meter(fraction: Double(group.bytes) / Double(max(memory.groups.first?.bytes ?? 0, 1)), color: Ink.colors[0])
-                                            .frame(width: 105)
+                                            .frame(width: 105).help("메모리를 가장 많이 쓰는 앱과 비교")
                                     }
                                     Text(memoryText(group.bytes)).font(.headline.monospacedDigit()).frame(width: 88, alignment: .trailing)
-                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                                }.padding(.horizontal, 16).padding(.vertical, 9).contentShape(Rectangle())
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary).frame(width: 10)
+                                }.padding(.horizontal, 16).padding(.vertical, 7).contentShape(Rectangle())
                             }.buttonStyle(.plain).help(group.app.name + " 메모리와 디스크 사용량 보기")
                         }
                     }.panelStyle()
@@ -152,7 +166,7 @@ struct MacView: View {
     private func tile(_ page: Page, value: String, suffix: String, fraction: Double?, color: Color,
                       caption: String, measuredAt: Date? = nil) -> some View {
         Button { model.switchPage(page) } label: {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label(page.rawValue, systemImage: page.symbol).font(.headline)
                     Spacer()
@@ -169,7 +183,7 @@ struct MacView: View {
                 Meter(fraction: fraction, color: color)
                 Text(caption).font(.caption).foregroundStyle(.secondary)
             }.lineLimit(1).minimumScaleFactor(0.78).frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16).panelStyle().contentShape(Rectangle())
+                .padding(14).panelStyle().contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 }
@@ -188,25 +202,24 @@ struct Meter: View {
 
 private struct CPUOverview: View {
     @ObservedObject var model: HouseModel
-    let cpu: CPULoad?
-    let measuredAt: Date?
-    let description: String
+    @EnvironmentObject private var memory: MemoryMonitor
+    private var cpu: CPULoad? { memory.cpu }
     private var uptime: String {
         let minutes = Int(ProcessInfo.processInfo.systemUptime / 60)
         if minutes >= 1440 { return "\(minutes / 1440)일 \(minutes % 1440 / 60)시간" }
         return "\(minutes / 60)시간 \(minutes % 60)분"
     }
     var body: some View {
-        HStack(spacing: 22) {
+        HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
                     Label("CPU 사용률", systemImage: "cpu").font(.headline)
                     Spacer()
-                    if let measuredAt {
+                    if let measuredAt = memory.cpuDate {
                         Text(measuredAt.formatted(.dateTime.hour().minute().second())).font(.caption.monospacedDigit())
                     }
                 }
-                Text(cpuPercent(cpu?.busy)).font(.system(size: 42, weight: .semibold, design: .rounded)).tracking(-1)
+                Text(cpuPercent(cpu?.busy)).font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
                 GeometryReader { geo in
                     HStack(spacing: 0) {
                         if let cpu {
@@ -223,17 +236,28 @@ private struct CPUOverview: View {
                     Text("시스템 " + cpuPercent(cpu?.system))
                 }.font(.caption.monospacedDigit())
             }.frame(minWidth: 190, maxWidth: .infinity)
-            VStack(spacing: 4) {
-                DachsHeaderButton(model: model, size: 104)
-                Text(description).font(.caption).lineLimit(1).minimumScaleFactor(0.75).help(description)
+            let recent = memory.cpuHistory.filter { point in
+                (memory.cpuDate ?? Date()).timeIntervalSince(point.date) <= 120
             }
-            VStack(spacing: 14) {
+            if recent.count > 1, let start = recent.first, let end = recent.last {
+                VStack(spacing: 6) {
+                    TrendLine(points: recent, color: Ink.accent, duration: 120, gap: Double(memory.interval) * 2.5)
+                        .frame(height: 65)
+                    HStack {
+                        Text(start.date.formatted(.dateTime.hour().minute().second()))
+                        Spacer()
+                        Text(end.date.formatted(.dateTime.hour().minute().second()))
+                    }.font(.caption.monospacedDigit())
+                }.frame(maxWidth: .infinity)
+            }
+            DachsHeaderButton(model: model, size: 74).frame(width: 122)
+            VStack(spacing: 13) {
                 LabeledContent("논리 코어", value: "\(ProcessInfo.processInfo.processorCount)개")
                 LabeledContent("발열 상태", value: ProcessInfo.processInfo.thermalState.label)
                 LabeledContent("활성 시간", value: uptime).help("시동 후 잠자기를 제외한 시간")
-            }.frame(width: 177).font(.system(size: 13, weight: .medium))
-        }.padding(.horizontal, 22).padding(.vertical, 13).frame(height: 154).foregroundStyle(Ink.heroText)
+            }.frame(width: 154).font(.callout.monospacedDigit())
+        }.padding(.horizontal, 19).padding(.vertical, 12).frame(height: 134).foregroundStyle(Ink.heroText)
             .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 16))
+                        in: RoundedRectangle(cornerRadius: 11))
     }
 }

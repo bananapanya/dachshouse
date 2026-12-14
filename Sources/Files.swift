@@ -43,6 +43,13 @@ struct Usage: Codable, Equatable {
         newest = r.newest
     }
     var text: String { diskText(bytes) + (partial ? "+" : "") }
+
+    static func totalText(_ values: [Usage?]) -> String {
+        let known = values.compactMap { $0 }
+        guard values.isEmpty || !known.isEmpty else { return "—" }
+        let partial = known.count != values.count || known.contains(where: \.partial)
+        return diskText(known.reduce(0) { $0 + $1.bytes }) + (partial ? "+" : "")
+    }
 }
 func physical(_ url: URL) -> Bool {
     let u = url.standardizedFileURL
@@ -213,6 +220,10 @@ struct Rule {
                          size: Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
     }
 }
+extension Array where Element == Candidate {
+    var sizeText: String { Usage.totalText(map(\.size)) }
+}
+
 struct CandidateGroup: Identifiable {
     let id: String
     let items: [Candidate]

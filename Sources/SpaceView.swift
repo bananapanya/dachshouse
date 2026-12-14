@@ -16,7 +16,7 @@ struct SpaceComparisonView: View {
         let available = locations.filter { location in !rows.contains { $0.id == location.id } }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("어디가 커졌을까?", systemImage: "chart.bar.xaxis").font(.system(size: 18, weight: .bold))
+                Label("용량 변화", systemImage: "chart.bar.xaxis").font(.system(size: 18, weight: .bold))
                 Spacer()
                 Picker("비교 시점", selection: $period) {
                     ForEach(SpacePeriod.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -30,7 +30,7 @@ struct SpaceComparisonView: View {
                             Text(dayTime(old.date) + " → " + dayTime(end.date)).font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("해당 시점의 디스크 비교 기록이 없어요.").font(.callout).foregroundStyle(.secondary)
+                        Text("비교할 디스크 기록 없음").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if !available.isEmpty {
@@ -39,7 +39,7 @@ struct SpaceComparisonView: View {
                                 Button(location.name) { model.watchFolder(location.url) }
                             }
                         } label: { Label("추천 폴더 추가", systemImage: "plus") }.fixedSize()
-                            .help("선택한 폴더만 등록하고 바로 측정해요. 설치하지 않은 앱의 폴더는 측정할 수 없어요.")
+                            .help("선택한 폴더를 추가하고 크기 측정")
                     }
                 }.padding(15)
                 ForEach(rows) { row in
@@ -47,7 +47,7 @@ struct SpaceComparisonView: View {
                     comparison(row, location: locations.first { $0.id == row.id })
                 }
             }.panelStyle()
-            Text("폴더는 새로 고침이나 추가 시점에 측정해요. 겹치는 경로와 다른 디스크가 포함될 수 있어 각각 표시해요. ‘급증’은 1GB 이상 또는 100MB 이상이면서 50% 이상 커진 경우예요.")
+            Text("급증 기준은 1GB 이상 증가하거나 100MB 이상이면서 50% 이상 증가한 경우입니다.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }

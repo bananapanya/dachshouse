@@ -49,11 +49,10 @@ struct AppsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                PageTitle(title: "설치 앱", subtitle: "앱 본체와 관련 파일을 함께 확인하고 정리하세요.")
+                PageTitle(title: Page.apps.rawValue)
                 Spacer()
-                Button { model.pickFolder(appRoot: true) } label: { Label("검색 폴더 추가", systemImage: "folder.badge.plus") }
-                    .buttonStyle(ActionStyle())
-                Button { model.discover() } label: { Image(systemName: "arrow.clockwise") }.help("앱 목록 새로 고침")
+                AddFolderButton(title: "검색 폴더 추가", disabled: model.moving) { model.pickFolder(appRoot: true) }
+                RefreshButton(busy: model.inventoryBusy, disabled: model.moving) { model.discover() }
             }.padding(.horizontal, 24).padding(.top, 22)
             Picker("설치 상태", selection: $scope) {
                 ForEach(AppScope.allCases, id: \.self) { s in Text("\(s.rawValue) \(s.members(model).count)").tag(s) }
@@ -75,7 +74,7 @@ struct AppsView: View {
             }.padding(.horizontal, 24)
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
-                    TextField("앱 이름 또는 번들 ID", text: $query).textFieldStyle(.roundedBorder)
+                    ListSearch(placeholder: "앱 이름 또는 번들 ID", text: $query)
                     HStack {
                         Picker("", selection: $status) { ForEach(["전체","실행 중","관리 가능"], id: \.self) { Text($0) } }
                             .labelsHidden().fixedSize()
@@ -121,7 +120,7 @@ struct AppsView: View {
                             }
                         }
                     }
-                    if bulk { BulkAppBar(model: model) }
+                    if bulk { BulkAppBar(model: model, visible: filtered) }
                 }.padding(11).frame(width: listWidth)
                 SplitHandle(width: $listWidth, range: 220...440, standard: 270).zIndex(1)
                 if let app = model.currentApp {
@@ -144,14 +143,14 @@ struct AppsView: View {
                         PlacementInfo(app: app, model: model)
                         if !app.placement.stray && app.placement != .web { SourceInfo(app: app, model: model) }
                         if app.protected {
-                            EmptyBlock(icon: "lock", title: "보호된 앱", message: "시스템 앱, 링크로 설치된 앱, 닥스하우스 본체는 정보만 표시해요.")
+                            EmptyBlock(icon: "lock", title: "보호된 앱", message: "시스템 앱, 링크로 설치한 앱, DachsHouse는 제거할 수 없습니다.")
                             Spacer()
                         } else {
                             if model.isRunning(app) { Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay) }
                             RowsPanel(model: model, mode: .apps)
                         }
                     }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else { EmptyBlock(icon: "app", title: "앱을 선택하세요", message: "검색 폴더를 추가해 다른 위치의 앱도 볼 수 있어요.") }
+                } else { EmptyBlock(icon: "app", title: "앱을 선택하세요", message: "다른 위치의 앱은 검색 폴더를 추가하세요.") }
             }.panelStyle().padding(.horizontal, 24).padding(.bottom, 18)
         }
         .onChange(of: filtered.map(\.id)) { _, ids in
@@ -168,15 +167,23 @@ struct AppsView: View {
 /// Bundles of the checked apps go to the Trash together; their data stays because another copy may use it.
 struct BulkAppBar: View {
     @ObservedObject var model: HouseModel
+    let visible: [MacApp]
     var body: some View {
         let chosen = model.apps.filter { model.checkedApps.contains($0.id) }
         VStack(alignment: .leading, spacing: 6) {
             Divider()
-            Text("\(chosen.count)개 선택 · " + diskText(chosen.reduce(0) { $0 + (model.appSizes[$1.id]?.bytes ?? 0) }))
+            Text("\(chosen.count)개 선택 · " + Usage.totalText(chosen.map { model.appSizes[$0.id] }))
                 .font(.caption.monospacedDigit())
-            Text("앱 본체만 옮겨요. 설정과 데이터는 남습니다.").font(.system(size: 10)).foregroundStyle(.secondary)
-            Button { model.reviewApps() } label: { Label("선택한 앱 정리 검토", systemImage: "trash").frame(maxWidth: .infinity) }
-                .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving).opacity(chosen.isEmpty ? 0.48 : 1)
+            let hidden = model.checkedApps.subtracting(visible.map(\.id)).count
+            if hidden > 0 {
+                HStack {
+                    Text("숨겨진 앱 \(hidden)개 포함").foregroundStyle(Ink.clay)
+                    Button("선택 해제") { model.checkedApps.removeAll() }.controlSize(.small)
+                }.font(.caption)
+            }
+            Text("앱 본체만 이동 · 설정과 데이터 유지").font(.system(size: 10)).foregroundStyle(.secondary)
+            Button { model.reviewApps() } label: { Label("이동할 앱 확인…", systemImage: "trash").frame(maxWidth: .infinity) }
+                .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving)
         }
     }
 }
@@ -215,11 +222,12 @@ struct SplitHandle: View {
 struct CleanupPage: View {
     @ObservedObject var model: HouseModel
     private var permissions: Bool { model.page == .remains && model.remainsTab == .permissions }
-    var subtitle: String {
+    private var initial: Bool { model.page == .dev && model.scannedAt[.dev] == nil && !model.loading }
+    private var subtitle: String? {
         switch model.page {
-        case .dev: return "프로젝트 빌드 결과와 개발 도구 캐시입니다. 다시 빌드하거나 내려받으면 생깁니다."
-        case .agents: return "Claude와 Codex가 보관한 파일입니다."
-        default: return permissions ? "지워진 앱에 허용했던 권한입니다." : "지워진 앱이 남긴 것으로 보이는 파일입니다."
+        case .dev: return initial ? nil : "10MB 이상인 항목"
+        case .agents: return "이 Mac에 저장된 대화 기록, 로그, 캐시"
+        default: return permissions ? "삭제한 앱의 접근 권한" : "삭제한 앱의 파일로 추정되는 항목"
         }
     }
     var body: some View {
@@ -228,30 +236,36 @@ struct CleanupPage: View {
                 PageTitle(title: model.page.rawValue, subtitle: subtitle)
                 Spacer()
                 if model.page == .dev {
-                    Button { model.pickFolder(projectRoot: true) } label: { Label("프로젝트 폴더 추가", systemImage: "folder.badge.plus") }.buttonStyle(ActionStyle())
+                    AddFolderButton(title: "프로젝트 폴더 추가", disabled: model.moving || model.loading) { model.pickFolder(projectRoot: true) }
                 }
                 if !permissions, let date = model.scannedAt[model.page] { Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
-                Button { if permissions { model.refreshPermissions() } else { model.reloadCandidates() } } label: { Label("다시 검사", systemImage: "arrow.clockwise") }
-                    .buttonStyle(ActionStyle()).disabled(permissions ? model.permissionsBusy || model.moving : model.loading)
+                RefreshButton(title: initial ? "검사 시작" : "다시 검사", busy: permissions ? model.permissionsBusy : model.loading,
+                              disabled: model.moving, primary: initial) {
+                    if permissions { model.refreshPermissions() } else { model.reloadCandidates() }
+                }
             }
-            if model.page != .remains {
+            if initial {
+                EmptyBlock(icon: "hammer", title: "빌드 결과, 의존성, 캐시 검사",
+                           message: "프로젝트 폴더에서 10MB 이상인 항목을 찾습니다.", pose: .listen)
+                    .frame(maxHeight: .infinity).panelStyle()
+            } else if model.page != .remains {
                 HStack(spacing: 10) {
                     ForEach(model.page == .dev ? [Kind.build, .deps, .cache] : [.cache, .log, .history], id: \.self) { k in
                         VStack(alignment: .leading, spacing: 8) {
                             Label(k.rawValue, systemImage: k.symbol).font(.caption).foregroundStyle(.secondary)
-                            Text(model.loading ? "…" : model.scannedAt[model.page] == nil ? "–" : diskText(model.candidates.filter { $0.kind == k }.reduce(0) { $0 + $1.size.bytes }))
+                            Text(model.loading ? "…" : model.scannedAt[model.page] == nil ? "–" : model.candidates.filter { $0.kind == k }.sizeText)
                                 .font(.system(size: 22, weight: .semibold, design: .rounded))
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
                     }
                 }
             }
             if model.page == .remains {
-                Picker("남은 것", selection: $model.remainsTab) {
+                Picker("종류", selection: $model.remainsTab) {
                     ForEach(RemainsTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }
             if permissions { PermissionsPanel(model: model).padding(14).panelStyle() }
-            else { RowsPanel(model: model, mode: model.page).padding(14).panelStyle() }
+            else if !initial { RowsPanel(model: model, mode: model.page).padding(14).panelStyle() }
         }.padding(24)
     }
 }
@@ -361,14 +375,14 @@ struct RowsPanel: View {
                         Text("모든 날짜").tag(0); Text("7일 이전").tag(7); Text("14일 이전").tag(14); Text("30일 이전").tag(30); Text("90일 이전").tag(90)
                     }.labelsHidden()
                 }.fixedSize()
-                Text(mode == .dev ? "의존성(node_modules, 가상 환경 등)은 다시 설치해야 프로젝트가 실행됩니다. 최근 24시간 안에 바뀐 프로젝트 폴더는 잠깁니다."
-                    : "기록은 대화 재개에 쓰이는 로컬 원본입니다. 최근 24시간 안에 쓴 기록은 잠깁니다. 클라우드 기록은 남을 수 있어요.")
+                Text(mode == .dev ? "의존성을 지우면 다시 설치해야 합니다. 24시간 이내 변경된 빌드 결과와 의존성은 잠깁니다."
+                    : "기록을 지우면 대화를 이어가지 못할 수 있습니다. 24시간 이내 사용한 기록은 잠깁니다.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if mode == .remains {
-                Text("도우미 프로그램이나 별도 설치 도구가 쓰는 파일일 수 있어요. 경로를 확인하고 선택하세요.")
+                Text("다른 프로그램에서 사용하는 파일일 수 있습니다. 경로를 확인하세요.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if mode != .apps { TextField("이름 또는 경로 검색", text: $search).textFieldStyle(.roundedBorder) }
+            if mode != .apps { ListSearch(placeholder: "이름 또는 경로 검색", text: $search) }
             HStack {
                 Text(mode == .apps ? "\(visible.count)개 항목" : "\(mode == .remains ? "소프트웨어" : "묶음") \(groups.count)개 · 항목 \(visible.count)개").font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
@@ -377,34 +391,32 @@ struct RowsPanel: View {
                     Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
                 }
                 if mode == .dev {
-                    Button("2주 지난 빌드·캐시 선택") {
+                    Button("14일 지난 빌드·캐시 선택") {
                         let cutoff = Date().addingTimeInterval(-14 * 86400)
                         model.checked = Set(visible.filter { ($0.kind == .build || $0.kind == .cache) && $0.date < cutoff && model.eligible($0) }.map(\.id))
-                    }.font(.caption)
+                    }.font(.caption).disabled(visible.isEmpty || model.moving)
                 } else if mode != .remains {
-                    Button("캐시·로그·임시만 선택") {
+                    Button(mode == .agents ? "캐시·로그 선택" : "캐시·로그·임시 파일 선택") {
                         model.checked = Set(visible.filter { $0.kind.disposable && model.eligible($0) }.map(\.id))
-                    }.font(.caption)
+                    }.font(.caption).disabled(!visible.contains { $0.kind.disposable && model.eligible($0) })
                 }
-                Button("표시 항목 선택/해제") { model.toggleSet(visible) }.font(.caption).disabled(visible.isEmpty)
+                let eligible = visible.filter(model.eligible)
+                let allSelected = !eligible.isEmpty && eligible.allSatisfy { model.checked.contains($0.id) }
+                Button(allSelected ? "표시 항목 선택 해제" : "표시 항목 선택") { model.toggleSet(visible) }
+                    .font(.caption).disabled(eligible.isEmpty)
             }
             Divider()
             if model.loading {
                 if mode == .apps { ProgressView("파일 검사 중…").frame(maxWidth: .infinity, maxHeight: .infinity) }
-                else { SniffingProgress(text: mode == .dev ? "프로젝트를 뒤지는 중… 30초쯤 걸려요." : "파일을 찾는 중…") }
-            } else if mode == .dev && model.scannedAt[.dev] == nil {
-                VStack(spacing: 0) {
-                    EmptyBlock(icon: "hammer", title: "아직 검사하지 않았어요", message: "프로젝트 폴더를 모두 읽어서 30초쯤 걸려요. 결과는 앱을 끌 때까지 남아 있습니다.", pose: .listen)
-                    Button("검사 시작") { model.reloadCandidates() }.buttonStyle(ActionStyle(primary: true))
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                else { SniffingProgress(text: mode == .dev ? "프로젝트 검사 중…" : "파일 검색 중…") }
             } else if visible.isEmpty {
                 Group {
                     if mode == .apps {
-                        EmptyBlock(icon: "tray", title: "표시할 항목이 없어요", message: "연결된 파일을 찾지 못했어요.")
+                        EmptyBlock(icon: "tray", title: "관련 파일 없음")
                     } else if model.candidates.isEmpty {
-                        EmptyBlock(icon: "tray", title: "정리할 게 없어요", message: "찾은 항목이 없습니다.", pose: .stretch)
+                        EmptyBlock(icon: "tray", title: "정리할 항목 없음", pose: .stretch)
                     } else {
-                        EmptyBlock(icon: "tray", title: "맞는 항목이 없어요", message: "필터 또는 검색어를 확인하세요.", pose: .listen)
+                        EmptyBlock(icon: "tray", title: "검색 결과 없음", message: "필터나 검색어를 변경하세요.", pose: .listen)
                     }
                 }.frame(maxHeight: .infinity)
             } else {
@@ -432,13 +444,17 @@ struct RowsPanel: View {
             Divider()
             HStack {
                 let selected = model.selected
-                Text("\(selected.count)개 선택 · " + diskText(selected.reduce(0) { $0 + $1.size.bytes }))
+                Text("\(selected.count)개 선택 · " + selected.sizeText)
                     .font(.caption.monospacedDigit())
+                let hidden = model.checked.subtracting(visible.map(\.id)).count
+                if hidden > 0 {
+                    Text("숨겨진 항목 \(hidden)개 포함").font(.caption).foregroundStyle(Ink.clay)
+                    Button("선택 해제") { model.checked.removeAll() }.controlSize(.small)
+                }
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
-                Button { model.review = Review(items: selected) } label: { Label("정리 검토", systemImage: "trash") }
+                Button { model.review = Review(items: selected) } label: { Label("이동할 항목 확인…", systemImage: "trash") }
                     .buttonStyle(ActionStyle(primary: true)).disabled(selected.isEmpty || model.moving)
-                    .opacity(selected.isEmpty ? 0.48 : 1)
             }
         }
     }
@@ -450,13 +466,13 @@ struct ReviewSheet: View {
     @HouseState private var clearPermissions = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageTitle(title: "휴지통으로 이동", subtitle: "선택한 \(review.items.count)개 항목 · " + diskText(review.items.reduce(0) { $0 + $1.size.bytes }))
+            PageTitle(title: "휴지통으로 이동", subtitle: "선택한 \(review.items.count)개 항목 · " + review.items.sizeText)
             if review.items.contains(where: { [.history, .data, .prefs].contains($0.kind) }) {
-                Label("설정, 사용자 데이터 또는 기록이 포함되어 있어요. 이동 후 작업을 이어가지 못할 수 있습니다.", systemImage: "exclamationmark.circle")
+                Label("설정, 데이터 또는 기록이 포함됩니다. 이동하면 작업을 이어가지 못할 수 있습니다.", systemImage: "exclamationmark.circle")
                     .foregroundStyle(Ink.clay).font(.callout)
             }
             List(CandidateGroup.make(review.items)) { group in
-                Section(group.id + "  ·  \(group.items.count)개  ·  " + diskText(group.bytes)) {
+                Section(group.id + "  ·  \(group.items.count)개  ·  " + group.items.sizeText) {
                     ForEach(group.items) { c in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(c.kind.rawValue + "  ·  " + c.title).font(.headline)
@@ -469,7 +485,7 @@ struct ReviewSheet: View {
                 PermissionToggle(app: app, on: $clearPermissions)
             }
             BackupLine(center: model.care)
-            Text("공간은 휴지통을 비우면 반환됩니다.").foregroundStyle(.secondary).font(.caption)
+            Text("공간을 확보하려면 휴지통을 비우세요.").foregroundStyle(.secondary).font(.caption)
             HStack { Spacer(); Button("취소") { model.review = nil }.keyboardShortcut(.cancelAction)
                 Button("휴지통으로 이동") { model.submit(review.items, clearPermissions: clearPermissions) }.buttonStyle(ActionStyle(primary: true)) }
         }.padding(22).frame(width: 600, height: 440)

@@ -4,8 +4,8 @@ import ServiceManagement
 import UserNotifications
 
 enum CareSection: String, CaseIterable {
-    case week = "주간 리포트", backup = "백업과 복원", storage = "공간 경고", drives = "디스크 상태"
-    case updates = "업데이트", startup = "시작 부하", network = "연결 품질", developer = "개발 환경"
+    case week = "주간 요약", backup = "백업과 복원", storage = "여유 공간 알림", drives = "디스크 상태"
+    case updates = "업데이트", startup = "시작 시 사용량", network = "연결 품질", developer = "개발 환경"
 
     var icon: String {
         switch self {
@@ -147,7 +147,7 @@ enum CareSection: String, CaseIterable {
         Task {
             if startBackup {
                 let ok = await Task.detached { CareProbe.run("/usr/bin/tmutil", ["startbackup"]) != nil }.value
-                backupMessage = ok ? "백업 시작을 요청했어요. 완료 여부는 다시 확인하세요." : "시작 요청을 확인하지 못했어요. Time Machine 설정을 확인하세요."
+                backupMessage = ok ? "백업 시작 요청 완료 · 완료 여부는 ‘백업 확인’에서 확인하세요." : "백업 시작 여부 불명 · Time Machine 설정을 확인하세요."
             }
             backup = await Task.detached { BackupStatus.read() }.value
             busy.remove(.backup)
@@ -162,7 +162,7 @@ enum CareSection: String, CaseIterable {
             let found = await Task.detached { DriveStatus.list() }.value
             guard driveLog.update(found, ifUnchangedSince: revision) else {
                 drives = nil
-                errors[.drives] = "확인 중 연결된 디스크가 바뀌었어요. 다시 확인하세요."
+                errors[.drives] = "디스크 연결이 변경됐습니다. 다시 확인하세요."
                 return
             }
             drives = found
@@ -200,7 +200,7 @@ enum CareSection: String, CaseIterable {
             quality = await Task.detached {
                 CareProbe.run("/usr/bin/networkQuality", ["-c"], timeout: 60).flatMap(LinkQuality.parse)
             }.value
-            if quality == nil { errors[.network] = "측정 결과를 확인하지 못했어요. 연결 상태를 확인하고 다시 시도하세요." }
+            if quality == nil { errors[.network] = "측정 실패 · 연결 상태를 확인하세요." }
             busy.remove(.network)
         }
     }
@@ -230,7 +230,7 @@ enum CareSection: String, CaseIterable {
             do {
                 if value { try SMAppService.mainApp.register() }
                 else { try await SMAppService.mainApp.unregister() }
-            } catch { errors[.startup] = "로그인 설정 변경을 확인하지 못했어요. 응용 프로그램 폴더와 시스템 설정을 확인하세요." }
+            } catch { errors[.startup] = "설정 변경 확인 불가 · 앱 설치 위치와 로그인 항목 설정을 확인하세요." }
             readLogin()
             busy.remove(.startup)
         }

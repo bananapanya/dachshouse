@@ -29,7 +29,7 @@ enum DachsMood: CaseIterable {
 
     var title: String {
         switch self {
-        case .calm: return "편안해요"
+        case .calm: return "압력 정상"
         case .pressure: return "메모리 압력 높음"
         case .busy: return "CPU 부하 지속"
         case .space: return "여유 공간 부족"
@@ -313,7 +313,7 @@ struct WidgetPreset: Identifiable {
         .init(id: "배터리 잔량", layout: .instruments, content: .battery, skin: .grove),
         .init(id: "전송 속도", layout: .instruments, content: .network, skin: .blueprint),
         .init(id: "Mac 진단", layout: .vitals, content: .summary, skin: .graphite),
-        .init(id: "주간 리포트", layout: .week, content: .summary, skin: .porcelain),
+        .init(id: "주간 요약", layout: .week, content: .summary, skin: .porcelain),
         .init(id: "벚꽃 시계", layout: .clock, content: .summary, skin: .bloom),
         .init(id: "달리는 닥스", layout: .track, content: .cpu, skin: .coast)
     ]

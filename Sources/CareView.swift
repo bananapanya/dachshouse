@@ -7,7 +7,7 @@ struct CareView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageTitle(title: "Mac 관리", subtitle: "한 주의 변화를 살펴보고 필요한 항목만 점검하세요.")
+            PageTitle(title: Page.care.rawValue)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
                 ForEach(CareSection.allCases, id: \.self) { item in
                     let active = item == center.section
@@ -107,7 +107,7 @@ private struct CareWeekView: View {
                     }.monospacedDigit()
                 }
             }
-            CareHint("실행 중 관찰한 값이에요. 배터리는 잠자기와 전원 연결을 제외하고 하루 30분 이상 측정한 경우, 여유 공간은 그날 첫 측정과 마지막 측정을 비교해요. 기록이 부족하면 —로 표시해요.")
+            CareHint("배터리는 하루 30분 이상 사용한 구간 기준입니다. 여유 공간은 하루 첫 측정과 마지막 측정을 비교합니다. —는 기록 부족입니다.")
         }
     }
 }
@@ -121,7 +121,7 @@ struct BackupLine: View {
             Spacer()
             Button(center.busy.contains(.backup) ? "확인 중…" : "백업 확인") { center.checkBackup() }
                 .controlSize(.small).disabled(center.busy.contains(.backup))
-        }.font(.caption).help("Time Machine에서 확인한 최근 완료 시각이에요. 선택한 파일이 백업됐다는 뜻은 아니에요.")
+        }.font(.caption).help("최근 백업 완료 시각입니다. 개별 파일의 포함 여부는 Time Machine에서 확인하세요.")
     }
 }
 
@@ -138,10 +138,10 @@ private struct BackupPanel: View {
                         LabeledContent(target.name, value: target.mounted ? "연결됨" : "마운트 미확인")
                     }
                 }
-                CareHint(dayTime(status.date) + " 확인 · 권한 또는 연결 상태에 따라 완료 시각이 보이지 않을 수 있어요.")
+                CareHint(dayTime(status.date) + " 확인 · 권한이나 연결 상태에 따라 완료 시각이 표시되지 않을 수 있습니다.")
             }
             if let message = center.backupMessage { Text(message).foregroundStyle(Ink.clay) }
-            CareHint("최근에 백업했어도 개별 파일이 포함됐는지는 복원 화면에서 확인하세요. 백업을 시작하면 저장 장치와 네트워크를 사용할 수 있어요.")
+            CareHint("개별 파일의 백업 여부는 복원 화면에서 확인하세요.")
             HStack {
                 Button("지금 백업…") { confirm = true }.buttonStyle(ActionStyle())
                     .disabled(center.busy.contains(.backup) || center.backup?.destinations?.isEmpty != false)
@@ -152,7 +152,7 @@ private struct BackupPanel: View {
         }.alert("Time Machine 백업을 시작할까요?", isPresented: $confirm) {
             Button("취소", role: .cancel) {}
             Button("백업 요청") { center.checkBackup(startBackup: true) }
-        } message: { Text("macOS에 설정된 대상에 백업을 요청해요. 완료 여부는 백업 확인으로 다시 살펴보세요.") }
+        } message: { Text("설정된 백업 디스크와 네트워크를 사용할 수 있습니다. 완료 여부는 ‘백업 확인’에서 확인하세요.") }
     }
 }
 
@@ -176,15 +176,15 @@ private struct WarningPanel: View {
                 Text(diskText(point.free) + " 남음  ·  " + dayTime(point.date)).font(.headline)
                 Meter(fraction: Double(point.free) / Double(point.total), color: Ink.accent)
                 if Double(point.free) / Double(point.total) <= Double(target) / 100 {
-                    Text("여유 공간이 이미 \(target)% 이하예요.").foregroundStyle(Ink.clay)
+                    Text("여유 공간 \(target)% 이하").foregroundStyle(Ink.clay)
                 } else if let forecast = SpaceForecast(history: model.history.points, latest: point, threshold: target, now: Date()) {
                     Text("하루 약 \(diskText(forecast.dailyLoss)) 감소  ·  \(target)%까지 약 \(forecast.days)일").font(.headline)
-                    CareHint(dayTime(forecast.start) + "부터 측정한 추세가 이어질 경우의 예상이에요.")
+                    CareHint(dayTime(forecast.start) + " 이후 감소 추세 기준")
                 } else {
-                    CareHint("최근 7일 중 최소 3일에 걸쳐 여유 공간이 꾸준히 줄면 \(target)%에 도달할 시점을 예상해요.")
+                    CareHint("도달일 예측에는 최근 7일 중 72시간 이상 이어진 감소 추세가 필요합니다.")
                 }
-            } else { CareHint("디스크 용량을 확인할 수 없어요.") }
-            CareHint("앱 실행 중 용량을 확인할 때 알려 드려요. 기준보다 2%p 이상 회복되면 다시 알릴 수 있어요. 폴더는 자동으로 검사하지 않아요.")
+            } else { CareHint("디스크 용량 확인 불가") }
+            CareHint("앱 실행 중에만 알립니다. 기준보다 2%p 이상 회복되면 다음 알림이 활성화됩니다.")
         }
         SpaceComparisonView(model: model)
         HStack {
@@ -199,7 +199,7 @@ private struct DrivePanel: View {
     var body: some View {
         CareCard {
             CareAction(title: "내장·외장 볼륨", button: "디스크 확인", busy: center.busy.contains(.drives), action: center.checkDrives)
-            CareHint("시동 볼륨과 Finder에 보이는 로컬 볼륨을 확인해요. 여유 공간 변화는 같은 볼륨의 직전 조회와 비교해요. 공간을 공유하는 볼륨은 합산하지 마세요.")
+            CareHint("같은 볼륨의 직전 측정과 비교합니다. 공간을 공유하는 볼륨의 용량은 합산하지 마세요.")
             ForEach(center.drives ?? []) { drive in
                 Divider()
                 HStack {
@@ -224,7 +224,7 @@ private struct DrivePanel: View {
         }
         CareCard {
             Text("이번 실행 중 연결 기록").font(.headline)
-            if center.driveLog.changes.isEmpty { CareHint("볼륨이 연결되거나 해제되면 여기에 표시해요.") }
+            if center.driveLog.changes.isEmpty { CareHint("연결 및 해제 기록 없음") }
             ForEach(center.driveLog.changes) { change in
                 LabeledContent(change.name, value: dayTime(change.date) + (change.mounted ? "  연결" : "  해제"))
             }
