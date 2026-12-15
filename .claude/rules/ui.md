@@ -20,7 +20,13 @@ paths:
 | --- | --- |
 | `Ink.accent` / `Ink.clay` | 강조 / 주의·증가 |
 | `Ink.paper` / `Ink.card` / `Ink.active` | 바탕 / 카드 / 버튼·선택 배경 |
-| `.panelStyle()` | 카드 |
+| `.panelStyle()` | 카드 테두리와 바탕. 목록처럼 안쪽 여백을 직접 정할 때 |
+| `.cardStyle()` | 여백 16의 카드. 일반 카드는 이것만 쓴다 |
+| `.heroStyle(height:)` | 상태 화면 맨 위의 따뜻한 요약 띠 |
+| `SectionTitle` · `MeasuredLabel` · `BigValue` | 목록 위 제목, 측정 시각(새로 고침 옆), 큰 숫자와 단위 |
+| `TrendLine` · `Sparkline` · `ChangeBadge` | 시계열, 요약 카드의 작은 그래프, 증감 |
+| `MenuItemCard(metric:)` | 상태 화면의 메뉴 막대 설정. 화면마다 따로 만들지 않는다 |
+| `Ink.cpu` · `.memory` · `.disk` · `.battery` · `.download` · `.upload` | 측정값별 색. 카드·요약·팝업·그래프가 같은 색을 쓴다 |
 | `ActionStyle(primary:)` | 버튼. 주 동작만 `primary` |
 | `PageTitle` | 화면 제목과 한 줄 설명 |
 | `EmptyBlock(pose:)` | 빈 화면 |

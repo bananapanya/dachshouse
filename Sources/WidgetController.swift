@@ -111,13 +111,18 @@ private struct WidgetSurface: View {
             }.removeDuplicates().sink { active in
                 DachsStride.shared.display(statusKey, visible: active)
             }.store(in: &observers)
+        // The mood icon and values gathered into the integrated item need the same readings as their own items.
         model.$menuOptions.combineLatest(model.$showDashboard)
-            .map { $1 && $0[.dashboard] == .mood }.removeDuplicates().receive(on: RunLoop.main)
-            .sink { [weak self] value in
+            .map { options, shown -> [Bool] in
+                let parts = shown ? options.parts : []
+                return [shown && options[.dashboard] == .mood, !parts.isEmpty, parts.contains(.network)]
+            }.removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] flags in
                 guard let self else { return }
-                status = value
-                memory.statusSampling = value
-                model.statusDiskVisible = value || !visible.isEmpty
+                status = flags[0] || flags[1]
+                memory.statusSampling = status
+                model.statusDiskVisible = status || !visible.isEmpty
+                network.display(.status, visible: flags[2])
             }.store(in: &observers)
         model.$widgetBoard.map(\.items).removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.sync(model, memory, battery, network, open: open) }.store(in: &observers)

@@ -66,7 +66,7 @@ struct HouseApp: App {
                 .preferredColorScheme(model.appearance.scheme)
         } label: {
             let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
-            if inserted.wrappedValue && model.menuOptions[metric].runs {
+            if inserted.wrappedValue && model.menuOptions[metric].runs && (metric != .dashboard || model.menuOptions.parts.isEmpty) {
                 RunnerLabel(metric: metric, age: model.menuOptions.age, color: model.menuOptions[metric] == .sprint,
                             value: output.text, pet: output.pet)
             } else {

@@ -39,9 +39,10 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `MemoryProcesses.swift` | 현재 사용자 프로세스의 메모리·CPU 측정, 앱별 하위 프로세스 집계, 종료 직전 동일 인스턴스 확인 |
 | `MacView.swift` · `MemoryView.swift` · `MemoryList.swift` · `MemoryTrend.swift` | 내 Mac, 메모리 관리, 메뉴 막대, 앱 종료 확인, 추이와 CSV 저장 |
 | `AppResources.swift` · `AppResourceSheet.swift` | 선택한 실행과 설치 경로 대조, 앱 본체·캐시 읽기, 공통 앱 상세 |
-| `MenuOptions.swift` · `MenuBar.swift` | 메뉴 막대 여섯 항목의 값·아이콘·그래프, 팝업과 표시 설정 |
+| `MenuOptions.swift` · `MenuBar.swift` · `MenuArt.swift` | 메뉴 막대 여섯 항목의 값·아이콘·그래프, 통합 항목에 모은 값(`parts`), 화면별 메뉴 막대 카드(`MenuItemCard`), 게이지·링·여러 값 이미지 |
 | `Activity.swift` · `ActivityView.swift` | 시스템 변화와 정리·잠자기·발열 기록, 통합 메뉴용 최근 한 건과 화면별 기간·종류 필터 |
-| `Network.swift` · `NetworkView.swift` | 인터페이스별 전송량 차이, 다운로드·업로드 추이와 팝업, 공통 그래프 |
+| `Network.swift` · `NetworkView.swift` | 인터페이스별 전송량 차이, 다운로드·업로드 추이와 팝업 |
+| `Charts.swift` | 공통 시계열(`TrendLine`), 요약 카드의 작은 그래프(`Sparkline`), 증감 표시 |
 | `CareCenter.swift` · `CareMetrics.swift` · `CareProbes.swift` · `UpdateCheck.swift` | 주간 집계와 여유 공간 경고, 선택한 진단 명령 및 설치 출처별 버전 확인 |
 | `CareView.swift` · `CareToolsView.swift` | Mac 관리의 여덟 화면과 정리 확인창에서 함께 사용하는 백업 상태 |
 | `Background.swift` · `BackgroundView.swift` | 현재 계정의 로그인 항목과 사용자 에이전트, 앱과 도우미, 잠자기 방지 요청 |
@@ -77,7 +78,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 
 ## 저장하는 값
 
-- 메뉴 표시 여부는 `dashboardMenu`, `cpuMenu`, `memoryMenu`, `diskMenu`, `batteryMenu`, `networkMenu`로 나누고, 모양은 `menuOptions`에 저장한다. 기존 `batteryPercent`와 `memoryMenuValue`는 그대로 쓴다.
+- 메뉴 표시 여부는 `dashboardMenu`, `cpuMenu`, `memoryMenu`, `diskMenu`, `batteryMenu`, `networkMenu`로 나누고, 모양은 `menuOptions`에 저장한다. 기존 `batteryPercent`와 `memoryMenuValue`는 그대로 쓴다. 통합 항목에 모은 값은 `menuOptions`의 `parts`(쉼표로 나눈 항목)와 `partStyle`이다. 모은 값이 있으면 통합 항목이 그 항목의 측정 주기를 따로 요청한다(`statusSampling`, 네트워크 `.status`).
 - 메모리 설정과 최근 24시간의 시스템 수치, 사용자가 보호한 앱 이름과 번들 ID는 UserDefaults에 둔다. 개별 프로세스 측정값과 비교 기준은 저장하지 않는다.
 - `widgetBoard`는 위젯별 고유 ID와 설정, 편집 중인 ID를 저장한다. 이전 `widgetOptions`는 첫 위젯으로 복원하고 창 위치 저장 이름 `DachsWidget`도 유지한다. 레이아웃이 없던 설정은 풍경, 새 사용자는 포슬린 대시보드에서 시작한다. 각 위젯의 위치는 NSWindow가 별도로 기억한다.
 - `memoryDay`의 CPU 사용률은 이미 측정한 순간에만 채운다. 지표마다 서로 다른 5분 구간이 6개 이상 있어야 평소와 비교한다. CPU는 90초 안의 최근 세 값이 모두 90백분위수와 중앙값보다 20%p 높은 값을 넘을 때, 메모리는 90백분위수를 넘고 중앙값 대비 증가분이 전체 용량의 10% 이상일 때 강조한다. 이 비교는 위젯에서만 쓰고 알림을 보내지 않는다.
@@ -96,9 +97,10 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - **자동으로 파일을 훑지 않는다.** 여유 공간은 1시간마다, 내장 배터리는 전원 상태가 바뀔 때와 5분마다 확인한다. 배포본의 업데이트 확인은 실행할 때와 하루에 한 번 피드만 읽는다. 파일 검사 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 `tick()` 호출 시 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다. 내 Mac에 복귀했을 때 5분 이상 지난 용량은 `refreshCapacityIfStale()`로 갱신한다. 이때 자동 분류를 실행하지 않는다.
 - 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 시작 부하 측정(60초 동안 약 5초마다), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.
 - 기본 메모리 측정은 300초마다, CPU·메모리 메뉴와 상태 닥스는 15초마다, 아이콘 없이 알림만 켜면 30초마다 실행한다. 주간 외의 위젯이나 위젯 편집의 미리보기(`widgetPreview`)가 보이면 약 5초마다 시스템 CPU와 메모리를 확인한다. 위젯이나 상태 닥스만으로는 주기적인 프로세스 조회를 시작하거나 앱별 조회 주기를 단축하지 않는다.
-- 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
+- 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 통합 항목에 모은 네트워크 값, 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
+- `sfltool dumpbtm`은 실행할 때마다 관리자 암호를 묻는다. 사용자가 **등록 항목 읽기**를 누를 때만 실행하고(`refreshLogin(readRegistered:)`), 그 결과를 앱이 켜져 있는 동안 재사용한다. 탭 열기·새로 고침·시작 부하 측정은 사용자 에이전트만 다시 읽는다.
 - 저장 공간 메뉴나 상태 닥스를 켜거나 위젯이 보이면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
-- 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
+- 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 응용 프로그램 상세의 종료 버튼(`AppQuitButton`)도 같다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 배포본은 유니버설이지만 `LSRequiresNativeExecution`으로 Rosetta 실행을 막는다. Rosetta에서는 `vm_page_size`와 `mach_absolute_time` 단위가 달라 메모리와 앱별 CPU가 틀린다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.

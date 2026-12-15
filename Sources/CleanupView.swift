@@ -146,7 +146,13 @@ struct AppsView: View {
                             EmptyBlock(icon: "lock", title: "보호된 앱", message: "시스템 앱, 링크로 설치한 앱, DachsHouse는 제거할 수 없습니다.")
                             Spacer()
                         } else {
-                            if model.isRunning(app) { Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay) }
+                            if model.isRunning(app) {
+                                HStack {
+                                    Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay)
+                                    Spacer()
+                                    AppQuitButton(app: app)
+                                }
+                            }
                             RowsPanel(model: model, mode: .apps)
                         }
                     }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

@@ -240,7 +240,7 @@ struct ProcessTable: View {
     }
 }
 
-private struct MemoryQuitSheet: View {
+struct MemoryQuitSheet: View {
     let plan: MemoryReview
     let confirm: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -274,5 +274,38 @@ private struct MemoryQuitSheet: View {
                 Button(plan.force ? "강제 종료" : "앱 \(plan.groups.count)개 종료", role: .destructive) { confirm() }
             }
         }.padding(22).frame(width: 475)
+    }
+}
+
+/// Quits the selected installed copy through the same review as the memory list.
+struct AppQuitButton: View {
+    let app: MacApp
+    @EnvironmentObject private var memory: MemoryMonitor
+    @HouseState private var waiting = false
+    @HouseState private var review: MemoryReview?
+    private var matches: [MemoryGroup] {
+        memory.groups.filter { AppFocus(app).matches($0) && $0.canQuit(protected: memory.protected) }
+    }
+    var body: some View {
+        Button(waiting ? "실행 확인 중…" : "앱 종료…") {
+            if matches.isEmpty {
+                waiting = true
+                memory.refresh()
+            } else { review = MemoryReview(groups: matches, force: false) }
+        }.buttonStyle(ActionStyle()).controlSize(.small).disabled(waiting || memory.quitting)
+            .help("PID와 시작 시각을 다시 확인한 뒤 종료를 요청합니다")
+            .onChange(of: memory.refreshing) { _, busy in
+                guard waiting, !busy else { return }
+                waiting = false
+                if !matches.isEmpty { review = MemoryReview(groups: matches, force: false) }
+                else { memory.result = Notice(title: "종료할 수 없음", detail: app.name + "은(는) 종료 보호 중이거나 이 위치에서 실행 중이 아닙니다.") }
+            }
+            .sheet(item: $review) { plan in
+                MemoryQuitSheet(plan: plan) {
+                    review = nil
+                    memory.quit(plan)
+                }
+            }
+            .sheet(item: $memory.result) { note in NoticeSheet(note: note) { memory.result = nil } }
     }
 }

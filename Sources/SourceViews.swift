@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreServices
 
 struct HouseArt: View {
     private static let art: NSImage? = {
@@ -52,6 +53,10 @@ struct SourceInfo: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.source.channel.rawValue + "  ·  " + (app.protected ? "조회 전용" : app.source.action)).font(.subheadline.bold())
                 Text(app.source.evidence).font(.caption).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                if app.source.channel == .store && !app.protected {
+                    Text("App Store에는 Mac 앱 삭제 기능이 없어 휴지통으로 옮깁니다. 앱을 지워도 구독은 해지되지 않습니다.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if app.source.manual {
                     Text("제작사의 제거 도구에서 서비스와 드라이버를 함께 정리하세요.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -63,6 +68,13 @@ struct SourceInfo: View {
                     .disabled(model.moving || model.running.contains(app.bundleKey))
             } else if app.source.manual && !app.protected {
                 Button("앱 위치 보기") { reveal(app.url) }.buttonStyle(ActionStyle())
+            } else if app.source.channel == .store {
+                if let page = StoreLink.page(for: app.url) {
+                    Button { NSWorkspace.shared.open(page) } label: { Label("App Store", systemImage: "arrow.up.right") }
+                        .buttonStyle(ActionStyle()).help("App Store에서 이 앱 페이지 열기")
+                }
+                Button { NSWorkspace.shared.open(StoreLink.subscriptions) } label: { Label("구독 관리", systemImage: "arrow.up.right") }
+                    .buttonStyle(ActionStyle()).help("앱을 지워도 구독은 해지되지 않습니다")
             }
         }.padding(10).background(Ink.active.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
     }
@@ -83,17 +95,22 @@ struct PlacementInfo: View {
             }
             if !copies.isEmpty {
                 Text("같은 앱 \(copies.count + 1)개").font(.caption.bold()).foregroundStyle(Ink.clay)
-                ForEach([app] + copies) { copy in
-                    Button { model.selectApp(copy.id) } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: copy.placement.icon).frame(width: 14)
-                            Text(copy.placement.rawValue + " v" + copy.version).fixedSize()
-                            Text(shortPath(copy.url)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                            Spacer(minLength: 2)
-                            if copy.id == opens { Text("macOS가 여는 앱").bold().fixedSize() }
-                        }.font(.system(size: 11)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).help(copy.id)
-                }
+                // Many build copies must not push the cleanup list out of the window.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach([app] + copies) { copy in
+                            Button { model.selectApp(copy.id) } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: copy.placement.icon).frame(width: 14)
+                                    Text(copy.placement.rawValue + " v" + copy.version).fixedSize()
+                                    Text(shortPath(copy.url)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                                    Spacer(minLength: 2)
+                                    if copy.id == opens { Text("macOS가 여는 앱").bold().fixedSize() }
+                                }.font(.system(size: 11)).contentShape(Rectangle())
+                            }.buttonStyle(.plain).help(copy.id)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(height: min(CGFloat(copies.count + 1), 5) * 20)
                 Text(app.placement.stray ? "사본만 제거 · 설정과 데이터 유지" : copies.contains { !$0.placement.stray } ? "여러 사본이 설정과 데이터를 공유합니다. 한쪽을 먼저 제거하세요." : "설정과 데이터를 함께 지우면 사본에서도 초기화됩니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -141,5 +158,16 @@ struct CaskSheet: View {
                         .buttonStyle(ActionStyle(primary: true)) }
             }.padding(24).frame(width: 620, height: 500)
         }
+    }
+}
+
+enum StoreLink {
+    static let subscriptions = URL(string: "macappstores://apps.apple.com/account/subscriptions")!
+    // Spotlight keeps the store item ID of App Store installs; reading one attribute does not scan files.
+    static func page(for app: URL) -> URL? {
+        guard let item = MDItemCreateWithURL(nil, app as CFURL),
+              let id = MDItemCopyAttribute(item, "kMDItemAppStoreAdamID" as CFString) as? NSNumber,
+              id.int64Value > 0 else { return nil }
+        return URL(string: "macappstores://apps.apple.com/app/id\(id.int64Value)")
     }
 }

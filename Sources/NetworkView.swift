@@ -1,38 +1,5 @@
 import SwiftUI
 
-struct TrendLine: View {
-    let points: [(Date, Double)]
-    let color: Color
-    let duration: Double
-    let gap: Double
-    var floor: Double = 1
-    var breaks = Set<Date>()
-
-    static func cpu(_ samples: [AppCPU.Point], interval: Int) -> Self {
-        Self(points: samples.map { ($0.date, $0.fraction) }, color: Ink.colors[2], duration: 300,
-             gap: Double(interval) * 2.5, breaks: Set(samples.filter(\.startsSegment).map(\.date)))
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            guard let end = points.last?.0 else { return }
-            let peak = max(floor, points.map(\.1).max() ?? 0)
-            let span = max(1, min(duration, end.timeIntervalSince(points[0].0)))
-            var line = Path(), last: Date?
-            for (date, value) in points {
-                let x = 3 + (size.width - 6) * (1 - end.timeIntervalSince(date) / span)
-                let y = 3 + (size.height - 6) * (1 - value / peak)
-                let position = CGPoint(x: x, y: y)
-                if let last, date.timeIntervalSince(last) <= gap && !breaks.contains(date) { line.addLine(to: position) }
-                else { line.move(to: position) }
-                context.fill(Path(ellipseIn: CGRect(x: x-1.6, y: y-1.6, width: 3.2, height: 3.2)), with: .color(color))
-                last = date
-            }
-            context.stroke(line, with: .color(color), style: .init(lineWidth: 2, lineJoin: .round))
-        }.background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
-    }
-}
-
 private struct NetworkCard: View {
     let download: Bool
     let compact: Bool
@@ -40,7 +7,7 @@ private struct NetworkCard: View {
     var body: some View {
         let key: KeyPath<TransferRate, Double> = download ? \.down : \.up
         let points = network.history.samples.map { ($0.date, $0[keyPath: key]) }
-        let color = download ? Ink.colors[0] : Ink.colors[2]
+        let color = download ? Ink.download : Ink.upload
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label(download ? "다운로드" : "업로드", systemImage: download ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
@@ -85,27 +52,49 @@ struct NetworkView: View {
     @ObservedObject var model: HouseModel
     @EnvironmentObject private var network: NetworkMonitor
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                PageTitle(title: "네트워크", subtitle: "최근 2분 · 화면을 보는 동안 2초 간격")
-                Spacer()
-                Button("연결 품질") { model.care.section = .network; model.switchPage(.care) }.buttonStyle(ActionStyle())
-                Toggle("메뉴 막대 표시", isOn: $network.menuInserted).toggleStyle(.switch)
-            }
-            ForEach([true, false], id: \.self) { download in
-                NetworkCard(download: download, compact: false).padding(16).panelStyle()
-            }
-            if network.interfaces.isEmpty {
-                Label("네트워크 연결 확인 중…", systemImage: "network")
-            } else {
-                Label("측정 대상  " + network.interfaces.joined(separator: " · "), systemImage: "network")
-                    .lineLimit(2)
-            }
-            Text("로컬 통신 포함 · VPN 중복 집계 제외 · 접속 주소와 전송 내용은 수집하지 않습니다.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }.padding(26)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    PageTitle(title: Page.network.rawValue, subtitle: "최근 2분 · 화면을 보는 동안 2초 간격")
+                    Spacer()
+                    Button("연결 품질") { model.care.section = .network; model.switchPage(.care) }.buttonStyle(ActionStyle())
+                    if let date = network.history.samples.last?.date { MeasuredLabel(date: date, seconds: true) }
+                }
+                summary
+                ForEach([true, false], id: \.self) { download in
+                    NetworkCard(download: download, compact: false).cardStyle()
+                }
+                MenuItemCard(metric: .network, model: model)
+                Text("로컬 통신 포함 · VPN 중복 집계 제외 · 접속 주소와 전송 내용은 수집하지 않습니다.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }.padding(26)
+        }
             .background(WindowVisibility { network.display(.page, visible: $0) })
             .onDisappear { network.display(.page, visible: false) }
+    }
+
+    private var summary: some View {
+        let rate = network.history.rate
+        let samples = network.history.samples
+        return HStack(spacing: 24) {
+            stat("다운로드", "arrow.down.circle.fill", rate?.down, color: Ink.download)
+            stat("업로드", "arrow.up.circle.fill", rate?.up, color: Ink.upload)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                LabeledContent("최대 다운로드", value: TransferRate.text(samples.map(\.down).max()))
+                LabeledContent("최대 업로드", value: TransferRate.text(samples.map(\.up).max()))
+                LabeledContent("측정 대상", value: network.interfaces.isEmpty ? "확인 중…" : network.interfaces.joined(separator: " · "))
+                    .lineLimit(1).help(network.interfaces.joined(separator: ", "))
+            }.font(.callout.monospacedDigit()).frame(width: 230)
+            PoseArt(pose: .stretch, height: 78)
+        }.heroStyle(height: 120)
+    }
+
+    private func stat(_ title: String, _ symbol: String, _ value: Double?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol).font(.headline)
+            BigValue(value: TransferRate.text(value), size: 30)
+            Capsule().fill(color).frame(width: 34, height: 4)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

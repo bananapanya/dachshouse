@@ -112,7 +112,7 @@ struct TransferHistory {
         history.resetTotals()
         schedule(force: true)
     }
-    enum Surface { case page, popup, dashboard, widget, widgetPreview, quality }
+    enum Surface { case page, popup, dashboard, widget, widgetPreview, quality, status }
     @Published private(set) var history = TransferHistory()
     @Published private(set) var interfaces = [String]()
     @Published var showMenu: Bool {
@@ -160,7 +160,7 @@ struct TransferHistory {
     var cadence: TimeInterval? {
         guard !sleeping else { return nil }
         if !visible.isDisjoint(with: [.page, .popup, .dashboard, .quality]) { return 2 }
-        return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview]) ? 5 : nil
+        return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview, .status]) ? 5 : nil
     }
 
     func display(_ surface: Surface, visible show: Bool) {

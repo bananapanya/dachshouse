@@ -16,7 +16,7 @@ struct SpaceComparisonView: View {
         let available = locations.filter { location in !rows.contains { $0.id == location.id } }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("용량 변화", systemImage: "chart.bar.xaxis").font(.system(size: 18, weight: .bold))
+                SectionTitle(title: "용량 변화")
                 Spacer()
                 Picker("비교 시점", selection: $period) {
                     ForEach(SpacePeriod.allCases, id: \.self) { Text($0.label).tag($0) }

@@ -38,9 +38,7 @@ struct DiagnosisView: View {
                 } else {
                     Button("진단 중지") { memory.cancelDiagnosis() }.buttonStyle(ActionStyle())
                 }
-            }.padding(17).foregroundStyle(Ink.heroText)
-                .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                            in: RoundedRectangle(cornerRadius: 16))
+            }.heroStyle()
             HStack {
                 Picker("진단 보기", selection: $tracking) {
                     Text("진단 기록").tag(false)

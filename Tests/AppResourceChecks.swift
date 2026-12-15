@@ -104,9 +104,28 @@ import AppKit
                 if metric == .battery { battery.showPercentage = visible }
                 else { model.menuOptions.setValue(visible, for: metric) }
                 let readout = MenuReadout(metric, model: model, memory: monitor, battery: battery, network: network)
-                try expect((readout.text != nil) == visible && (readout.image != nil) == (glyph != .none || !visible),
+                // The numbered gauge draws the value inside the icon instead of beside it.
+                try expect((readout.text != nil) == (visible && glyph != .gaugeValue) &&
+                           (readout.image != nil) == (glyph != .none || !visible),
                            "Menu readout for \(metric) / \(glyph) with value visibility \(visible)")
+                let layout = model.menuOptions.layout(metric, valueVisible: visible)
+                try expect(layout == (glyph == .none && visible ? .value : visible || glyph == .gaugeValue ? .both : .icon),
+                           "Describe \(metric) / \(glyph) as icon, value or both")
             }
         }
     }
+    try expect(!MenuMetric.network.glyphs.contains(.ring) && MenuMetric.battery.glyphs.contains(.gaugeValue) &&
+               !MenuMetric.battery.glyphs.contains(.gauge), "Offer gauges only for readings with a percentage")
+    model.menuOptions.parts = [.network, .cpu, .dashboard, .cpu]
+    try expect(model.menuOptions.parts == [.cpu, .network], "Keep integrated values unique and in menu bar order")
+    model.menuOptions[.dashboard] = .dachs
+    for style in MenuPartStyle.allCases {
+        model.menuOptions.partStyle = style
+        let readout = MenuReadout(.dashboard, model: model, memory: monitor, battery: battery, network: network)
+        try expect(readout.image != nil && readout.text == nil, "Draw integrated values as one item in \(style)")
+    }
+    let reopened = HouseModel(preferences: preferences).menuOptions
+    try expect(reopened.parts == [.cpu, .network] && reopened.partStyle == .labels, "Restore integrated values")
+    model.menuOptions.parts = []
+    try expect(model.menuOptions.settings["parts"] == nil, "An empty integrated item returns to its icon")
 }

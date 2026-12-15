@@ -6,7 +6,23 @@ enum MenuMetric: String, CaseIterable {
         MenuGlyph.allCases.filter {
             if $0 == .chart { return self == .cpu || self == .network }
             if $0 == .mood { return self == .dashboard }
+            // The battery's standard icon is already a drawn gauge.
+            if $0 == .gauge { return measuresFraction && self != .battery }
+            if $0.measures { return measuresFraction }
             return true
+        }
+    }
+    /// Metrics with a 0–100% reading that a gauge or ring can show.
+    var measuresFraction: Bool { self == .cpu || self == .memory || self == .disk || self == .battery }
+    /// Short name used when several values share the integrated item.
+    var shortTitle: String {
+        switch self {
+        case .dashboard: return ""
+        case .cpu: return "CPU"
+        case .memory: return "메모리"
+        case .disk: return "디스크"
+        case .battery: return "배터리"
+        case .network: return ""
         }
     }
     var title: String {
@@ -46,8 +62,10 @@ enum DachsHeader: String, CaseIterable {
 }
 
 enum MenuGlyph: String, CaseIterable {
-    case standard, dachs, face, mood, portrait, nap, runner, sprint, paw, heart, chart, none
+    case standard, gauge, gaugeValue, ring, dachs, face, mood, portrait, nap, runner, sprint, paw, heart, chart, none
     var runs: Bool { self == .runner || self == .sprint }
+    /// Drawn from the current reading rather than a fixed picture.
+    var measures: Bool { self == .gauge || self == .gaugeValue || self == .ring }
     var supportsPet: Bool { self == .face || self == .mood || self == .portrait || self == .nap || runs }
 
     func petPose(mood: DachsMood) -> PetPose {
@@ -60,9 +78,16 @@ enum MenuGlyph: String, CaseIterable {
         }
     }
 
+    func label(for metric: MenuMetric) -> String {
+        metric == .battery && self == .standard ? "배터리" : label
+    }
+
     var label: String {
         switch self {
         case .standard: return "기본"
+        case .gauge: return "게이지"
+        case .gaugeValue: return "숫자 게이지"
+        case .ring: return "링"
         case .dachs: return "닥스"
         case .face: return "동물 얼굴"
         case .mood: return "상태 닥스"
@@ -128,6 +153,28 @@ struct MenuOptions {
         else { settings[metric.rawValue + "PetColor"] = color ? "color" : "mono" }
     }
 
+    /// Values gathered into the integrated item, in menu bar order. Empty keeps the original icon and pressure.
+    var parts: [MenuMetric] {
+        get {
+            (settings["parts"] ?? "").split(separator: ",").compactMap { MenuMetric(rawValue: String($0)) }
+                .filter { $0 != .dashboard }
+        }
+        set {
+            let unique = MenuMetric.allCases.filter { $0 != .dashboard && newValue.contains($0) }
+            settings["parts"] = unique.isEmpty ? nil : unique.map(\.rawValue).joined(separator: ",")
+        }
+    }
+    var partStyle: MenuPartStyle {
+        get { settings["partStyle"].flatMap(MenuPartStyle.init(rawValue:)) ?? .icons }
+        set { settings["partStyle"] = newValue.rawValue }
+    }
+    /// How icon and value of one item are combined, as a user would describe it.
+    func layout(_ metric: MenuMetric, valueVisible: Bool) -> MenuLayout {
+        let glyph = glyph(metric, valueVisible: valueVisible)
+        if glyph == .none { return .value }
+        return valueVisible || glyph == .gaugeValue ? .both : .icon
+    }
+
     func showsValue(_ metric: MenuMetric) -> Bool {
         if let value = settings[metric.rawValue + "Value"] { return value != "off" }
         return metric != .dashboard
@@ -148,6 +195,14 @@ struct MenuOptions {
         get { settings["networkMode"].flatMap(NetworkMenuValue.init(rawValue:)) ?? .both }
         set { settings["networkMode"] = newValue.rawValue }
     }
+}
+
+enum MenuLayout: String, CaseIterable {
+    case icon = "아이콘만", value = "값만", both = "함께"
+}
+
+enum MenuPartStyle: String, CaseIterable {
+    case icons = "아이콘 + 값", rings = "링 + 값", labels = "이름 + 값"
 }
 
 enum NetworkMenuValue: String, CaseIterable {

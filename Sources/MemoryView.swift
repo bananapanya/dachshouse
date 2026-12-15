@@ -26,6 +26,7 @@ struct MemoryView: View {
                 PageTitle(title: Page.memory.rawValue, subtitle: monitor.reading?.pressure.advice)
                 Spacer()
                 ActivityMonitorButton()
+                if let date = monitor.reading?.date { MeasuredLabel(date: date, seconds: true) }
                 RefreshButton(busy: monitor.refreshing) { monitor.refresh() }
             }
             if let sample = monitor.reading {
@@ -39,10 +40,7 @@ struct MemoryView: View {
                     ForEach(MemoryTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
                 }.pickerStyle(.segmented).labelsHidden().frame(width: 370)
                 Spacer()
-                if let sample = monitor.reading {
-                    Label("\(sample.date.formatted(.dateTime.hour().minute().second()))  ·  설정 간격 \(monitor.interval)초",
-                          systemImage: "clock.arrow.circlepath").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
+                Text("\(monitor.interval)초마다 측정").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             switch tab {
             case .apps, .processes: MemoryList(showProcesses: tab == .processes)
@@ -72,8 +70,7 @@ private struct MemorySummary: View {
                     Text("메모리 압력 " + sample.pressure.label).font(.headline)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text(memoryText(sample.used)).font(.system(size: 34, weight: .semibold, design: .rounded)).tracking(-1)
-                    Text("/  " + memoryText(sample.total)).font(.callout)
+                    BigValue(value: memoryText(sample.used), suffix: "/  " + memoryText(sample.total), size: 34)
                     Spacer()
                     Text("\(sample.percent)%").font(.system(size: 22, weight: .semibold, design: .rounded))
                 }
@@ -94,10 +91,7 @@ private struct MemorySummary: View {
                 LabeledContent("스왑 사용", value: memoryText(sample.swapUsed))
                     .help("시동 디스크를 가상 메모리로 사용하는 양")
             }.font(.callout.monospacedDigit()).frame(width: 176)
-        }.padding(.horizontal, 21).padding(.vertical, 17).frame(height: 148)
-            .foregroundStyle(Ink.heroText)
-            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 16))
+        }.heroStyle(height: 148)
     }
     private func key(_ name: String, _ bytes: Int64, _ index: Int, _ help: String) -> some View {
         HStack(spacing: 5) {
@@ -123,19 +117,12 @@ private struct MemoryBar: View {
 
 private struct MemorySettings: View {
     @EnvironmentObject private var monitor: MemoryMonitor
+    @EnvironmentObject private var model: HouseModel
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 13) {
+                MenuItemCard(metric: .memory, model: model)
                 VStack(alignment: .leading, spacing: 13) {
-                    HStack {
-                        Label("메뉴 막대", systemImage: "menubar.rectangle").font(.headline)
-                        Spacer()
-                        Picker("표시할 값", selection: $monitor.menuValue) {
-                            ForEach(MemoryMenuValue.allCases, id: \.self) { value in Text(value.rawValue).tag(value) }
-                        }.fixedSize().disabled(!monitor.showMenu)
-                        Toggle("메모리 표시", isOn: $monitor.showMenu).toggleStyle(.switch).controlSize(.small)
-                    }
-                    Divider()
                     HStack {
                         Label("새로 고침", systemImage: "clock.arrow.circlepath").font(.headline)
                         Spacer()
@@ -145,7 +132,7 @@ private struct MemorySettings: View {
                     }
                     Text("내 Mac, 메모리 화면과 팝업이 보일 때 적용됩니다.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }.padding(16).panelStyle()
+                }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
                     Label("메모리 알림", systemImage: "bell").font(.headline)
                     HStack {
@@ -158,7 +145,7 @@ private struct MemorySettings: View {
                     Text("앱별 알림을 켜면 백그라운드에서도 사용량을 측정합니다. 앱은 자동 종료되지 않습니다.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let error = monitor.alertError { Text(error).font(.caption).foregroundStyle(Ink.clay) }
-                }.padding(16).panelStyle()
+                }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
                     Label("종료 보호", systemImage: "shield").font(.headline)
                     Text("앱 관리에서 방패 버튼으로 추가하세요. Finder와 DachsHouse는 항상 보호됩니다.")
@@ -171,7 +158,7 @@ private struct MemorySettings: View {
                             Button("보호 해제") { monitor.protect(bundle, name: nil) }
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(16).panelStyle()
+                }.cardStyle()
             }
         }
     }

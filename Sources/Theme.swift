@@ -57,10 +57,62 @@ extension Color {
         })
     }
 }
+extension Ink {
+    // One color per measurement, shared by tiles, page summaries, popups and menu bar previews.
+    static let cpu = accent
+    static let memory = colors[0]
+    static let disk = colors[2]
+    static let battery = colors[1]
+    static let download = colors[4]
+    static let upload = colors[3]
+}
 extension View {
     func panelStyle() -> some View {
         background(RoundedRectangle(cornerRadius: 11).fill(Ink.card))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.09)))
+    }
+    /// A padded card. Use this instead of choosing a padding per screen.
+    func cardStyle() -> some View { padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle() }
+    /// The warm summary band at the top of a status screen.
+    func heroStyle(height: CGFloat? = nil) -> some View {
+        padding(.horizontal, 20).padding(.vertical, 16).frame(height: height)
+            .foregroundStyle(Ink.heroText)
+            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
+                        in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+/// Heading above a list or group of cards.
+struct SectionTitle: View {
+    let title: String
+    var count: Int? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+            if let count { Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary) }
+        }
+    }
+}
+/// When the value on screen was read. Page headers show it next to the refresh button.
+struct MeasuredLabel: View {
+    let date: Date
+    var seconds = false
+    var body: some View {
+        Label(seconds ? date.formatted(.dateTime.hour().minute().second()) : date.formatted(.dateTime.hour().minute()),
+              systemImage: "clock.arrow.circlepath")
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).help(dayTime(date) + " 측정")
+    }
+}
+/// The large number of a summary, with its unit or qualifier beside it.
+struct BigValue: View {
+    let value: String
+    var suffix: String? = nil
+    var size: CGFloat = 26
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
+                .tracking(-size / 36).lineLimit(1).minimumScaleFactor(0.7)
+            if let suffix { Text(suffix).font(size > 30 ? .callout : .caption).foregroundStyle(.secondary).lineLimit(1) }
+        }
     }
 }
 struct ActionStyle: ButtonStyle {

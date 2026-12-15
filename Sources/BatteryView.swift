@@ -12,10 +12,7 @@ struct BatteryView: View {
                 HStack {
                     PageTitle(title: Page.battery.rawValue)
                     Spacer()
-                    if let date = monitor.reading?.date {
-                        Label(date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    if let date = monitor.reading?.date { MeasuredLabel(date: date) }
                     RefreshButton(busy: monitor.refreshing, disabled: monitor.setting != nil) { monitor.refresh(health: true) }
                 }
                 if let sample = monitor.reading {
@@ -34,13 +31,14 @@ struct BatteryView: View {
                                  : "앱을 종료해도 한도가 유지됩니다. 100%로 설정하면 해제됩니다.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                    }.padding(17).panelStyle()
+                    }.cardStyle()
                     PowerDetails(sample: sample)
                     BatteryUsagePanel(usage: BatteryUsage(points: monitor.points, events: model.events, now: sample.date)) {
                         model.backgroundTab = .sleep
                         model.switchPage(.background)
                     }
                     BatteryTrend(points: monitor.points, now: sample.date)
+                    MenuItemCard(metric: .battery, model: model)
                     preferences
                 } else if monitor.refreshing {
                     ProgressView("배터리 확인 중…").frame(maxWidth: .infinity).padding(40)
@@ -48,6 +46,7 @@ struct BatteryView: View {
                     EmptyBlock(icon: "battery.0percent", title: "배터리 정보 확인 불가",
                                message: "새로 고침을 눌러 다시 시도하세요.", pose: .listen)
                         .panelStyle()
+                    MenuItemCard(metric: .battery, model: model)
                     preferences
                 } else {
                     EmptyBlock(icon: "battery.0percent", title: "내장 배터리 없음",
@@ -60,13 +59,6 @@ struct BatteryView: View {
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("메뉴 막대", systemImage: "menubar.rectangle").font(.headline)
-                Spacer()
-                Toggle("배터리 아이콘", isOn: $monitor.showMenu)
-                Toggle("잔량(%)", isOn: $monitor.showPercentage).disabled(!monitor.showMenu)
-            }.toggleStyle(.switch).controlSize(.small)
-            Divider()
-            HStack {
                 Label("잔량 알림", systemImage: "bell").font(.headline)
                 Spacer()
                 alertPicker(.low, title: "배터리 사용 중", levels: [10, 15, 20, 25, 30])
@@ -75,7 +67,7 @@ struct BatteryView: View {
             Text("앱 실행 중에만 알립니다. 알림은 충전을 중단하지 않습니다.")
                 .font(.caption).foregroundStyle(.secondary)
             if let error = monitor.alertError { Text(error).foregroundStyle(Ink.clay).font(.caption) }
-        }.padding(17).panelStyle()
+        }.cardStyle()
     }
     private func alertPicker(_ alert: BatteryAlert, title: String, levels: [Int]) -> some View {
         Picker(title, selection: Binding(get: { alert == .low ? monitor.lowAlert : monitor.highAlert },
@@ -92,14 +84,11 @@ private struct BatterySummary: View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
                 Label(sample.state.rawValue, systemImage: sample.symbol).font(.headline)
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(sample.levelText).font(.system(size: 46, weight: .semibold, design: .rounded)).tracking(-1.6)
-                    if let estimate = sample.estimate { Text(estimate).font(.callout) }
-                }
+                BigValue(value: sample.levelText, suffix: sample.estimate, size: 40)
                 if let level = sample.level {
                     GeometryReader { geo in
                         Capsule().fill(Color.primary.opacity(0.12)).overlay(alignment: .leading) {
-                            Capsule().fill(level <= 20 ? Ink.clay : Ink.accent)
+                            Capsule().fill(level <= 20 ? Ink.clay : Ink.battery)
                                 .frame(width: geo.size.width * CGFloat(level) / 100)
                         }
                     }.frame(height: 7).accessibilityHidden(true)
@@ -112,9 +101,7 @@ private struct BatterySummary: View {
                 healthRow("성능 최대치", sample.health.capacity.map { "\($0)%" } ?? "—")
                 healthRow("충전 사이클", sample.health.cycles.map { "\($0)회" } ?? "—")
             }.font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 178)
-        }.padding(.horizontal, 22).padding(.vertical, 19).foregroundStyle(Ink.heroText)
-            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 16))
+        }.heroStyle()
     }
     private func healthRow(_ title: String, _ value: String, warning: Bool = false) -> some View {
         HStack {
@@ -168,7 +155,7 @@ private struct PowerDetails: View {
             }
             Divider()
             metric("저전력 모드", sample.lowPower ? "켬" : "끔")
-        }.padding(17).panelStyle()
+        }.cardStyle()
     }
     private func metric(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -227,12 +214,12 @@ struct BatteryUsagePanel: View {
             }.fixedSize(horizontal: false, vertical: true)
             Text("Mac 전체 기준 · 잠자기 중 전원 연결 여부와 앱별 소모량은 확인할 수 없습니다.")
                 .foregroundStyle(.secondary)
-        }.font(.caption).padding(17).panelStyle()
+        }.font(.caption).cardStyle()
     }
 
     private func rate(_ value: Double) -> String { String(format: "%.1f", value) }
     private func value(_ text: String) -> some View {
-        Text(text).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.accent)
+        Text(text).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.battery)
     }
     private func interval(_ start: Date, _ end: Date, _ before: Int, _ after: Int) -> some View {
         let minutes = Int(end.timeIntervalSince(start) / 60)
@@ -258,7 +245,7 @@ private struct BatteryTrend: View {
                 Label("최근 \(minutes / 60)시간 잔량", systemImage: "chart.xyaxis.line").font(.headline).foregroundStyle(.primary)
                 Spacer()
                 if points.count > 1 {
-                    key("배터리 사용", color: Ink.accent)
+                    key("배터리 사용", color: Ink.battery)
                     key("전원 연결", color: Ink.colors[2])
                 }
             }
@@ -280,12 +267,12 @@ private struct BatteryTrend: View {
                             let x = 3 + (size.width - 6) * (1 - now.timeIntervalSince(point.date) / Double(minutes * 60))
                             let y = 6 + (size.height - 12) * (1 - CGFloat(point.level) / 100)
                             let position = CGPoint(x: x, y: y)
-                            let color = point.connected ? Ink.colors[2] : Ink.accent
+                            let color = point.connected ? Ink.colors[2] : Ink.battery
                             if let (last, from) = previous, let connected = last.connection(until: point) {
                                 var line = Path()
                                 line.move(to: from)
                                 line.addLine(to: position)
-                                context.stroke(line, with: .color(connected ? Ink.colors[2] : Ink.accent), lineWidth: 2)
+                                context.stroke(line, with: .color(connected ? Ink.colors[2] : Ink.battery), lineWidth: 2)
                             }
                             context.fill(Path(ellipseIn: CGRect(x: x-1.5, y: y-1.5, width: 3, height: 3)), with: .color(color))
                             previous = (point, position)
@@ -301,7 +288,7 @@ private struct BatteryTrend: View {
                     Text("지금")
                 }.padding(.leading, 36)
             }
-        }.font(.caption).foregroundStyle(.secondary).padding(17).panelStyle()
+        }.font(.caption).foregroundStyle(.secondary).cardStyle()
     }
     private func key(_ text: String, color: Color) -> some View {
         HStack(spacing: 5) { Circle().fill(color).frame(width: 7); Text(text) }

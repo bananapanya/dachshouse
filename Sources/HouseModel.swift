@@ -126,6 +126,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var backgroundTab: BackgroundTab = .login
     @Published private(set) var loginBusy = false
     @Published private(set) var loginRunning = Set<String>()
+    // `sfltool dumpbtm` asks for an administrator password, so it only runs when the user asks for it.
+    private var registeredLogins: [LoginEntry]?
     @Published private(set) var sleepRequests: [SleepRequest]?
     @Published private(set) var sleepRequestDate: Date?
     @Published var history = DiskHistory()
@@ -312,14 +314,17 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         running = Layout.runningBundleIDs
         runningPaths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
     }
-    func refreshLogin() {
+    func refreshLogin(readRegistered: Bool = false) {
         guard !loginBusy else { return }
         loginBusy = true
         let locations = layout
         Task {
             let local = await Task.detached(priority: .utility) { LoginEntry.local(locations) }.value
             if login.date == nil { login.update(local: local, registered: nil) }
-            let entries = await Task.detached(priority: .utility) { LoginEntry.registered() }.value
+            if readRegistered, let read = await Task.detached(priority: .utility, operation: { LoginEntry.registered() }).value {
+                registeredLogins = read
+            }
+            let entries = registeredLogins
             loginRunning = Set(NSWorkspace.shared.runningApplications.flatMap {
                 [$0.bundleURL, $0.executableURL].compactMap { $0?.standardizedFileURL.path }
             })

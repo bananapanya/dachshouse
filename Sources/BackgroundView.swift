@@ -54,10 +54,21 @@ struct BackgroundView: View {
             if model.loginBusy {
                 HStack { ProgressView().controlSize(.small); Text("macOS 로그인 항목 확인 중…") }
             } else if model.login.partial {
-                Label("로그인 항목을 읽을 수 없어 사용자 에이전트만 표시합니다.", systemImage: "info.circle")
-                    .font(.callout).foregroundStyle(Ink.clay)
+                HStack(spacing: 12) {
+                    Label("사용자 에이전트만 표시 중 · macOS에 등록된 로그인 항목은 읽을 때 관리자 암호가 필요합니다.",
+                          systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("등록 항목 읽기…") { model.refreshLogin(readRegistered: true) }.buttonStyle(ActionStyle(primary: true))
+                }
             } else if let date = model.login.date {
-                Text(dayTime(date) + " 확인  ·  직전 전체 목록과 비교").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text(dayTime(date) + " 확인  ·  직전 전체 목록과 비교").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("등록 항목 다시 읽기…") { model.refreshLogin(readRegistered: true) }
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(Ink.accent)
+                        .help("관리자 암호를 입력해야 합니다")
+                }
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -149,7 +160,7 @@ struct BackgroundView: View {
                             }
                         }
                     } else { Text("잠자기 방지 요청 확인 불가").foregroundStyle(.secondary) }
-                }.padding(17).panelStyle()
+                }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
                     Label("최근 24시간 잠자기", systemImage: "battery.75percent").font(.headline)
                     if rests.isEmpty { Text("이번 실행 중 잠자기 기록 없음").foregroundStyle(.secondary) }
@@ -162,7 +173,7 @@ struct BackgroundView: View {
                             } else { Text("잔량 확인 불가").foregroundStyle(.secondary) }
                         }
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(17).panelStyle()
+                }.cardStyle()
                 Text("잠자기 전후의 배터리 잔량은 Mac 전체 기준입니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }

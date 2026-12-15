@@ -4,15 +4,12 @@ struct Overview: View {
     @ObservedObject var model: HouseModel
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     PageTitle(title: Page.overview.rawValue)
                     Spacer()
                     Button("여유 공간 알림") { model.care.section = .storage; model.switchPage(.care) }.buttonStyle(ActionStyle())
-                    if let p = model.disk {
-                        Label(p.date.formatted(.dateTime.hour().minute()), systemImage: "clock.arrow.circlepath")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    if let p = model.disk { MeasuredLabel(date: p.date) }
                     RefreshButton(busy: !model.scanningFolders.isEmpty) { model.refreshOverview() }
                 }
                 if let p = model.disk { CapacityTile(p: p) }
@@ -20,8 +17,7 @@ struct Overview: View {
                 TrendTile(points: model.history.points)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("측정 폴더").font(.system(size: 19, weight: .bold))
-                        Text("\(model.history.folders.count)").foregroundStyle(.secondary)
+                        SectionTitle(title: "측정 폴더", count: model.history.folders.count)
                         Spacer()
                         AddFolderButton(title: "폴더 추가") { model.pickFolder() }
                     }
@@ -40,7 +36,7 @@ struct Overview: View {
                 let changes = growth
                 if !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("크기가 늘어난 항목").font(.system(size: 19, weight: .bold))
+                        SectionTitle(title: "크기가 늘어난 항목")
                         VStack(spacing: 0) {
                             ForEach(changes.prefix(6), id: \.0) { row in
                                 HStack {
@@ -53,6 +49,7 @@ struct Overview: View {
                         }.panelStyle()
                     }
                 }
+                MenuItemCard(metric: .disk, model: model)
             }.padding(26)
         }.onAppear { model.refreshCapacityIfStale() }
     }
@@ -79,22 +76,18 @@ struct CapacityTile: View {
         HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
                 Label("여유 공간", systemImage: "internaldrive").font(.system(size: 12, weight: .semibold))
-                Text(diskText(p.free)).font(.system(size: 47, weight: .semibold, design: .rounded))
-                    .tracking(-2).minimumScaleFactor(0.74).lineLimit(1)
+                BigValue(value: diskText(p.free), size: 44)
                 Text("전체 " + diskText(p.total)).font(.subheadline)
                 GeometryReader { geo in
                     Capsule().fill(Color.primary.opacity(0.12)).overlay(alignment: .leading) {
-                        Capsule().fill(Ink.accent).frame(width: geo.size.width * fraction)
+                        Capsule().fill(Ink.disk).frame(width: geo.size.width * fraction)
                     }
                 }.frame(height: 7).padding(.top, 6)
                 HStack { Text("사용 중 " + diskText(used)); Spacer(); Text("\(Int(fraction * 100))%") }
                     .font(.caption.monospacedDigit())
             }.frame(minWidth: 185, maxWidth: .infinity, alignment: .leading)
             HouseArt().frame(maxWidth: .infinity, maxHeight: 158)
-        }.padding(.horizontal, 24).padding(.vertical, 15).frame(height: 187)
-            .foregroundStyle(Ink.heroText)
-            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 16))
+        }.heroStyle(height: 180)
 
     }
 }
@@ -125,9 +118,9 @@ struct TrendTile: View {
                     let y = maxV == minV ? maxY / 2 : 3 + (maxY - 6) * (1 - Double(v - minV) / spread)
                     let point = CGPoint(x: x, y: y)
                     if i == 0 { line.move(to: point) } else { line.addLine(to: point) }
-                    if i == values.count-1 { ctx.fill(Path(ellipseIn: CGRect(x: x-3, y: y-3, width: 6, height: 6)), with: .color(Ink.accent)) }
+                    if i == values.count-1 { ctx.fill(Path(ellipseIn: CGRect(x: x-3, y: y-3, width: 6, height: 6)), with: .color(Ink.disk)) }
                 }
-                ctx.stroke(line, with: .color(Ink.accent), lineWidth: 2)
+                ctx.stroke(line, with: .color(Ink.disk), lineWidth: 2)
             }.accessibilityHidden(true)
             Text(samples.last.map { dayTime($0.date) } ?? "측정 대기 중")
                 .font(.caption).foregroundStyle(.secondary)

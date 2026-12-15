@@ -42,16 +42,75 @@ struct MenuReadout {
     let pet: MenuPet?
     let text: String?
 
+    /// The 0–1 reading a gauge or ring draws. Disk counts used space so every gauge fills as it gets busier.
+    @MainActor static func fraction(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor) -> Double? {
+        switch metric {
+        case .cpu: return memory.cpu?.busy
+        case .memory: return memory.reading.map { Double($0.used) / Double(max($0.total, 1)) }
+        case .disk: return model.disk.map { Double(max(0, $0.total - $0.free)) / Double(max($0.total, 1)) }
+        case .battery: return battery.reading?.level.map { Double($0) / 100 }
+        case .dashboard, .network: return nil
+        }
+    }
+
+    @MainActor static func value(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor,
+                                 battery: BatteryMonitor, network: NetworkMonitor) -> String {
+        switch metric {
+        case .dashboard: return memory.reading?.pressure.label ?? "—"
+        case .network: return model.menuOptions.networkValue.text(network.history.rate)
+        case .cpu: return cpuPercent(memory.cpu?.busy)
+        case .memory: return memory.menuValue.text(memory.reading)
+        case .disk: return model.menuOptions.diskValue.text(model.disk)
+        case .battery: return battery.reading?.levelText ?? "—"
+        }
+    }
+
+    @MainActor static func gauge(_ metric: MenuMetric, inside: Bool, model: HouseModel, memory: MemoryMonitor,
+                                 battery: BatteryMonitor) -> NSImage {
+        let fraction = fraction(metric, model: model, memory: memory, battery: battery)
+        let number = fraction.map { "\(Int(($0 * 100).rounded()))" } ?? "—"
+        return MenuArt.gauge(fraction, battery: metric == .battery, charging: battery.reading?.state == .charging,
+                             text: inside ? number : nil)
+    }
+
     @MainActor init(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor, network: NetworkMonitor) {
         self.metric = metric
         let visible = metric == .battery ? battery.showPercentage : model.menuOptions.showsValue(metric)
         let glyph = model.menuOptions.glyph(metric, valueVisible: visible)
         let age = model.menuOptions.age
         pet = model.menuOptions.pet(for: metric)
+        let parts = metric == .dashboard ? model.menuOptions.parts : []
+        if !parts.isEmpty {
+            let style = model.menuOptions.partStyle
+            image = Image(nsImage: MenuArt.strip(parts.map { part -> (icon: NSImage?, text: String) in
+                let value = Self.value(part, model: model, memory: memory, battery: battery, network: network)
+                switch style {
+                case .labels:
+                    return (nil, part.shortTitle.isEmpty ? value : part.shortTitle + " " + value)
+                case .rings where part.measuresFraction:
+                    return (MenuArt.ring(Self.fraction(part, model: model, memory: memory, battery: battery)), value)
+                default:
+                    if part == .battery { return (Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery), value) }
+                    return (MenuArt.symbol(part.symbol), value)
+                }
+            })).renderingMode(.template)
+            text = nil
+            return
+        }
         switch glyph {
         case .standard:
-            let symbol = metric == .battery ? battery.reading?.symbol ?? "questionmark.circle" : metric.symbol
-            image = Image(systemName: symbol)
+            if metric == .battery {
+                image = Image(nsImage: Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery))
+                    .renderingMode(.template)
+            } else {
+                image = Image(systemName: metric.symbol)
+            }
+        case .gauge, .gaugeValue:
+            image = Image(nsImage: Self.gauge(metric, inside: glyph == .gaugeValue, model: model, memory: memory, battery: battery))
+                .renderingMode(.template)
+        case .ring:
+            image = Image(nsImage: MenuArt.ring(Self.fraction(metric, model: model, memory: memory, battery: battery)))
+                .renderingMode(.template)
         case .dachs:
             let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
             image = poses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house
@@ -78,16 +137,8 @@ struct MenuReadout {
         case .none:
             image = nil
         }
-        let value: String
-        switch metric {
-        case .dashboard: value = memory.reading?.pressure.label ?? "—"
-        case .network: value = model.menuOptions.networkValue.text(network.history.rate)
-        case .cpu: value = cpuPercent(memory.cpu?.busy)
-        case .memory: value = memory.menuValue.text(memory.reading)
-        case .disk: value = model.menuOptions.diskValue.text(model.disk)
-        case .battery: value = battery.reading?.levelText ?? "—"
-        }
-        text = visible ? value : nil
+        let value = Self.value(metric, model: model, memory: memory, battery: battery, network: network)
+        text = visible && glyph != .gaugeValue ? value : nil
     }
 
     @ViewBuilder var label: some View {
@@ -131,9 +182,11 @@ struct MenuBarControls: View {
 
     private var outputs: some View {
         VStack(alignment: .leading, spacing: 10) {
+            MenuGatherPanel(model: model)
+            Text("개별 항목").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 2)
             VStack(spacing: 0) {
-                ForEach(MenuMetric.allCases, id: \.self) { metric in
-                    if metric != .dashboard { Divider() }
+                ForEach(MenuMetric.allCases.filter { $0 != .dashboard }, id: \.self) { metric in
+                    if metric != .cpu { Divider() }
                     row(metric)
                 }
             }.padding(.horizontal, 12).panelStyle()
@@ -148,27 +201,18 @@ struct MenuBarControls: View {
             Picker("네트워크", selection: $model.menuOptions.networkValue) {
                 ForEach(NetworkMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.controlSize(.small)
-            if model.menuOptions.showsValue(.dashboard) && model.dashboardInserted {
-                Text("통합 아이콘 옆에는 메모리 압력이 표시됩니다.").font(.caption).foregroundStyle(.secondary)
-            }
             if model.menuOptions[.network] == .chart {
                 Text("그래프 기준은 최근 12회 최고 속도입니다. 양방향은 다운로드와 업로드를 합산합니다.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            Text("게이지와 링은 사용 중인 비율을 채웁니다. 저장 공간도 사용 중 기준입니다.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.tint(Ink.accent)
     }
 
     private func visibility(_ metric: MenuMetric) -> Binding<Bool> {
-        switch metric {
-        case .dashboard: return $model.dashboardInserted
-        case .network: return $network.menuInserted
-        case .cpu: return $memory.cpuMenuInserted
-        case .memory: return $memory.menuInserted
-        case .disk: return $model.diskMenuInserted
-        case .battery: return $battery.menuInserted
-        }
+        MenuVisibility.binding(metric, model: model, memory: memory, battery: battery, network: network)
     }
-
     private func row(_ metric: MenuMetric) -> some View {
         let enabled = visibility(metric)
         let unavailable = metric == .battery && !battery.hasBattery
@@ -202,10 +246,11 @@ struct MenuBarControls: View {
                     .accessibilityLabel(metric.title + " 아이콘 꾸미기")
                 Picker(metric.title + " 아이콘", selection: glyph) {
                     ForEach(metric.glyphs, id: \.self) { item in
-                        Text(item == .mood && output.pet != nil ? "상태 반응" : item.label).tag(item)
+                        Text(item == .mood && output.pet != nil ? "상태 반응" : item.label(for: metric)).tag(item)
                     }
                 }.labelsHidden().frame(width: 98)
-                Toggle("값", isOn: value).toggleStyle(.checkbox).disabled(glyph.wrappedValue == .none)
+                Toggle("값", isOn: value).toggleStyle(.checkbox)
+                    .disabled(glyph.wrappedValue == .none || glyph.wrappedValue == .gaugeValue)
                     .accessibilityLabel(metric.title + " 값 표시")
             }
         }.frame(height: 43).controlSize(.small).disabled(unavailable)
@@ -277,7 +322,7 @@ struct StatusPopup: View {
         VStack(alignment: .leading, spacing: 10) {
             Label("CPU 사용률", systemImage: "cpu").font(.headline)
             Text(cpuPercent(memory.cpu?.busy)).font(.system(size: 28, weight: .bold, design: .rounded))
-            Meter(fraction: memory.cpu?.busy, color: Ink.accent)
+            Meter(fraction: memory.cpu?.busy, color: Ink.cpu)
             LabeledContent("사용자", value: cpuPercent(memory.cpu?.user))
             LabeledContent("시스템", value: cpuPercent(memory.cpu?.system))
             if let date = memory.cpuDate {
@@ -298,11 +343,206 @@ struct StatusPopup: View {
             }
             if let disk = model.disk {
                 Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .bold, design: .rounded))
-                Meter(fraction: Double(disk.free) / Double(disk.total), color: Ink.colors[2])
+                Meter(fraction: Double(disk.free) / Double(disk.total), color: Ink.disk)
                 LabeledContent("사용 중", value: DiskMenuValue.used.text(disk))
                 LabeledContent("전체", value: diskText(disk.total))
                 Text(dayTime(disk.date) + " 측정").font(.caption).foregroundStyle(.secondary)
             } else { Text("저장 공간 확인 불가") }
         }.monospacedDigit().onAppear { model.refreshCapacityIfStale() }
+    }
+}
+
+@MainActor enum MenuVisibility {
+    static func binding(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor,
+                        battery: BatteryMonitor, network: NetworkMonitor) -> Binding<Bool> {
+        switch metric {
+        case .dashboard: return Binding(get: { model.dashboardInserted }, set: { model.dashboardInserted = $0 })
+        case .network: return Binding(get: { network.menuInserted }, set: { network.menuInserted = $0 })
+        case .cpu: return Binding(get: { memory.cpuMenuInserted }, set: { memory.cpuMenuInserted = $0 })
+        case .memory: return Binding(get: { memory.menuInserted }, set: { memory.menuInserted = $0 })
+        case .disk: return Binding(get: { model.diskMenuInserted }, set: { model.diskMenuInserted = $0 })
+        case .battery: return Binding(get: { battery.menuInserted }, set: { battery.menuInserted = $0 })
+        }
+    }
+}
+
+/// How the item looks in the menu bar right now, on a strip that stands in for the bar.
+struct MenuBarPreview: View {
+    let metric: MenuMetric
+    @ObservedObject var model: HouseModel
+    @EnvironmentObject private var memory: MemoryMonitor
+    @EnvironmentObject private var battery: BatteryMonitor
+    @EnvironmentObject private var network: NetworkMonitor
+    var dimmed = false
+    var body: some View {
+        let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
+        HStack(spacing: 4) { output.label }
+            .font(.system(size: 12.5)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 9).frame(height: 24)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+            .opacity(dimmed ? 0.45 : 1).accessibilityLabel(metric.title + " 메뉴 막대 미리보기")
+    }
+}
+
+/// Gathers several readings into the integrated item, or splits them back into their own items.
+struct MenuGatherPanel: View {
+    @ObservedObject var model: HouseModel
+    @EnvironmentObject private var memory: MemoryMonitor
+    @EnvironmentObject private var battery: BatteryMonitor
+    @EnvironmentObject private var network: NetworkMonitor
+    private var candidates: [MenuMetric] {
+        MenuMetric.allCases.filter { $0 != .dashboard && ($0 != .battery || battery.hasBattery) }
+    }
+    private func shown(_ metric: MenuMetric) -> Binding<Bool> {
+        MenuVisibility.binding(metric, model: model, memory: memory, battery: battery, network: network)
+    }
+    var body: some View {
+        let parts = model.menuOptions.parts
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Toggle("통합 항목", isOn: $model.dashboardInserted).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("통합 항목").font(.callout.weight(.semibold))
+                    Text(parts.isEmpty ? "아이콘과 메모리 압력" : "\(parts.count)개 값을 한 항목에 표시")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.fixedSize()
+                Spacer()
+                if parts.isEmpty { MenuBarPreview(metric: .dashboard, model: model, dimmed: !model.dashboardInserted) }
+            }
+            // Several values make a wide item; give it its own line instead of squeezing the title.
+            if !parts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    MenuBarPreview(metric: .dashboard, model: model, dimmed: !model.dashboardInserted)
+                }
+            }
+            HStack(spacing: 5) {
+                ForEach(candidates, id: \.self) { metric in
+                    let on = parts.contains(metric)
+                    Button {
+                        model.menuOptions.parts = on ? parts.filter { $0 != metric } : parts + [metric]
+                        if !on { model.dashboardInserted = true }
+                    } label: {
+                        Label(metric.title, systemImage: on ? "checkmark" : metric.symbol)
+                            .font(.caption.weight(.medium)).padding(.horizontal, 8).frame(height: 24)
+                            .foregroundStyle(on ? Ink.paper : Ink.accent)
+                            .background(on ? Ink.accent : Ink.active, in: Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                        .help(on ? "통합 항목에서 빼기" : "통합 항목에 값 넣기")
+                }
+            }
+            if parts.isEmpty {
+                HStack {
+                    Picker("아이콘", selection: $model.menuOptions[.dashboard]) {
+                        ForEach(MenuMetric.dashboard.glyphs.filter { $0 != .none }, id: \.self) { Text($0.label).tag($0) }
+                    }.fixedSize()
+                    Toggle("메모리 압력 표시", isOn: Binding(get: { model.menuOptions.showsValue(.dashboard) },
+                                                      set: { model.menuOptions.setValue($0, for: .dashboard) }))
+                        .toggleStyle(.checkbox)
+                }.controlSize(.small)
+            } else {
+                Picker("모양", selection: $model.menuOptions.partStyle) {
+                    ForEach(MenuPartStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).controlSize(.small)
+            }
+            HStack {
+                let separate = candidates.filter { shown($0).wrappedValue }
+                Button("개별 항목을 하나로 모으기") {
+                    model.menuOptions.parts = separate.isEmpty ? [.cpu, .memory] : separate
+                    model.dashboardInserted = true
+                    for metric in separate { shown(metric).wrappedValue = false }
+                }.disabled(separate.isEmpty && !parts.isEmpty)
+                    .help("켜져 있는 개별 항목을 숨기고 통합 항목에 값으로 넣습니다")
+                Spacer()
+                Button("다시 나누기") {
+                    for metric in parts { shown(metric).wrappedValue = true }
+                    model.menuOptions.parts = []
+                }.disabled(parts.isEmpty).help("통합 항목의 값을 각자의 항목으로 되돌립니다")
+            }.buttonStyle(ActionStyle()).controlSize(.small)
+        }.padding(12).panelStyle()
+    }
+}
+
+/// The same menu bar controls on every status screen, with a link to every item in one place.
+struct MenuItemCard: View {
+    let metric: MenuMetric
+    @ObservedObject var model: HouseModel
+    @EnvironmentObject private var memory: MemoryMonitor
+    @EnvironmentObject private var battery: BatteryMonitor
+    @EnvironmentObject private var network: NetworkMonitor
+    @HouseState private var editing = false
+
+    var body: some View {
+        let shown = MenuVisibility.binding(metric, model: model, memory: memory, battery: battery, network: network)
+        let visible = metric == .battery ? $battery.showPercentage : Binding(
+            get: { model.menuOptions.showsValue(metric) },
+            set: { model.menuOptions.setValue($0, for: metric) })
+        let layout = Binding<MenuLayout>(get: {
+            model.menuOptions.layout(metric, valueVisible: visible.wrappedValue)
+        }, set: { choice in
+            let glyph = model.menuOptions[metric]
+            switch choice {
+            case .value:
+                visible.wrappedValue = true
+                model.menuOptions[metric] = .none
+            case .icon, .both:
+                if glyph == .none || (choice == .icon && glyph == .gaugeValue) { model.menuOptions[metric] = .standard }
+                visible.wrappedValue = choice == .both
+            }
+        })
+        let icon = Binding<MenuGlyph>(get: {
+            let glyph = model.menuOptions.glyph(metric, valueVisible: visible.wrappedValue)
+            return glyph == .none ? .standard : glyph
+        }, set: { model.menuOptions[metric] = $0 })
+        let gathered = model.dashboardInserted && model.menuOptions.parts.contains(metric)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Label("메뉴 막대", systemImage: "menubar.rectangle").font(.headline)
+                Spacer()
+                MenuBarPreview(metric: metric, model: model, dimmed: !shown.wrappedValue)
+                Toggle("메뉴 막대에 표시", isOn: shown).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            HStack(spacing: 10) {
+                Picker("표시", selection: layout) {
+                    ForEach(MenuLayout.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).frame(width: 210)
+                Picker("모양", selection: icon) {
+                    ForEach(metric.glyphs.filter { $0 != .none }, id: \.self) { glyph in
+                        Text(glyph.label(for: metric)).tag(glyph)
+                    }
+                }.fixedSize().disabled(layout.wrappedValue == .value)
+                valuePicker
+                Spacer()
+            }.controlSize(.small).disabled(!shown.wrappedValue)
+            HStack {
+                Text(gathered ? "통합 항목에도 \(metric.title) 값이 표시됩니다." :
+                        "여러 값을 한 항목에 모으거나 모든 항목을 한곳에서 바꿀 수 있습니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("모든 메뉴 막대 항목…") { editing = true }
+                    .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(Ink.accent)
+                    .popover(isPresented: $editing) {
+                        MenuBarControls(model: model, initialMetric: metric)
+                            .padding(16).frame(width: 406).background(Ink.paper)
+                    }
+            }
+        }.cardStyle()
+    }
+
+    @ViewBuilder private var valuePicker: some View {
+        switch metric {
+        case .memory:
+            Picker("값", selection: $memory.menuValue) {
+                ForEach(MemoryMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.fixedSize()
+        case .disk:
+            Picker("값", selection: $model.menuOptions.diskValue) {
+                ForEach(DiskMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.fixedSize()
+        case .network:
+            Picker("값", selection: $model.menuOptions.networkValue) {
+                ForEach(NetworkMenuValue.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.fixedSize()
+        default: EmptyView()
+        }
     }
 }
