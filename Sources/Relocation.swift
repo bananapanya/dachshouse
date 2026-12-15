@@ -70,7 +70,8 @@ struct Relocation {
         guard physical(parent) else { throw HouseError("응용 프로그램 폴더가 링크로 연결되어 있어요.") }
         let work = parent.appendingPathComponent(".DachsHouse-" + UUID().uuidString)
         try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: work) }
+        var keepWork = false
+        defer { if !keepWork { try? fm.removeItem(at: work) } }
         let staged = work.appendingPathComponent(destination.lastPathComponent)
         let copy = try runCommand(URL(fileURLWithPath: "/usr/bin/ditto"), [running.path, staged.path])
         guard copy.code == 0, Self.release(staged) == mine else {
@@ -85,9 +86,17 @@ struct Relocation {
                 guard app.isTerminated else { throw HouseError("응용 프로그램 폴더의 DachsHouse가 종료되지 않았어요. 그 앱을 끄고 다시 시도하세요.") }
             }
             try checkDestination()
-            try trash(destination)
+            // Swap before trashing, so a failed rename can put the installed copy back.
+            let retired = work.appendingPathComponent("previous.app")
+            try renameExclusive(destination, retired)
+            do { try renameExclusive(staged, destination) } catch {
+                try? renameExclusive(retired, destination)
+                throw error
+            }
+            do { try trash(retired) } catch { keepWork = true }
+        } else {
+            try renameExclusive(staged, destination)
         }
-        try renameExclusive(staged, destination)
         // The copy keeps the download's quarantine mark, and Gatekeeper would move it to a random path again.
         // The app is notarized, so the mark adds no check.
         _ = try? runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-dr", "com.apple.quarantine", destination.path])

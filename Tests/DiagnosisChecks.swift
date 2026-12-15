@@ -99,6 +99,10 @@ import AppKit
     monitor.display(.widget, visible: false)
     network.display(.widget, visible: false)
     try expect(network.cadence == nil && monitor.cadence == 300, "Covered widget returns to idle")
+    monitor.display(.widgetPreview, visible: true)
+    try expect(monitor.cadence == 5 && monitor.needsCPU && !monitor.needsProcesses, "The editor preview reads CPU like a desktop widget")
+    monitor.display(.widgetPreview, visible: false)
+    try expect(monitor.cadence == 300 && !monitor.needsCPU, "Closing the editor returns to idle")
     try expect(!house.widget.enabled, "No widget on first launch")
     house.widget = WidgetOptions(enabled: true, floating: true, compact: true, content: .network, skin: .moon, fixedPose: .dig)
     house.menuOptions[.dashboard] = .mood

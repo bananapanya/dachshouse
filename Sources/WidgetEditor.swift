@@ -4,6 +4,7 @@ struct WidgetEditor: View {
     @ObservedObject var model: HouseModel
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var network: NetworkMonitor
+    @EnvironmentObject private var memory: MemoryMonitor
     @HouseState private var visible = false
     @HouseState private var presets = true
     @HouseState private var removing: String?
@@ -97,7 +98,11 @@ struct WidgetEditor: View {
         }.padding(20).frame(width: 780).background(Ink.paper).tint(Ink.accent)
             .background(WindowVisibility { visible = $0 })
             .onChange(of: visible && style.needsNetwork) { _, show in network.display(.widgetPreview, visible: show) }
-            .onDisappear { network.display(.widgetPreview, visible: false) }
+            .onChange(of: visible && style.design != .week) { _, show in memory.display(.widgetPreview, visible: show) }
+            .onDisappear {
+                network.display(.widgetPreview, visible: false)
+                memory.display(.widgetPreview, visible: false)
+            }
             .alert("선택한 위젯을 삭제할까요?", isPresented: Binding(get: { removing != nil },
                                                                    set: { if !$0 { removing = nil } }), presenting: removing) { id in
                 Button("취소", role: .cancel) {}

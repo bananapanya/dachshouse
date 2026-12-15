@@ -72,7 +72,7 @@ struct AppMemoryAlerts {
 }
 
 @MainActor final class MemoryMonitor: ObservableObject {
-    enum Surface { case mac, memory, summary, menu, detail, cpuMenu, dashboard, background, diagnosis, widget }
+    enum Surface { case mac, memory, summary, menu, detail, cpuMenu, dashboard, background, diagnosis, widget, widgetPreview }
     @Published private(set) var diagnostics = Diagnostics()
     @Published private(set) var startup: StartupSession?
     private var startupTimeout: Task<Void, Never>?
@@ -230,19 +230,20 @@ struct AppMemoryAlerts {
         if !needsCPU { resetCPU() }
         if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
         schedule()
-        if (requestCPU || showingData || surfaces.contains(.widget)) && !observers.isEmpty {
+        if (requestCPU || showingData || showingWidget) && !observers.isEmpty {
             refresh(forceApps: showingApps)
         }
     }
 
     private var showingData: Bool {
         !surfaces.isDisjoint(with: [.menu, .cpuMenu, .dashboard]) ||
-            (windowVisible && surfaces.contains { $0 != .widget })
+            (windowVisible && surfaces.contains { $0 != .widget && $0 != .widgetPreview })
     }
+    private var showingWidget: Bool { !surfaces.isDisjoint(with: [.widget, .widgetPreview]) }
     var showingMac: Bool { windowVisible && surfaces.contains(.mac) }
     var needsCPU: Bool {
         showingMac || showCPUMenu || statusSampling || diagnostics.run != nil ||
-        (windowVisible && surfaces.contains(.diagnosis)) || !surfaces.isDisjoint(with: [.cpuMenu, .dashboard, .widget])
+        (windowVisible && surfaces.contains(.diagnosis)) || !surfaces.isDisjoint(with: [.cpuMenu, .dashboard, .widget, .widgetPreview])
     }
     private var showingApps: Bool {
         startup?.active == true || diagnostics.run != nil || surfaces.contains(.menu) ||
@@ -265,7 +266,7 @@ struct AppMemoryAlerts {
     var cadence: TimeInterval {
         var seconds = appCadence ?? 300
         if showingData { seconds = min(seconds, TimeInterval(interval)) }
-        if surfaces.contains(.widget) { seconds = min(seconds, 5) }
+        if showingWidget { seconds = min(seconds, 5) }
         if showMenu || showCPUMenu || statusSampling { seconds = min(seconds, 15) }
         if !alerts.isEmpty { seconds = min(seconds, 30) }
         return seconds
@@ -387,8 +388,9 @@ struct AppMemoryAlerts {
                     if !needsCPU { resetCPU() }
                     if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
                 }
-                schedule()
             }
+            // After wake the timer is gone; a single failed reading must not leave it unscheduled.
+            schedule()
         }
     }
 

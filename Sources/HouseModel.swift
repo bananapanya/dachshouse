@@ -172,7 +172,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var scanning = Set<Page>()
     private var request = UUID()
     private var inventoryJob: Task<Void, Never>?
-    private var historyReadable = true
+    // Stays off until start() reads the file, so an early capacity refresh cannot replace it.
+    private var historyReadable = false
     private var clock: Timer?
     private var diskMenuTimer: Timer?
     private var initialized = false
@@ -211,6 +212,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         do {
             let first = !fm.fileExists(atPath: DiskHistory.storage.path)
             history = try DiskHistory.read()
+            historyReadable = true
             if first {
                 let paths = [URL(fileURLWithPath: "/Applications"), layout.claude.appendingPathComponent("projects"), layout.codex.appendingPathComponent("sessions")]
                 history.folders = paths.filter { fm.fileExists(atPath: $0.path) }.map { Watched(path: $0.path) }
@@ -742,7 +744,7 @@ extension HouseModel {
                     if s.versionAction == .trash { action = .trash }
                     else if let folder = l.backupFolder(for: f, s) { action = .move(folder) }
                     else {
-                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리가 허용된 폴더를 백업 위치로 선택하세요.")
+                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리가 허용된 폴더 중 정리할 폴더 밖에 있는 곳을 백업 위치로 선택하세요.")
                         return
                     }
                     items.append(TidyItem(file: f, check: .version(keeper: keeper, key: key), action: action))
@@ -806,9 +808,16 @@ extension HouseModel {
         guard !moving, let batch = tidyLog.batches.last else { return }
         moving = true
         Task {
-            let result = await Task.detached(priority: .userInitiated) { TidyLog.undo(batch.moves) }.value
+            let (result, left) = await Task.detached(priority: .userInitiated) { () -> ((restored: [TidyMove], failed: [String]), [TidyMove]) in
+                let result = TidyLog.undo(batch.moves)
+                // Keep files that are still as moved, so undo can be tried again once their old name is free.
+                let left = batch.moves.filter { m in
+                    !result.restored.contains { $0.from == m.from && $0.to == m.to } && Stamp(m.to).map(m.matches) == true
+                }
+                return (result, left)
+            }.value
             moving = false
-            tidyLog.batches.removeLast()
+            if left.isEmpty { tidyLog.batches.removeLast() } else { tidyLog.batches[tidyLog.batches.count - 1].moves = left }
             if !result.restored.isEmpty { record(.init(kind: .undo, date: Date(), count: result.restored.count)) }
             var detail = result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 복원했습니다."
                 : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n")
@@ -822,7 +831,8 @@ extension HouseModel {
     }
     /// Sorting the user scheduled. Checked on launch and with the hourly free-space reading.
     func autoSortIfDue(now: Date = Date()) {
-        guard tidySettings.autoDue(now), !moving, !tidyBusy.contains(.sort) else { return }
+        // Without a readable undo log, unattended moves could not be put back after quitting.
+        guard tidyLog.readError == nil, tidySettings.autoDue(now), !moving, !tidyBusy.contains(.sort) else { return }
         tidySettings.lastAuto = now
         let settings = tidySettings, locations = layout
         moving = true

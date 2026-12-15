@@ -131,7 +131,8 @@ struct BatterySequence {
             }
             let (sample, limits, info) = await Task.detached(priority: .utility) { () -> (BatteryReading?, ChargeLimit?, BatteryHealth?) in
                 guard var sample = BatteryReading.read(profile: cached) else { return (nil, nil, nil) }
-                let info = checkHealth ? BatteryHealth.read() : cached
+                // A timed-out system_profiler keeps the last good report instead of hiding it for an hour.
+                let info = checkHealth ? (BatteryHealth.read() ?? cached) : cached
                 if checkHealth { sample = BatteryReading.read(profile: info) ?? sample }
                 return (sample, ChargeLimit.read(), info)
             }.value

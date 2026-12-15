@@ -81,6 +81,8 @@ private struct DachsPlayer: NSViewRepresentable {
         func configure(_ next: DachsClips.Key, active: Bool) {
             guard next != key || active != playing else { return }
             stop()
+            // Pausing keeps the poster already on screen; decoding the sheet again costs several milliseconds.
+            if next == key && !active { return }
             key = next
             let sequence = DachsSequence(next.movement)
             let sheet = DachsSheet(age: next.age, movement: next.movement, finish: next.finish)
@@ -152,7 +154,7 @@ struct WidgetDachs: View {
                     active: visible && !reduce && !lowPower && !asleep)
             .aspectRatio(16/9, contentMode: .fit)
             .background(WindowVisibility { visible = $0 })
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
             }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in asleep = true }

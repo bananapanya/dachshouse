@@ -44,6 +44,7 @@ extension Layout {
         }
         for root in projectRoots where Stamp(root.path)?.directory == true && physical(root) {
             func add(_ url: URL, _ kind: Kind, _ tool: String) {
+                guard url.path != root.path else { return }
                 let relative = String(url.path.dropFirst(root.path.count + 1))
                 found.append(Rule(url: url, title: relative, owner: tool, kind: kind, origin: .dev,
                                   group: relative.components(separatedBy: "/").count > 1 ? relative.components(separatedBy: "/")[0] : root.lastPathComponent))
@@ -53,7 +54,8 @@ extension Layout {
                 let set = Set(entries.map(\.lastPathComponent))
                 if isXcodeOutput(set) { add(dir, .build, "Xcode"); return }
                 if set.contains(".fingerprint") && set.contains("deps") { add(dir, .build, "Cargo"); return }
-                if set.contains("pyvenv.cfg") { add(dir, .deps, "Python"); return }
+                // `python -m venv .` inside a project leaves sources beside the environment.
+                if set.contains("pyvenv.cfg"), depth > 0, set.isSubset(of: Self.venvLayout) { add(dir, .deps, "Python"); return }
                 let gradle = !set.isDisjoint(with: ["build.gradle", "build.gradle.kts"])
                 for entry in entries {
                     guard let info = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
@@ -86,6 +88,9 @@ extension Layout {
         var seen = Set<String>()
         return (rules + safe).filter { seen.insert($0.url.path).inserted }
     }
+    private static let venvLayout: Set<String> = [
+        "pyvenv.cfg", "bin", "lib", "lib64", "include", "share", "etc", "man", "Scripts", "Lib", "Include", ".gitignore", ".DS_Store"
+    ]
     private func isArchive(_ name: String) -> Bool {
         let ext = (name as NSString).pathExtension.lowercased()
         return ext == "xcarchive" || ext == "ipa"

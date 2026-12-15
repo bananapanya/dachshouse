@@ -49,17 +49,23 @@ enum CaskRunner {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         _ = try await NSWorkspace.shared.open([script], withApplicationAt: term, configuration: NSWorkspace.OpenConfiguration())
         let start = Date()
+        func finished() throws -> Bool {
+            guard let result = try? String(contentsOf: work.appendingPathComponent("status"), encoding: .utf8) else { return false }
+            guard result.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else {
+                throw HouseError("Homebrew가 제거를 완료하지 못했습니다. 터미널의 결과를 확인하세요.")
+            }
+            return true
+        }
         while true {
             try await Task.sleep(nanoseconds: 900_000_000)
-            if let result = try? String(contentsOf: work.appendingPathComponent("status"), encoding: .utf8) {
-                guard result.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else {
-                    throw HouseError("Homebrew가 제거를 완료하지 못했습니다. 터미널의 결과를 확인하세요.")
-                }
-                return
-            }
+            if try finished() { return }
             if let text = try? String(contentsOf: work.appendingPathComponent("started"), encoding: .utf8),
                let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                if kill(pid, 0) != 0 && errno == ESRCH { throw HouseError("터미널 작업이 종료되었습니다. 다시 검사하세요.") }
+                // The script may have written its status and exited since the read above.
+                if kill(pid, 0) != 0 && errno == ESRCH {
+                    if try finished() { return }
+                    throw HouseError("터미널 작업이 종료되었습니다. 다시 검사하세요.")
+                }
             } else if Date().timeIntervalSince(start) > 120 {
                 throw HouseError("터미널에서 명령이 시작되지 않았습니다.")
             }

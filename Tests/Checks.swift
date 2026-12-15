@@ -216,6 +216,20 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         if case .denied = locked {} else { throw TestFailure(message: "Missing permission is reported as such, not as an empty trash") }
         try expect(locked.summary == nil, "No size is claimed for an unreadable trash")
         try expect(TrashBin.failure(code: 0, output: "") == nil && TrashBin.failure(code: 1, output: "error (-1743)")?.contains("자동화") == true, "Finder consent message")
+        try expect(Layout.missingPaths("") == [] && Layout.missingPaths("lsof: status error on /a b: No such file or directory\n") == ["/a b"]
+                   && Layout.missingPaths("lsof: can't read kernel name list\n") == nil, "Treat any lsof complaint but a missing file as open files")
+        try write("Open/held.txt")
+        let holder = Process()
+        holder.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        holder.arguments = ["-f", url("Open/held.txt").path]
+        holder.standardOutput = FileHandle.nullDevice
+        try holder.run()
+        defer { holder.terminate() }
+        usleep(300_000)
+        try write("Open/idle.txt")
+        let open = Layout.openFiles([url("Open/held.txt").path, url("Open/idle.txt").path, url("Open/gone.txt").path])
+        try expect(open.contains { $0.hasSuffix("/Open/held.txt") } && open.contains { $0.hasSuffix("/Open/gone.txt") }
+                   && !open.contains { $0.hasSuffix("/Open/idle.txt") }, "One missing file does not mark the whole batch as open")
         // Build outputs
         var dev = l
         dev.projectRoots = [url("Work")]
@@ -223,7 +237,9 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
                   "rust/target/keep/notes", "ios/.build/run/ModuleCache.noindex/a", "ios/.build/run/Build/a", "ios/.build/testflight/App.xcarchive/a", "java/build/a",
                   "kept/package.json", "kept/node_modules/a.js", "kept/.next/untracked",
                   "broken/package.json", "broken/.git", "broken/node_modules/keep.js",
-                  "repo/package.json", "repo/node_modules/.git", "repo/node_modules/keep.js"] { try write("Work/" + f) }
+                  "repo/package.json", "repo/node_modules/.git", "repo/node_modules/keep.js",
+                  "py/.venv/pyvenv.cfg", "py/.venv/bin/python", "py/.venv/lib/site.py",
+                  "thesis/pyvenv.cfg", "thesis/bin/python", "thesis/analysis.py", "thesis/data/results.csv"] { try write("Work/" + f) }
         let derived = "Library/Developer/Xcode/DerivedData/"
         for path in ["App/Build/out", "Release/App.xcarchive/Info.plist", "Release2/App.IPA", "File.xcarchive/Info.plist"] {
             try write(derived + path)
@@ -233,8 +249,11 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         }
         let devRules = dev.devRules()
         let outputs = devRules.filter { $0.url.path.hasPrefix(url("Work").path) }
-        try expect(Set(outputs.map(\.title)) == ["web/node_modules", "rust/target/debug", "ios/.build/run", "kept/.next"],
-                   "Keep tracked folders, repositories and failed Git checks, allow verified untracked build outputs")
+        try expect(Set(outputs.map(\.title)) == ["web/node_modules", "rust/target/debug", "ios/.build/run", "kept/.next", "py/.venv"],
+                   "Keep tracked folders, repositories, failed Git checks and projects that share a virtual environment's folder")
+        var venvRoot = l
+        venvRoot.projectRoots = [url("Work/thesis")]
+        try expect(venvRoot.devRules().allSatisfy { !$0.url.path.hasPrefix(url("Work/thesis").path) }, "Never offer a project root as a virtual environment")
         try expect(devRules.filter { $0.url.path.hasPrefix(url(derived).path) }.map(\.title) == ["App"],
                    "Keep archives and exported apps in DerivedData")
         let built = outputs.first { $0.title == "ios/.build/run" }!.item()!
@@ -358,7 +377,8 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(!Relocation(running: url("Applications/DachsHouse.app"), home: base, applications: url("Installed")).needed, "An installed copy stays put")
         var binned = [String]()
         try downloaded.perform { binned.append($0.path); try fm.moveItem(at: $0, to: url("Binned-" + UUID().uuidString)) }
-        try expect(binned == [url("Installed/DachsHouse.app").path, url("Downloads/DachsHouse.app").path], "The old copy and the unpacked one go to the Trash")
+        try expect(binned.count == 2 && binned[0].hasSuffix("/previous.app") && binned[0].hasPrefix(url("Installed/.DachsHouse-").path)
+                   && binned[1] == url("Downloads/DachsHouse.app").path, "The old copy and the unpacked one go to the Trash")
         try expect(Relocation.buildNumber(url("Installed/DachsHouse.app")) == 5, "The new copy is in place")
         let mark = try runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-p", "com.apple.quarantine", url("Installed/DachsHouse.app/Contents/Info.plist").path])
         try expect(mark.code != 0, "The installed copy drops the download mark")
@@ -437,7 +457,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         }
         try expect(matcher.name("보고서_최종.docx".decomposedStringWithCanonicalMapping)?.key == "보고서.docx", "Decomposed Korean names, as macOS returns them")
         try expect(RuleCondition(.name, .contains, "견적서").words == ["견적서"] && RuleCondition(.name, .prefix, "견적".decomposedStringWithCanonicalMapping).words == ["견적"], "Rule words compare composed")
-        for name in ["회의록 0105.docx", "Seafinal.txt", "IMG_0001 (1).jpg", "v2.txt", "2024 (1).pdf"] {
+        for name in ["회의록 0105.docx", "Seafinal.txt", "IMG_0001 (1).jpg", "v2.txt", "2024 (1).pdf", "photocopy.pdf", "Microscopy.pdf"] {
             try expect(matcher.name(name)?.marked != true, "No version mark in " + name)
         }
         try expect(VersionMatcher(words: ["검토"]).name("기획안_검토.pages")?.key == "기획안.pages" && TidySettings().versions.name("기획안_검토.pages")?.marked == false, "Version words are the user's")
@@ -458,6 +478,14 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         asTrash.versionAction = .trash
         let wrongWay = l.applyTidy(versionItems, settings: asTrash, roots: [url("Docs")])
         try expect(wrongWay.moved.isEmpty && wrongWay.failed.count == 2, "A plan made for another action is refused")
+        var overlapping = tidy
+        overlapping.versionAction = .backupCentral
+        for central in ["Docs", "Archive"] {
+            overlapping.central = url(central).path
+            try fm.createDirectory(at: url(central), withIntermediateDirectories: true)
+            let place = l.backupFolder(for: versionItems[0].file, overlapping)
+            try expect((place == nil) == (central == "Docs"), "A backup place that holds the file is refused, one outside is used")
+        }
         var unavailable = tidy
         unavailable.versionAction = .backupCentral
         unavailable.central = url("Missing").path

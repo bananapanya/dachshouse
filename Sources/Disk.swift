@@ -150,19 +150,23 @@ extension Layout {
         var result = Set<String>()
         for start in stride(from: 0, to: files.count, by: 64) {
             let batch = Array(files[start..<min(start + 64, files.count)])
-            let p = Process(), pipe = Pipe()
+            let p = Process(), pipe = Pipe(), errors = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-            p.arguments = ["-nP", "-a", "-u", NSUserName(), "-Fn0", "--"] + batch
+            p.arguments = ["-nP", "-w", "-a", "-u", NSUserName(), "-Fn0", "--"] + batch
             p.standardOutput = pipe
-            p.standardError = FileHandle.nullDevice
+            p.standardError = errors
             do {
                 try p.run()
                 let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+                let complaints = errors.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                guard p.terminationStatus == 0 || p.terminationStatus == 1 else {
+                // lsof exits with 1 both when nothing is open and when it failed; only stderr tells them apart.
+                guard p.terminationStatus == 0 || p.terminationStatus == 1,
+                      let gone = missingPaths(String(decoding: complaints, as: UTF8.self)) else {
                     result.formUnion(batch)
                     continue
                 }
+                result.formUnion(gone)
                 for field in bytes.split(separator: 0) {
                     let field = field.drop(while: { $0 == 10 })
                     if field.first == 110 { result.insert(String(decoding: field.dropFirst(), as: UTF8.self)) }
@@ -170,5 +174,15 @@ extension Layout {
             } catch { result.formUnion(batch) }
         }
         return result
+    }
+    /// Paths lsof could not find, or nil when it reported anything else.
+    static func missingPaths(_ stderr: String) -> [String]? {
+        var paths = [String]()
+        for line in stderr.split(separator: "\n") where !line.isEmpty {
+            let prefix = "lsof: status error on ", suffix = ": No such file or directory"
+            guard line.hasPrefix(prefix), line.hasSuffix(suffix) else { return nil }
+            paths.append(String(line.dropFirst(prefix.count).dropLast(suffix.count)))
+        }
+        return paths
     }
 }

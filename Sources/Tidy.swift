@@ -540,7 +540,7 @@ struct VersionMatcher {
         let clean = words.map { $0.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping }.filter { !$0.isEmpty }
         let latin = clean.filter { $0.allSatisfy(\.isASCII) }.map(NSRegularExpression.escapedPattern(for:))
         let other = clean.filter { !$0.allSatisfy(\.isASCII) }.map(NSRegularExpression.escapedPattern(for:))
-        var list = [#"\s*\(\d{1,3}\)$"#, #"[\s_-]*(?:copy|복사본|사본)(?:\s*\d{1,3})?$"#,
+        var list = [#"\s*\(\d{1,3}\)$"#, #"(?:[\s_-]+copy|[\s_-]*(?:복사본|사본))(?:\s*\d{1,3})?$"#,
                     #"[\s_-]+(?:v|ver\.?|version|rev\.?)\s?\d{1,3}(?:[._]\d{1,3}){0,2}$"#]
         let all = (latin + other).joined(separator: "|")
         if !all.isEmpty { list.append(#"\s*\((?:"# + all + #")(?:\s?\d{1,3})?\)$"#) }
@@ -667,6 +667,9 @@ func renameExclusive(_ from: URL, _ to: URL) throws {
 
 /// SHA-256 of the file's bytes, or of its first `limit` bytes. Nil when the path no longer is the scanned file.
 func contentDigest(_ file: TidyFile, limit: Int? = nil) -> String? {
+    // Opening a file iCloud evicted since the scan would start downloading it.
+    var before = stat()
+    guard lstat(file.url.path, &before) == 0, before.st_flags & 0x4000_0000 == 0 else { return nil }
     let fd = open(file.url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     guard fd >= 0 else { return nil }
     defer { close(fd) }
@@ -827,7 +830,10 @@ extension Layout {
         case .backupCentral:
             guard let central = s.central.map(URL.init(fileURLWithPath:)), tidyRefusal(central) == nil else { return nil }
             let relative = file.folder.path == file.root.path ? "" : String(file.folder.path.dropFirst(file.root.path.count + 1))
-            let base = central.standardizedFileURL.appendingPathComponent(file.root.lastPathComponent)
+            let home = central.standardizedFileURL
+            // A backup place that holds the file would rename it in place or back up its own backups on the next scan.
+            guard !file.url.standardizedFileURL.path.hasPrefix(home.path + "/") else { return nil }
+            let base = home.appendingPathComponent(file.root.lastPathComponent)
             return relative.isEmpty ? base : base.appendingPathComponent(relative)
         }
     }

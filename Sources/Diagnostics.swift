@@ -107,6 +107,8 @@ struct DiagnosticRun {
         guard (0...40).contains(elapsed) else {
             return .init(date: sample.date, title: "진단 중단", detail: "측정이 끊겼어요. 다시 시작해 주세요.", apps: [])
         }
+        // The first reading may have come from a refresh that did not list processes.
+        if initial.isEmpty, let groups { for group in groups { initial[group.id] = group.bytes } }
         seconds = Int(elapsed)
         samples += 1
         if sample.pressure.rawValue > pressure.rawValue { pressure = sample.pressure }
