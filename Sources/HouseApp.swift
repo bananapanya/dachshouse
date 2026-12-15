@@ -117,6 +117,7 @@ struct GeneralSettings: View {
                 Text("앱을 종료하면 측정, 알림, 자동 분류가 중지됩니다.")
                     .font(.callout).foregroundStyle(.secondary)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
+            UpdateSettings()
         }
     }
 }
@@ -137,8 +138,8 @@ enum ProjectLink {
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                .foregroundColor: NSColor.labelColor, .paragraphStyle: center]
     let credits = NSMutableAttributedString(string: "Mac 상태 확인 및 파일 정리\n", attributes: base)
-    let links = [("웹페이지", ProjectLink.website), ("GitHub", ProjectLink.repository),
-                 ("문의", ProjectLink.contact), ("후원하기", ProjectLink.sponsor)]
+    let links = [("웹사이트", ProjectLink.website), ("GitHub", ProjectLink.repository),
+                 ("문의", ProjectLink.issues), ("후원하기", ProjectLink.sponsor)]
     for (index, (title, url)) in links.enumerated() {
         if index > 0 { credits.append(NSAttributedString(string: "  ·  ", attributes: base)) }
         credits.append(NSAttributedString(string: title, attributes: base.merging([.link: url]) { $1 }))

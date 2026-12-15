@@ -2,7 +2,6 @@ import SwiftUI
 
 struct Sidebar: View {
     @ObservedObject var model: HouseModel
-    @ObservedObject private var updates = Updates.shared
     @HouseState private var hovered: Page?
     private var compact: Bool { model.compactSidebar }
 
@@ -45,12 +44,6 @@ struct Sidebar: View {
                     }.scrollBounceBehavior(.basedOnSize)
                         .onChange(of: model.page, initial: true) { _, page in scroll.scrollTo(page) }
                 }
-            }
-            if let version = updates.available {
-                Button { updates.check() } label: {
-                    Label("버전 \(version) 설치", systemImage: "arrow.down.circle.fill")
-                        .font(.callout.bold()).foregroundStyle(Ink.clay)
-                }.help("DachsHouse " + version + " 설치").padding(.vertical, 5)
             }
             if model.tidySettings.autoSort > 0 {
                 Button {

@@ -128,7 +128,7 @@ struct HouseCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
-            Button("DachsHouse 정보") { showAbout() }
+            Button("DachsHouse에 관하여") { showAbout() }
         }
         UpdateCommands()
         CommandGroup(replacing: .newItem) {
@@ -175,11 +175,11 @@ struct HouseCommands: Commands {
         CommandGroup(replacing: .help) {
             Link("DachsHouse 사용 설명서", destination: ProjectLink.guide)
             Link("웹사이트", destination: ProjectLink.website)
-            Link("GitHub 저장소", destination: ProjectLink.repository)
+            Link("GitHub", destination: ProjectLink.repository)
             Divider()
             Link("문제 신고 및 기능 제안", destination: ProjectLink.issues)
-            Link("이메일 문의", destination: ProjectLink.contact)
             Link("후원하기", destination: ProjectLink.sponsor)
+            Link("이메일 문의", destination: ProjectLink.contact)
         }
     }
 }

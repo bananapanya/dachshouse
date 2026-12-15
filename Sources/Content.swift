@@ -31,6 +31,7 @@ struct Content: View {
             if visible && model.page == .mac { model.refreshCapacityIfStale() }
         })
         .onDisappear { memory.setWindowVisible(false) }
+        .background(UpdateBadgeAccessory())
         .sheet(isPresented: $model.editingWidget) { WidgetEditor(model: model) }
         .sheet(item: $model.appFocus) { focus in
             AppResourceSheet(focus: focus, model: model).environmentObject(memory)

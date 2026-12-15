@@ -57,7 +57,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Disk.swift` | 용량 이력 저장, **휴지통 이동과 직전 재확인(`moveToTrash`)** |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
 | `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
-| `Updates.swift` | 자동 업데이트(Sparkle)와 사이드바의 새 버전 표시. 소스 빌드에서는 아무 일도 하지 않는다 |
+| `Updates.swift` | 자동 업데이트(Sparkle), 제목 막대의 새 버전 배지(`UpdateBadgeAccessory`), 설정의 업데이트 그룹. 소스 빌드에서는 확인하지 않는다 |
 | `Relocation.swift` | 디스크 이미지·다운로드 폴더에서 실행하면 응용 프로그램 폴더로 옮기기(배포본만) |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
 | `Tidy.swift` | 폴더 정리: 중복 파일(SHA-256), 버전 찾기(`VersionMatcher`), 분류 규칙(`SortRule`: 조건 `RuleCondition` + 폴더 단계 `FolderSegment`), **이동 직전 재확인(`applyTidy`)**, 되돌리기 기록(`TidyLog`) |
@@ -104,6 +104,8 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.
 - 정리 규칙을 바꾸면 `Tests/Checks.swift`에 검사를 추가한다. **지워야 할 것을 찾는지와 남겨야 할 것을 남기는지를 둘 다** 확인한다.
 - 사용자가 보는 동작이 바뀌면 `README.md`도 고친다. README는 사용자용이다. 구현 설명은 여기와 `.claude/rules/`에 둔다.
+- **Dachs 앱 공통 규격**: 새 버전 배지는 메인 창 제목 막대 오른쪽 끝의 알약(`새 버전 {v}`, 누르면 Sparkle 업데이트 창)이다. 업데이트 확인은 앱 메뉴 `DachsHouse에 관하여` 바로 아래와 설정 › 일반 › 업데이트(자동 확인 토글 · 지금 확인 · 현재 버전 상태 한 줄) 두 곳에 둔다.
+  - 정보 창 링크는 웹사이트 · GitHub · 문의(이슈) · 후원하기 순서로 고정한다. 도움말 메뉴는 사용 설명서 · 웹사이트 · GitHub · 구분선 · 문제 신고 및 기능 제안 · 후원하기, 앱 고유 항목(이메일 문의)은 그 뒤에 둔다.
 - 번들 ID `com.bananapanya.dachshouse`는 `Info.plist`와 `Files.swift`에 있다. **배포한 뒤에는 바꾸지 않는다.** 사용자의 권한과 설정이 초기화된다.
 
 ## 배포

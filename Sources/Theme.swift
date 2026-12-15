@@ -37,6 +37,9 @@ enum Ink {
                               dark: NSColor(red: 0.31, green: 0.242, blue: 0.188, alpha: 1))
     static let accent = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
                               dark: NSColor(red: 0.92, green: 0.75, blue: 0.54, alpha: 1))
+    /// Accent behind white text. The dark-theme accent is too light for white, so this one stays deeper.
+    static let badge = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
+                             dark: NSColor(red: 0.62, green: 0.40, blue: 0.22, alpha: 1))
     static let heroText = Color(light: NSColor(red: 0.265, green: 0.176, blue: 0.113, alpha: 1),
                                 dark: NSColor(red: 0.965, green: 0.912, blue: 0.835, alpha: 1))
     static let heroStart = Color(light: NSColor(red: 0.988, green: 0.948, blue: 0.851, alpha: 1),
