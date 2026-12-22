@@ -41,6 +41,7 @@ import SwiftUI
             await verify(false, "close")
             print("PASS — window visibility, minimize, restore, hide, reopen and close.")
             await checkPanels()
+            await checkRunner()
             await checkDesktop()
             await checkQuitting()
             checkWidgetSizes()
@@ -87,6 +88,71 @@ import SwiftUI
             }
         }
         print("PASS — rendered \(count) widget layout, skin and size combinations.")
+    }
+
+    /// A real menu bar item. The layers take over its dog, follow the menu bar and leave nothing behind.
+    private static func checkRunner() async {
+        func fail(_ text: String) -> Never {
+            print("FAIL — running menu bar item: " + text)
+            exit(1)
+        }
+        let runner = MenuRunner.shared, look = MenuRunner.Look(age: .adult, color: false, pet: nil)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        guard let button = item.button else { fail("no button") }
+        button.title = "35%"
+        button.imagePosition = .imageLeading
+        let pictures = runner.$frame.sink { button.image = MenuArt.named($0.map(look.picture) ?? look.empty, "CPU 35%") }
+        defer {
+            runner.run([])
+            pictures.cancel()
+            NSStatusBar.system.removeStatusItem(item)
+        }
+        func wait(for done: () -> Bool) async -> Bool {
+            for _ in 0..<100 {
+                if done() { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return done()
+        }
+        runner.run([look])
+        guard DachsStride.shared.moving.value else {
+            print("PASS — the menu bar dog stands still with Reduce Motion or Low Power Mode.")
+            return
+        }
+        guard #available(macOS 27, *) else {
+            var frames = Set<Int?>()
+            guard await wait(for: { frames.insert(runner.frame); return frames.count > 5 }) else { fail("it stands still") }
+            print("PASS — the menu bar item draws its running dog itself.")
+            return
+        }
+        guard await wait(for: { runner.frame == nil }) else { fail("no layers") }
+        guard let content = button.window?.contentView, let cell = button.cell as? NSButtonCell else { fail("no window") }
+        func shown() -> (drawing: Int, color: NSColor)? {
+            let place = content.convert(cell.imageRect(forBounds: button.bounds), from: button)
+            return (0..<DachsStride.frames).lazy.compactMap { frame in
+                MenuRunner.Trace(of: look.picture(frame), in: content, at: place).map { (frame, $0.color) }
+            }.first
+        }
+        var empty = button.image
+        var drawings = Set<Int>()
+        guard await wait(for: {
+            // Copies that come late make it start over.
+            if button.image !== empty { (empty, drawings) = (button.image, []) }
+            if let drawing = shown()?.drawing { drawings.insert(drawing) }
+            return runner.frame == nil && drawings.count > 5
+        }), empty?.accessibilityDescription == "CPU 35%" else {
+            fail("\(drawings.count) drawings, own picture \(String(describing: runner.frame))")
+        }
+        let dog = content.convert(cell.imageRect(forBounds: button.bounds), from: button)
+        let click = content.convert(NSPoint(x: dog.midX, y: dog.midY), to: content.superview)
+        guard content.hitTest(click)?.isDescendant(of: button) == true else { fail("a click does not reach the item") }
+        for (name, white) in [(NSAppearance.Name.vibrantLight, CGFloat(0)), (.vibrantDark, 1)] {
+            button.window?.appearance = NSAppearance(named: name)
+            guard await wait(for: { runner.frame == nil && shown()?.color.redComponent == white }) else { fail("wrong color for \(name.rawValue)") }
+        }
+        runner.run([])
+        guard runner.frame != nil, content.subviews.allSatisfy({ button.isDescendant(of: $0) }) else { fail("layers left behind") }
+        print("PASS — the menu bar dog runs in layers, takes clicks, follows the menu bar's color and leaves nothing behind.")
     }
 
     private static func checkPanels() async {

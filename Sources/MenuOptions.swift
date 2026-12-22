@@ -139,6 +139,12 @@ struct MenuOptions {
             (glyph == .face ? .dachshund : nil)
     }
 
+    /// The running dog of an item, unless values gathered into the integrated item take its place.
+    func runner(_ metric: MenuMetric) -> MenuRunner.Look? {
+        guard self[metric].runs, metric != .dashboard || parts.isEmpty else { return nil }
+        return MenuRunner.Look(age: age, color: self[metric] == .sprint, pet: pet(for: metric))
+    }
+
     mutating func select(_ pet: MenuPet, for metric: MenuMetric) {
         settings[metric.rawValue + "Pet"] = pet.rawValue
         if !self[metric].supportsPet { self[metric] = .face }

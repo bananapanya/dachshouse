@@ -138,6 +138,7 @@ import AppKit
                "Every menu item supports both runner styles")
     #if HOUSE_TESTS
     try checkDachsMotion()
+    try checkMenuRunner()
     try expect(DachsStride.fps(nil) == 12 && DachsStride.fps(.nan) == 12 &&
                DachsStride.fps(-1) == 12 && DachsStride.fps(2) == 24 &&
                DachsStride.fps(0.2) < DachsStride.fps(0.8) &&

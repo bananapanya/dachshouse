@@ -104,16 +104,15 @@ private struct WidgetSurface: View {
     func connect(_ model: HouseModel, _ memory: MemoryMonitor, _ battery: BatteryMonitor,
                  _ network: NetworkMonitor, open: @escaping (Page) -> Void) {
         guard observers.isEmpty else { return }
-        let statusKey = UUID()
         let outputs = model.$showDashboard.combineLatest(model.$showDiskMenu, memory.$showCPUMenu, memory.$showMenu)
         model.$menuOptions.combineLatest(outputs, network.$showMenu, battery.$showMenu.combineLatest(battery.$reading))
             .receive(on: RunLoop.main)
             .map { options, shown, net, power in
-                (shown.0 && options.parts.isEmpty && options[.dashboard].runs) || (shown.1 && options[.disk].runs) ||
-                (shown.2 && options[.cpu].runs) || (shown.3 && options[.memory].runs) ||
-                (net && options[.network].runs) || (power.0 && battery.hasBattery && options[.battery].runs)
-            }.removeDuplicates().sink { active in
-                DachsStride.shared.display(statusKey, visible: active)
+                let items: [(MenuMetric, Bool)] = [(.dashboard, shown.0), (.disk, shown.1), (.cpu, shown.2), (.memory, shown.3),
+                                                   (.network, net), (.battery, power.0 && battery.hasBattery)]
+                return items.compactMap { metric, shown in shown ? options.runner(metric) : nil }
+            }.removeDuplicates().sink { looks in
+                MenuRunner.shared.run(looks)
             }.store(in: &observers)
         // Values gathered into the integrated item need the same readings as their own items. The mood icon, shown
         // only without them, needs CPU, memory and disk.

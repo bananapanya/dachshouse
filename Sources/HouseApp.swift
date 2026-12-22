@@ -74,9 +74,8 @@ struct HouseApp: App {
                 .preferredColorScheme(model.appearance.scheme)
         } label: {
             let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
-            if inserted.wrappedValue && model.menuOptions[metric].runs && (metric != .dashboard || model.menuOptions.parts.isEmpty) {
-                RunnerLabel(name: output.name, age: model.menuOptions.age, color: model.menuOptions[metric] == .sprint,
-                            value: output.text, pet: output.pet)
+            if inserted.wrappedValue, let look = model.menuOptions.runner(metric) {
+                RunnerLabel(name: output.name, look: look, value: output.text)
             } else {
                 output.label
             }
@@ -86,14 +85,12 @@ struct HouseApp: App {
 
 private struct RunnerLabel: View {
     let name: String
-    let age: DachsAge
-    let color: Bool
+    let look: MenuRunner.Look
     let value: String?
-    let pet: MenuPet?
-    @ObservedObject private var stride = DachsStride.shared
+    @ObservedObject private var runner = MenuRunner.shared
     var body: some View {
-        Image(nsImage: MenuArt.named(DachsRunner.image(age: age, color: color, frame: stride.frame, pet: pet), name))
-            .renderingMode(color ? .original : .template)
+        Image(nsImage: MenuArt.named(runner.frame.map(look.picture) ?? look.empty, name))
+            .renderingMode(look.color ? .original : .template)
         if let value { Text(value).monospacedDigit() }
     }
 }

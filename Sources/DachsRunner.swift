@@ -10,6 +10,8 @@ import Combine
     @Published private(set) var frame = 0
     // Layer-backed views only need speed updates. Menu items still use the frame clock.
     let speed = CurrentValueSubject<Int, Never>(DachsStride.minimumFPS)
+    /// False with Reduce Motion or Low Power Mode and while nobody can see the screen.
+    let moving = CurrentValueSubject<Bool, Never>(false)
     private var players = Set<UUID>()
     private var timer: Timer?
     private var interval: TimeInterval?
@@ -67,6 +69,7 @@ import Combine
             interval = nil
             ticks = nil
             if frame != 0 { frame = 0 }
+            if moving.value { moving.send(false) }
             return
         }
         if timer == nil {
@@ -75,6 +78,7 @@ import Combine
             speed.send(Self.fps(nil))
         }
         schedule(speed.value)
+        if !moving.value { moving.send(true) }
     }
 
     private func schedule(_ fps: Int) {
