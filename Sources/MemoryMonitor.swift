@@ -100,6 +100,9 @@ struct AppMemoryAlerts {
     var cpuSamples: [Double] { cpuHistory.suffix(12).map(\.busy) }
     private(set) var appCPU = AppCPU()
     private(set) var cpuDate: Date?
+    @Published private(set) var hardware: HardwareReading?
+    private var hardwareCounters: HardwareCounters?
+    private var hardwareWarmup: Task<Void, Never>?
     @Published private(set) var history: MemoryHistory
     private(set) var widgetReference = WidgetReference()
     @Published private(set) var processes: [MemoryProcess]?
@@ -199,6 +202,7 @@ struct AppMemoryAlerts {
         timer?.invalidate()
         pressureEvents?.cancel()
         cpuWarmup?.cancel()
+        hardwareWarmup?.cancel()
         diagnosisTimeout?.cancel()
         startupTimeout?.cancel()
     }
@@ -209,6 +213,7 @@ struct AppMemoryAlerts {
         pendingAppRefresh = nil
         lastAppWalk = nil
         resetCPU()
+        resetHardware()
         appCPU.pause()
         interruptDiagnosis()
         stopStartup()
@@ -229,6 +234,7 @@ struct AppMemoryAlerts {
 
     private func updateSampling(requestCPU: Bool = false) {
         if !needsCPU { resetCPU() }
+        if !needsHardware { resetHardware() }
         if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
         schedule()
         if (requestCPU || showingData || showingWidget) && !observers.isEmpty {
@@ -245,6 +251,10 @@ struct AppMemoryAlerts {
     var needsCPU: Bool {
         showingMac || showCPUMenu || statusSampling || diagnostics.run != nil ||
         (windowVisible && surfaces.contains(.diagnosis)) || !surfaces.isDisjoint(with: [.cpuMenu, .dashboard, .widget, .widgetPreview])
+    }
+    /// Cores, graphics and drives are read only for the two screens that show them and for a diagnosis.
+    var needsHardware: Bool {
+        diagnostics.run != nil || (windowVisible && !surfaces.isDisjoint(with: [.mac, .diagnosis]))
     }
     private var showingApps: Bool {
         startup?.active == true || diagnostics.run != nil || surfaces.contains(.menu) ||
@@ -292,6 +302,30 @@ struct AppMemoryAlerts {
         if cpu != nil { cpu = nil }
     }
 
+    private func resetHardware() {
+        hardwareWarmup?.cancel()
+        hardwareCounters = nil
+        if hardware != nil { hardware = nil }
+    }
+
+    func updateHardware(_ counters: HardwareCounters) {
+        // As with the total, two readings a moment apart would compare a handful of ticks. The warm-up below
+        // reads on its own, so one can also arrive older than the last.
+        if let last = hardwareCounters, counters.uptime - last.uptime < 0.5 { return }
+        hardwareWarmup?.cancel()
+        let first = hardwareCounters == nil
+        hardware = HardwareReading(counters, since: hardwareCounters)
+        hardwareCounters = counters
+        guard first else { return }
+        // Cores and drives need a second reading. Do not leave them empty until the next tick.
+        hardwareWarmup = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            let next = await Task.detached(priority: .utility) { HardwareCounters.read() }.value
+            guard let self, !Task.isCancelled, self.needsHardware, self.hardwareCounters != nil else { return }
+            self.updateHardware(next)
+        }
+    }
+
     func updateCPU(_ ticks: CPUTicks?, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         // Two refreshes in a row would divide a few 10 ms ticks and show 0%, 100% or nothing.
         if ticks != nil, previousCPU != nil, let cpuUptime, (0..<0.5).contains(uptime - cpuUptime) { return }
@@ -321,7 +355,7 @@ struct AppMemoryAlerts {
             return
         }
         refreshing = true
-        let needCPU = needsCPU, generation = cpuGeneration, wake = sleepGeneration
+        let needCPU = needsCPU, needHardware = needsHardware, generation = cpuGeneration, wake = sleepGeneration
         Task {
             defer {
                 refreshing = false
@@ -330,8 +364,8 @@ struct AppMemoryAlerts {
                     refresh(forceApps: force)
                 }
             }
-            let (sample, ticks) = await Task.detached(priority: .utility) {
-                (MemoryReading.read(), needCPU ? CPUTicks.read() : nil)
+            let (sample, ticks, counters) = await Task.detached(priority: .utility) {
+                (MemoryReading.read(), needCPU ? CPUTicks.read() : nil, needHardware ? HardwareCounters.read() : nil)
             }.value
             guard wake == sleepGeneration else { return }
             let capture = sample.map { diagnostics.shouldCapture(MemoryPoint($0)) } ?? false
@@ -352,6 +386,7 @@ struct AppMemoryAlerts {
             }
             let sampledCPU = needCPU && needsCPU && generation == cpuGeneration
             if sampledCPU { updateCPU(ticks) }
+            if let counters, needsHardware { updateHardware(counters) }
             if let sample {
                 let point = MemoryPoint(sample, cpuBusy: sampledCPU ? cpu?.busy : nil)
                 if history.record(point), let data = try? JSONEncoder().encode(history.day) {
@@ -387,11 +422,12 @@ struct AppMemoryAlerts {
             if let sample {
                 let wasRunning = diagnostics.run != nil
                 let alerts = diagnostics.observe(MemoryPoint(sample), groups: rows == nil ? nil : families,
-                    allApps: showingApps, cpu: appCPU.current, busy: sampledCPU ? cpu?.busy : nil)
+                    allApps: showingApps, cpu: appCPU.current, busy: sampledCPU ? cpu?.busy : nil, hardware: hardware)
                 if growthAlerts && !alerts.isEmpty { sendGrowthAlert(alerts) }
                 if wasRunning && diagnostics.run == nil {
                     diagnosisTimeout?.cancel()
                     if !needsCPU { resetCPU() }
+                    if !needsHardware { resetHardware() }
                     if !showingApps { appCPU.pause(); diagnostics.pauseApps() }
                 }
             }
@@ -442,6 +478,7 @@ struct AppMemoryAlerts {
         }
         diagnostics.interrupt()
         if !needsCPU { resetCPU() }
+        if !needsHardware { resetHardware() }
         if !showingApps { appCPU.pause() }
         schedule()
     }

@@ -37,6 +37,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Widget.swift` · `WidgetFaces.swift` · `WidgetMosaic.swift` · `WidgetDachs.swift` | 대시보드·모아보기·추이·링·풍경·시계·산책·미니 바, 기본 닥스의 동작 |
 | `DachsCels.swift` · `DachsRunner.swift` · `Artwork/motion/BakeStride.swift` | 성장 단계별 2D 그림과 재생 순서, CPU에 연동한 달리기, 달리기 그림 제작 도구 |
 | `WidgetReference.swift` | 최근 24시간 중 마지막 5분을 뺀 시스템 CPU·메모리 기록의 중앙값과 상위 구간 비교 |
+| `Hardware.swift` · `HardwareView.swift` | 코어별 CPU와 코어 종류 묶음(`CoreLayout`), GPU 사용률(`IOAccelerator`), 디스크 읽기·쓰기(`IOBlockStorageDriver`), 내 Mac의 한 줄 표시(`HardwareStrip`) |
 | `MemoryProcesses.swift` | 현재 사용자 프로세스의 메모리·CPU 측정, 앱별 하위 프로세스 집계(이미 끝난 하위 프로세스의 CPU를 더하고, `login`처럼 다른 계정의 프로세스가 사이에 있어도 잇는다), 종료 직전 동일 인스턴스 확인 |
 | `MacView.swift` · `MemoryView.swift` · `MemoryList.swift` · `MemoryTrend.swift` | 내 Mac, 메모리 관리, 메뉴 막대, 앱 종료 확인, 추이와 CSV 저장 |
 | `AppResources.swift` · `AppResourceSheet.swift` | 선택한 실행과 설치 경로 대조, 앱 본체·캐시 읽기, 공통 앱 상세 |
@@ -108,6 +109,9 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 파일을 옮기거나 되돌리는 중에 종료하면 기록까지 남긴 뒤 종료한다(`mustFinish`). `.terminateLater`를 쓰지 않는다. 업데이트처럼 메인 큐에서 종료를 요청하면 AppKit이 그 자리에서 기다려 이동이 끝났다는 결과를 받지 못하고 앱이 멈춘다. 시트가 열려 있으면 AppKit이 종료 요청을 무시하므로 `NoticeSheet`만 종료를 막지 않게 했다. 입력이 있는 시트는 그대로 막는다.
 - 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 시작 부하 측정(60초 동안 약 5초마다), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.
 - 기본 메모리 측정은 300초마다, CPU·메모리 메뉴와 상태 닥스는 15초마다, 아이콘 없이 알림만 켜면 30초마다 실행한다. 주간 외의 위젯이나 위젯 편집의 미리보기(`widgetPreview`)가 보이면 약 5초마다 시스템 CPU와 메모리를 확인한다. 위젯이나 상태 닥스만으로는 주기적인 프로세스 조회를 시작하거나 앱별 조회 주기를 단축하지 않는다.
+- 코어별 CPU, GPU, 디스크 읽기·쓰기(`HardwareCounters`)는 내 Mac이나 Mac 진단이 보일 때와 30초 진단 중에만 기존 측정 주기에 맞춰 읽는다(`needsHardware`). 메뉴 막대, 위젯, 알림만으로는 읽지 않고, 값을 저장하지 않는다.
+  - 코어 종류는 장치 트리의 `cluster-type`과 `hw.perflevelN`이 서로를 가리키지 않아 코어 수로 맞춘다. 수가 같으면 글자(`E`·`P`)로 정하고, 그래도 이름을 정할 수 없으면 한 묶음으로 보여 준다. 추측한 이름을 붙이지 않는다.
+  - 디스크 이미지(`Virtual Interface`)는 그 이미지가 든 디스크의 읽기·쓰기와 겹치므로 더하지 않는다. 측정 사이에 연결하거나 뺀 디스크는 그 구간에서 뺀다.
 - 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 통합 항목에 모은 네트워크 값, 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 5Gb/s 이상으로 연결되면 32비트 카운터가 한 주기 안에 한 바퀴 돌 수 있어 더 짧게 읽는다(`TransferCounters.longestInterval`). 앱별 전송량(`nettop`)은 네트워크 화면이 보일 때만 같은 주기로 읽고, 화면을 벗어난 동안의 전송은 더하지 않는다. 로그인 항목, 열린 포트, 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
 - macOS 진단 보고서는 오류 기록 탭과 활동 기록을 열거나 새로 고칠 때만 읽는다(`refreshReports`). 읽기만 하고 옮기거나 지우지 않는다. 앱 이름이 들어 있어 저장하지 않으며, 위젯과 통합 메뉴가 쓰는 `.latest` 범위에 넣지 않는다. `is_simulated` 보고서는 프로세스가 살아남은 오류라 종료로 세지 않는다. 형식을 모르는 값은 비워 둔다.
 - 시뮬레이터와 Ollama 모델은 전용 명령이 휴지통 없이 지우므로 `Rule`·`Candidate`로 만들지 않는다. 용량은 빌드 캐시 검사 때만 재고, 삭제 명령은 ID와 이름을 확인한 뒤 복사만 한다. 실행 여부는 `device.plist`의 `state`가 아니라 `launchd_sim` 프로세스로 판단하고, 확인하지 못하면 실행 중으로 본다.

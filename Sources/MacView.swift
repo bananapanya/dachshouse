@@ -76,6 +76,7 @@ struct MacView: View {
                         .font(.headline).foregroundStyle(Ink.clay)
                 }
                 CPUOverview(model: model)
+                HardwareStrip(reading: memory.hardware)
                 HStack(spacing: 13) {
                     let sample = memory.reading
                     let used = memory.history.points(seconds: 3600, now: sample?.date ?? Date()).map { ($0.date, Double($0.used)) }

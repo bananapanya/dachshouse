@@ -90,12 +90,18 @@ struct DiagnosticRun {
     private var peakCPU = [MemoryProcess.ID: Double]()
     private var pressure = MemoryPressure.unknown
     private var peakThermal = ProcessInfo.ThermalState.nominal
+    private var peakGPU, peakRead, peakWrite: Double?
     private(set) var seconds = 0
     private(set) var samples = 0
 
     mutating func record(_ sample: MemoryPoint, groups: [MemoryGroup]?, cpu: [MemoryProcess.ID: Double],
+                         hardware: HardwareReading? = nil,
                          thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) -> DiagnosticEvent? {
         if thermal.rawValue > peakThermal.rawValue { peakThermal = thermal }
+        func raise(_ peak: inout Double?, _ value: Double?) { if let value { peak = max(peak ?? 0, value) } }
+        raise(&peakGPU, hardware?.gpu)
+        raise(&peakRead, hardware?.disk?.read)
+        raise(&peakWrite, hardware?.disk?.written)
         guard let start else {
             start = sample
             pressure = sample.pressure
@@ -120,6 +126,12 @@ struct DiagnosticRun {
             DiagnosticApp(group, change: initial[group.id].map { group.bytes - $0 }, cpu: peakCPU[group.id])
         }
         if apps.isEmpty { detail += "  ·  앱 측정 불가" }
+        var peaks = [String]()
+        if let peakGPU { peaks.append("GPU 최고 " + cpuPercent(peakGPU)) }
+        if let peakRead, let peakWrite {
+            peaks.append("디스크 최고 읽기 " + TransferRate.text(peakRead) + ", 쓰기 " + TransferRate.text(peakWrite))
+        }
+        if !peaks.isEmpty { detail += "\n" + peaks.joined(separator: "  ·  ") }
         var leaders = Array(apps.sorted { ($0.change ?? .min) > ($1.change ?? .min) }.prefix(3))
         for app in apps.sorted(by: { ($0.cpu ?? -1) > ($1.cpu ?? -1) }).prefix(2)
             where !leaders.contains(where: { $0.id == app.id }) { leaders.append(app) }
@@ -180,7 +192,7 @@ struct Diagnostics {
     }
 
     mutating func observe(_ sample: MemoryPoint, groups: [MemoryGroup]?, allApps: Bool,
-                          cpu: [MemoryProcess.ID: Double], busy: Double?) -> [String] {
+                          cpu: [MemoryProcess.ID: Double], busy: Double?, hardware: HardwareReading? = nil) -> [String] {
         let date = sample.date
         let capture = shouldCapture(sample)
         if sample.pressure != .unknown { lastPressure = sample.pressure }
@@ -210,7 +222,7 @@ struct Diagnostics {
             }
             swaps.append((date, to))
         }
-        if let report = run?.record(sample, groups: groups, cpu: cpu) { add(report); run = nil }
+        if let report = run?.record(sample, groups: groups, cpu: cpu, hardware: hardware) { add(report); run = nil }
         guard groups != nil else { return [] }
         let live = Set(rows.map(\.id))
         appLoads = appLoads.filter { cpu[$0.key] != nil }
