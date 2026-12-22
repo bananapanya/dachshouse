@@ -2,7 +2,7 @@ import AppKit
 import IOKit.pwr_mgt
 
 enum BackgroundTab: String, CaseIterable {
-    case login = "로그인 항목", running = "실행 중", sleep = "잠자기"
+    case login = "로그인 항목", running = "실행 중", ports = "열린 포트", sleep = "잠자기"
 }
 
 struct LoginEntry: Identifiable {
@@ -122,12 +122,19 @@ struct SleepRequest: Identifiable {
     var id: String { "\(pid)-\(type)" }
     var title: String { type == "PreventUserIdleDisplaySleep" ? "화면 꺼짐 방지" : "잠자기 방지" }
 
+    /// Many apps still ask with the older NoIdleSleep and NoDisplaySleep names.
+    private static let names = [
+        "PreventUserIdleSystemSleep": "PreventUserIdleSystemSleep", "NoIdleSleepAssertion": "PreventUserIdleSystemSleep",
+        "PreventUserIdleDisplaySleep": "PreventUserIdleDisplaySleep", "NoDisplaySleepAssertion": "PreventUserIdleDisplaySleep",
+        "PreventSystemSleep": "PreventSystemSleep",
+    ]
+
     static func parsed(_ records: [NSNumber: [[String: Any]]]) -> [Self] {
         var result = [String: Self]()
         for (pid, requests) in records {
             for item in requests {
-                guard let type = item["AssertType"] as? String,
-                      ["PreventUserIdleSystemSleep", "PreventSystemSleep", "PreventUserIdleDisplaySleep"].contains(type),
+                guard let given = (item["AssertionTrueType"] ?? item["AssertType"]) as? String,
+                      let type = names[given],
                       (item["AssertLevel"] as? Int ?? 0) > 0 else { continue }
                 let row = Self(pid: pid.int32Value, process: item["Process Name"] as? String ?? "프로세스", type: type)
                 result[row.id] = row

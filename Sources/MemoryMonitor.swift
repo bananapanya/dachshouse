@@ -72,7 +72,7 @@ struct AppMemoryAlerts {
 }
 
 @MainActor final class MemoryMonitor: ObservableObject {
-    enum Surface { case mac, memory, summary, menu, detail, cpuMenu, dashboard, background, diagnosis, widget, widgetPreview }
+    enum Surface { case mac, memory, summary, menu, detail, cpuMenu, dashboard, background, diagnosis, quit, widget, widgetPreview }
     @Published private(set) var diagnostics = Diagnostics()
     @Published private(set) var startup: StartupSession?
     private var startupTimeout: Task<Void, Never>?
@@ -148,6 +148,7 @@ struct AppMemoryAlerts {
     private var surfaces = Set<Surface>()
     private var windowVisible = false
     private var previousCPU: CPUTicks?
+    private var cpuUptime: TimeInterval?
     private var cpuWarmup: Task<Void, Never>?
     private var cpuGeneration = 0
     private var observers = Set<AnyCancellable>()
@@ -247,7 +248,7 @@ struct AppMemoryAlerts {
     }
     private var showingApps: Bool {
         startup?.active == true || diagnostics.run != nil || surfaces.contains(.menu) ||
-        (windowVisible && !surfaces.isDisjoint(with: [.mac, .memory, .detail, .background, .diagnosis]))
+        (windowVisible && !surfaces.isDisjoint(with: [.mac, .memory, .detail, .background, .diagnosis, .quit]))
     }
     private var appCadence: TimeInterval? {
         if diagnostics.run != nil { return 2 }
@@ -291,9 +292,11 @@ struct AppMemoryAlerts {
         if cpu != nil { cpu = nil }
     }
 
-    private func updateCPU(_ ticks: CPUTicks?) {
+    func updateCPU(_ ticks: CPUTicks?, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        // Two refreshes in a row would divide a few 10 ms ticks and show 0%, 100% or nothing.
+        if ticks != nil, previousCPU != nil, let cpuUptime, (0..<0.5).contains(uptime - cpuUptime) { return }
         cpuWarmup?.cancel()
-        defer { previousCPU = ticks }
+        defer { previousCPU = ticks; cpuUptime = uptime }
         guard let ticks else { cpuDate = nil; cpu = nil; return }
         if let previousCPU {
             cpu = ticks.load(since: previousCPU)
@@ -306,6 +309,7 @@ struct AppMemoryAlerts {
                 self.cpu = next.load(since: ticks)
                 self.cpuDate = self.cpu == nil ? nil : Date()
                 self.previousCPU = next
+                self.cpuUptime = ProcessInfo.processInfo.systemUptime
             }
         }
     }

@@ -42,6 +42,8 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `MenuOptions.swift` · `MenuBar.swift` · `MenuArt.swift` | 메뉴 막대 여섯 항목의 값·아이콘·그래프, 통합 항목에 모은 값(`parts`), 화면별 메뉴 막대 카드(`MenuItemCard`), 게이지·링·여러 값 이미지 |
 | `Activity.swift` · `ActivityView.swift` | 시스템 변화와 정리·잠자기·발열 기록, 통합 메뉴용 최근 한 건과 화면별 기간·종류 필터 |
 | `Network.swift` · `NetworkView.swift` | 인터페이스별 전송량 차이, 다운로드·업로드 추이와 팝업 |
+| `AppTraffic.swift` | `nettop` 결과를 연결별로 비교해 앱별 전송량 합산. 주소는 해시로만 비교하고 남기지 않는다 |
+| `Ports.swift` · `PortsView.swift` | 현재 계정이 연 TCP 포트(`lsof`), 종료 직전 동일 프로세스 확인과 종료 요청 |
 | `Charts.swift` | 공통 시계열(`TrendLine`), 요약 카드의 작은 그래프(`Sparkline`), 증감 표시 |
 | `CareCenter.swift` · `CareMetrics.swift` · `CareProbes.swift` · `UpdateCheck.swift` | 주간 집계와 여유 공간 경고, 선택한 진단 명령 및 설치 출처별 버전 확인 |
 | `CareView.swift` · `CareToolsView.swift` | Mac 관리의 여덟 화면과 정리 확인창에서 함께 사용하는 백업 상태 |
@@ -61,7 +63,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Updates.swift` | 자동 업데이트(Sparkle), 제목 막대의 새 버전 배지(`UpdateBadgeAccessory`), 설정의 업데이트 그룹. 소스 빌드에서는 확인하지 않는다 |
 | `Relocation.swift` | 디스크 이미지·다운로드 폴더에서 실행하면 응용 프로그램 폴더로 옮기기(배포본만) |
 | `Measure.c` | 폴더 크기와 가장 최근 수정 시각(`fts`) |
-| `Tidy.swift` | 폴더 정리: 중복 파일(SHA-256), 버전 찾기(`VersionMatcher`), 분류 규칙(`SortRule`: 조건 `RuleCondition` + 폴더 단계 `FolderSegment`), **이동 직전 재확인(`applyTidy`)**, 되돌리기 기록(`TidyLog`) |
+| `Tidy.swift` | 폴더 정리: 큰 파일(실제 차지한 용량), 중복 파일(SHA-256), 버전 찾기(`VersionMatcher`), 분류 규칙(`SortRule`: 조건 `RuleCondition` + 폴더 단계 `FolderSegment`), **이동 직전 재확인(`applyTidy`)**, 되돌리기 기록(`TidyLog`) |
 | `MenuPet.swift` · `PetArt.swift` · `PetPortraits.swift` · `PetRun.swift` · `PetPicker.swift` | 메뉴 막대·위젯 친구의 품종과 털색, 포즈별 그림, 달리기, 고르는 화면 |
 | `DachsStyle.swift` | 화면 머리의 닥스 그림과 모양 편집 |
 | `Content.swift` · `Sidebar.swift` · `Navigation.swift` | 화면 전환과 시트, 사이드바, 화면 묶음과 단축키 |
@@ -74,7 +76,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
    어디를 볼지              실제 파일 확인·크기 측정                          규칙을 다시 만들어 재확인 후 이동
 ```
 
-`Layout`은 모든 경로의 출발점이다. `Layout(home:roots:temp:)`에 임시 폴더를 넣으면 실제 홈, Homebrew, Spotlight를 건드리지 않고 검사할 수 있다.
+`Layout`은 모든 경로의 출발점이다. `Layout(home:roots:temp:)`에 임시 폴더를 넣으면 실제 홈, Homebrew, Spotlight를 건드리지 않고 검사할 수 있다. `HouseModel`의 비동기 흐름은 `baseLayout`과 `scanTrash`를 바꿔 같은 방식으로 검사한다(`Tests/RefreshChecks.swift`).
 
 ## 저장하는 값
 
@@ -97,10 +99,12 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - **자동으로 파일을 훑지 않는다.** 여유 공간은 1시간마다, 내장 배터리는 전원 상태가 바뀔 때와 5분마다 확인한다. 배포본의 업데이트 확인은 실행할 때와 하루에 한 번 피드만 읽는다. 파일 검사 예외는 사용자가 직접 켠 자동 분류 하나다(`autoSortIfDue`). 꺼져 있는 것이 기본이고, 켜면 `tick()` 호출 시 주기가 됐는지 보고 분류할 폴더 바로 아래만 읽는다. 폴더 측정은 새로 고침을 누를 때만, 빌드 캐시 검사는 검사 시작을 누를 때만 한다. 검사 결과는 다시 검사할 때까지 남긴다. 내 Mac에 복귀했을 때 5분 이상 지난 용량은 `refreshCapacityIfStale()`로 갱신한다. 이때 자동 분류를 실행하지 않는다.
 - 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 시작 부하 측정(60초 동안 약 5초마다), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.
 - 기본 메모리 측정은 300초마다, CPU·메모리 메뉴와 상태 닥스는 15초마다, 아이콘 없이 알림만 켜면 30초마다 실행한다. 주간 외의 위젯이나 위젯 편집의 미리보기(`widgetPreview`)가 보이면 약 5초마다 시스템 CPU와 메모리를 확인한다. 위젯이나 상태 닥스만으로는 주기적인 프로세스 조회를 시작하거나 앱별 조회 주기를 단축하지 않는다.
-- 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 통합 항목에 모은 네트워크 값, 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 로그인 항목과 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
+- 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 통합 항목에 모은 네트워크 값, 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 앱별 전송량(`nettop`)은 네트워크 화면이 보일 때만 같은 주기로 읽고, 화면을 벗어난 동안의 전송은 더하지 않는다. 로그인 항목, 열린 포트, 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
 - `sfltool dumpbtm`은 실행할 때마다 관리자 암호를 묻는다. 사용자가 **등록 항목 읽기**를 누를 때만 실행하고(`refreshLogin(readRegistered:)`), 그 결과를 앱이 켜져 있는 동안 재사용한다. 탭 열기·새로 고침·시작 부하 측정은 사용자 에이전트만 다시 읽는다.
 - 저장 공간 메뉴나 상태 닥스를 켜거나 위젯이 보이면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
 - 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 응용 프로그램 상세의 종료 버튼(`AppQuitButton`)도 같다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
+- 열린 포트의 종료는 앱과 시스템 서비스가 아닌 프로세스에만 `SIGTERM`으로 요청한다(`ListeningPort.stop`). 직전에 PID·시작 시각·경로·포트를 다시 확인하고, 강제 종료는 넣지 않는다.
+- 명령줄 도구의 출력에서 경로나 이름을 읽을 때는 `utf8Environment`를 넘긴다. Finder에서 실행한 앱에는 로캘이 없어 한글이 `\xeb…`로 바뀌어 나온다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.
 - Swift 5 모드, macOS 14 타깃, Command Line Tools만으로 빌드되어야 한다. 배포본은 유니버설이지만 `LSRequiresNativeExecution`으로 Rosetta 실행을 막는다. Rosetta에서는 `vm_page_size`와 `mach_absolute_time` 단위가 달라 메모리와 앱별 CPU가 틀린다. 뷰 상태는 `@State` 대신 `@HouseState`를 쓴다.
 - 화면 문구는 한국어, 코드 주석과 커밋 메시지는 영어. 주석은 이유가 코드에 안 보일 때만 쓴다.

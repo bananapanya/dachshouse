@@ -65,6 +65,16 @@ struct TidyView: View {
     }
     @ViewBuilder private var options: some View {
         switch tab {
+        case .large:
+            HStack(spacing: 16) {
+                Picker("크기", selection: $model.tidySettings.largeMinimum) {
+                    ForEach([100_000_000, 500_000_000, 1_000_000_000, 5_000_000_000] as [Int64], id: \.self) { Text(diskText($0) + " 이상").tag($0) }
+                }.fixedSize()
+                Picker("정렬", selection: $model.tidySettings.largeOrder) {
+                    ForEach(LargeOrder.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.fixedSize()
+                Spacer()
+            }.font(.callout)
         case .duplicates:
             HStack(spacing: 16) {
                 Picker("크기", selection: $model.tidySettings.minimum) {
@@ -194,8 +204,10 @@ struct TidyResults: View {
                 Text(summary(groups)).font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
                 if let groups, !groups.isEmpty {
-                    let allOpen = groups.allSatisfy { expanded.contains($0.id) }
-                    Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
+                    if tab != .large {
+                        let allOpen = groups.allSatisfy { expanded.contains($0.id) }
+                        Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
+                    }
                     Button("모두 선택/해제") { model.toggleTidy(usable) }.font(.caption).disabled(usable.isEmpty || model.moving)
                 }
             }
@@ -208,7 +220,12 @@ struct TidyResults: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(groups) { group in
+                            if tab == .large {
+                                ForEach(large(groups)) { group in
+                                    TidyFileRow(model: model, group: group, file: group.files[0])
+                                    Divider()
+                                }
+                            } else { ForEach(groups) { group in
                                 let open = expanded.contains(group.id)
                                 TidyGroupHeader(model: model, group: group, open: open) {
                                     if open { expanded.remove(group.id) } else { expanded.insert(group.id) }
@@ -217,12 +234,12 @@ struct TidyResults: View {
                                     ForEach(group.files) { file in TidyFileRow(model: model, group: group, file: file).padding(.leading, 46) }
                                 }
                                 Divider()
-                            }
+                            } }
                         }
                     }
                 }
             } else {
-                EmptyBlock(icon: "folder", title: tab.rawValue, message: startMessage(tab), pose: .listen)
+                EmptyBlock(icon: "folder", title: startTitle(tab), message: startMessage(tab), pose: .listen)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
@@ -231,9 +248,17 @@ struct TidyResults: View {
                 Text("\(chosen.count)개 선택 · " + diskText(chosen.reduce(0) { $0 + $1.size })).font(.caption.monospacedDigit())
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
-                Button { model.reviewTidy() } label: { Label(actionTitle(tab), systemImage: tab == .duplicates || (tab == .versions && model.tidySettings.versionAction == .trash) ? "trash" : "folder") }
+                Button { model.reviewTidy() } label: { Label(actionTitle(tab), systemImage: tab == .large || tab == .duplicates || (tab == .versions && model.tidySettings.versionAction == .trash) ? "trash" : "folder") }
                     .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving)
             }
+        }
+    }
+    /// Files never opened come first when looking for what is no longer needed.
+    private func large(_ groups: [TidyGroup]) -> [TidyGroup] {
+        guard model.tidySettings.largeOrder == .unused else { return groups }
+        return groups.sorted { a, b in
+            let x = a.files[0].used ?? .distantPast, y = b.files[0].used ?? .distantPast
+            return x != y ? x < y : a.files[0].size > b.files[0].size
         }
     }
     private func summary(_ groups: [TidyGroup]?) -> String {
@@ -241,6 +266,7 @@ struct TidyResults: View {
         let files = groups.flatMap(\.removable)
         let bytes = diskText(files.reduce(0) { $0 + $1.size })
         switch model.tidyTab {
+        case .large: return "파일 \(files.count)개 · \(bytes)"
         case .duplicates: return "같은 파일 \(groups.count)묶음 · 지울 수 있는 사본 \(files.count)개 · \(bytes)"
         case .versions: return "버전이 여러 개인 문서 \(groups.count)개 · 이전 버전 \(files.count)개 · \(bytes)"
         case .sort: return "옮길 폴더 \(groups.count)곳 · 파일 \(files.count)개 · \(bytes)"
@@ -248,13 +274,23 @@ struct TidyResults: View {
     }
     private func emptyMessage(_ tab: TidyTab) -> String {
         switch tab {
+        case .large: return diskText(model.tidySettings.largeMinimum) + " 이상인 파일이 없습니다."
         case .duplicates: return "내용이 같은 파일이 없습니다."
         case .versions: return "버전 표시가 있는 문서가 없습니다."
         case .sort: return "폴더 바로 아래에 규칙과 일치하는 파일이 없습니다."
         }
     }
+    private func startTitle(_ tab: TidyTab) -> String {
+        switch tab {
+        case .large: return "공간을 많이 차지하는 파일 찾기"
+        case .duplicates: return "내용이 같은 파일 찾기"
+        case .versions: return "문서의 이전 버전 찾기"
+        case .sort: return "흩어진 파일을 폴더로 나누기"
+        }
+    }
     private func startMessage(_ tab: TidyTab) -> String {
         switch tab {
+        case .large: return "하위 폴더까지 찾습니다. 앱 패키지, 개발 프로젝트, iCloud에만 있는 파일은 제외합니다."
         case .duplicates: return "파일 내용을 비교합니다. iCloud에만 있는 파일은 제외합니다."
         case .versions: return "‘보고서 v2’, ‘보고서_최종’처럼 이름이 비슷한 문서를 찾습니다. 사진·동영상·음악은 제외합니다."
         case .sort: return "폴더 바로 아래의 파일만 검사합니다. 이동할 위치를 먼저 확인할 수 있습니다."
@@ -262,7 +298,7 @@ struct TidyResults: View {
     }
     private func actionTitle(_ tab: TidyTab) -> String {
         switch tab {
-        case .duplicates: return "휴지통으로 이동…"
+        case .large, .duplicates: return "휴지통으로 이동…"
         case .versions: return model.tidySettings.versionAction == .trash ? "휴지통으로 이동…" : "백업 폴더로 이동…"
         case .sort: return "폴더로 이동…"
         }
@@ -302,6 +338,7 @@ struct TidyGroupHeader: View {
     }
     private var detail: String {
         switch model.tidyTab {
+        case .large: return group.files.first.map { shortPath($0.folder) } ?? ""
         case .duplicates:
             return "같은 내용 \(group.files.count)개 · 남길 파일 " + (group.keepers.first.map { shortPath($0.url) } ?? "없음")
         case .versions:
@@ -316,6 +353,15 @@ struct TidyFileRow: View {
     @ObservedObject var model: HouseModel
     let group: TidyGroup
     let file: TidyFile
+    private var when: String {
+        guard model.tidyTab == .large else { return "수정 " + dayTime(file.modified) }
+        guard let used = file.used else { return "연 기록 없음 · 수정 " + longDay(file.modified) }
+        return "마지막으로 연 날 " + longDay(used)
+    }
+    /// Large files are often years old, so the year matters here.
+    private func longDay(_ date: Date) -> String {
+        date.formatted(.dateTime.year().month().day().locale(Locale(identifier: "ko_KR")))
+    }
     var body: some View {
         let kept = group.keep.contains(file.id)
         HStack(spacing: 9) {
@@ -332,13 +378,13 @@ struct TidyFileRow: View {
                     if kept { Text("남김").font(.system(size: 10, weight: .semibold)).foregroundStyle(Ink.accent) }
                     Text(file.name).lineLimit(1).truncationMode(.middle).font(.system(size: 12, weight: .medium))
                 }
-                Text(shortPath(file.folder) + "  ·  수정 " + dayTime(file.modified)).font(.system(size: 10))
+                Text(shortPath(file.folder) + "  ·  " + when).font(.system(size: 10))
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(file.id)
             }
             Spacer(minLength: 4)
             if let reason = model.tidyLock(file) { Label(reason, systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
             Text(diskText(file.size)).font(.caption.monospacedDigit()).lineLimit(1)
-            if model.tidyTab != .sort {
+            if model.tidyTab == .duplicates || model.tidyTab == .versions {
                 Button { model.setKept(file, in: group.id) } label: { Image(systemName: kept ? "star.slash" : "star") }
                     .buttonStyle(.plain).disabled(model.moving || (kept && (model.tidyTab == .duplicates || group.keep.count == 1)))
                     .help(kept ? "남기지 않기" : model.tidyTab == .duplicates ? "이 파일을 남기기" : "이 버전도 남기기")

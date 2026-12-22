@@ -2,8 +2,9 @@ import AppKit
 import ImageIO
 
 @MainActor func checkPets() throws {
-    let domain = "DachsHouse.PetChecks." + UUID().uuidString
+    let domain = "DachsHouse.PetChecks"
     let prefs = UserDefaults(suiteName: domain)!
+    prefs.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: domain) }
     let model = HouseModel(preferences: prefs)
     var options = MenuOptions(settings: ["dashboard": "mood", "age": "senior", "cpu": "runner",

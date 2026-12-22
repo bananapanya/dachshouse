@@ -19,10 +19,9 @@ struct BatteryView: View {
                     BatterySummary(sample: sample)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Label("충전 한도", systemImage: "bolt.circle").font(.headline)
+                            Text("충전 한도").font(.headline)
                             Spacer()
-                            Link(destination: batterySettings) { Label("시스템 배터리 설정", systemImage: "arrow.up.right") }
-                                .font(.callout)
+                            QuietLink(title: "시스템 배터리 설정", destination: batterySettings)
                         }
                         LimitControls()
                         if let limit = monitor.limit {
@@ -59,7 +58,7 @@ struct BatteryView: View {
     private var preferences: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("잔량 알림", systemImage: "bell").font(.headline)
+                Text("잔량 알림").font(.headline)
                 Spacer()
                 alertPicker(.low, title: "배터리 사용 중", levels: [10, 15, 20, 25, 30])
                 alertPicker(.high, title: "충전 중", levels: [60, 70, 75, 80, 85, 90, 95, 100])
@@ -94,21 +93,13 @@ private struct BatterySummary: View {
                     }.frame(height: 7).accessibilityHidden(true)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            PoseArt(pose: .stretch, height: 89)
             Divider()
             VStack(spacing: 12) {
-                healthRow("배터리 상태", sample.health.status.rawValue, warning: sample.health.status == .service)
-                healthRow("성능 최대치", sample.health.capacity.map { "\($0)%" } ?? "—")
-                healthRow("충전 사이클", sample.health.cycles.map { "\($0)회" } ?? "—")
-            }.font(.system(size: 13, weight: .semibold)).monospacedDigit().frame(width: 178)
+                FactRow(title: "배터리 상태", value: sample.health.status.rawValue, warning: sample.health.status == .service)
+                FactRow(title: "성능 최대치", value: sample.health.capacity.map { "\($0)%" } ?? "—")
+                FactRow(title: "충전 사이클", value: sample.health.cycles.map { "\($0)회" } ?? "—")
+            }.frame(width: 178)
         }.heroStyle()
-    }
-    private func healthRow(_ title: String, _ value: String, warning: Bool = false) -> some View {
-        HStack {
-            Text(title).fontWeight(.regular)
-            Spacer()
-            Text(value).foregroundStyle(warning ? Ink.clay : Ink.heroText)
-        }.accessibilityElement(children: .combine)
     }
 }
 
@@ -120,7 +111,7 @@ private struct LimitControls: View {
                 ForEach(limit.options, id: \.self) { value in
                     let selected = limit.current == value
                     Button { monitor.setLimit(value) } label: {
-                        Text("\(value)%").font(.system(size: 13, weight: .semibold, design: .rounded))
+                        Text("\(value)%").font(.system(size: 13, weight: .semibold)).monospacedDigit()
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
                             .foregroundStyle(selected ? Ink.paper : Ink.accent)
                             .background(selected ? Ink.accent : Ink.active, in: RoundedRectangle(cornerRadius: 7))
@@ -160,7 +151,7 @@ private struct PowerDetails: View {
     private func metric(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(value).font(.system(size: 17, weight: .semibold)).monospacedDigit()
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 }
@@ -172,7 +163,7 @@ struct BatteryUsagePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("최근 24시간 배터리 소모", systemImage: "chart.bar.xaxis").font(.headline)
+                Text("최근 24시간 배터리 소모").font(.headline)
                 Spacer()
                 Button(action: openSleep) { Label("잠자기 기록", systemImage: "arrow.right") }
                     .buttonStyle(ActionStyle())
@@ -219,7 +210,7 @@ struct BatteryUsagePanel: View {
 
     private func rate(_ value: Double) -> String { String(format: "%.1f", value) }
     private func value(_ text: String) -> some View {
-        Text(text).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(Ink.battery)
+        Text(text).font(.system(size: 21, weight: .semibold)).monospacedDigit()
     }
     private func interval(_ start: Date, _ end: Date, _ before: Int, _ after: Int) -> some View {
         let minutes = Int(end.timeIntervalSince(start) / 60)
@@ -242,7 +233,7 @@ private struct BatteryTrend: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("최근 \(minutes / 60)시간 잔량", systemImage: "chart.xyaxis.line").font(.headline).foregroundStyle(.primary)
+                Text("최근 \(minutes / 60)시간 잔량").font(.headline).foregroundStyle(.primary)
                 Spacer()
                 if points.count > 1 {
                     key("배터리 사용", color: Ink.battery)
@@ -303,7 +294,7 @@ struct BatteryMenu: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Label(sample.levelText, systemImage: sample.symbol)
-                            .font(.system(size: 25, weight: .bold, design: .rounded)).foregroundStyle(Ink.heroText)
+                            .font(.system(size: 25, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.heroText)
                         Text(sample.state.rawValue).font(.headline)
                         if let time = sample.estimate { Text(time).font(.caption) }
                     }

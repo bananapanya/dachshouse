@@ -24,7 +24,7 @@ struct ActivityView: View {
                     Picker("기간", selection: $hours) {
                         Text("1시간").tag(1)
                         Text("24시간").tag(24)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width: 158)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 }
                 HStack {
                     Picker("종류", selection: $category) {
@@ -32,7 +32,7 @@ struct ActivityView: View {
                         ForEach(ActivityRow.Category.allCases, id: \.self) { value in
                             Text(value.rawValue).tag(Optional(value))
                         }
-                    }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 540)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
                     Spacer()
                     Text("\(rows.count)건").font(.callout).foregroundStyle(.secondary)
                 }
@@ -55,7 +55,7 @@ struct ActivityView: View {
                                                 .font(.caption).foregroundStyle(.secondary)
                                         }.frame(width: 90, alignment: .trailing)
                                         Image(systemName: row.category.symbol).foregroundStyle(Ink.accent)
-                                            .frame(width: 34, height: 34).background(Ink.active, in: Circle())
+                                            .frame(width: 22)
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(row.title).font(.headline)
                                             Text(row.detail).font(.callout).foregroundStyle(.secondary)
@@ -65,7 +65,7 @@ struct ActivityView: View {
                                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                                     }.padding(.horizontal, 16).padding(.vertical, 13).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
-                                Divider().padding(.leading, 122)
+                                Divider().padding(.leading, 158)
                             }
                         }
                     }.panelStyle()

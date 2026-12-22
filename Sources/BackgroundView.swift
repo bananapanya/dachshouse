@@ -10,23 +10,22 @@ struct BackgroundView: View {
             HStack {
                 PageTitle(title: Page.background.rawValue)
                 Spacer()
-                Link(destination: URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!) {
-                    Label("로그인 항목 설정", systemImage: "arrow.up.right")
-                }.font(.callout)
-                RefreshButton(busy: model.backgroundTab == .login && model.loginBusy, action: refresh)
+                QuietLink(title: "로그인 항목 설정", destination: URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
+                RefreshButton(busy: (model.backgroundTab == .login && model.loginBusy) || (model.backgroundTab == .ports && model.portsBusy), action: refresh)
             }
             HStack {
                 Picker("백그라운드 보기", selection: $model.backgroundTab) {
                     ForEach(BackgroundTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 335)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 if model.backgroundTab != .sleep {
-                    ListSearch(placeholder: "이름 검색", text: $search).frame(width: 190)
+                    ListSearch(placeholder: model.backgroundTab == .ports ? "포트 번호 또는 이름" : "이름 검색", text: $search).frame(width: 190)
                 }
             }
             switch model.backgroundTab {
             case .login: login
             case .running: running
+            case .ports: PortList(model: model, search: search)
             case .sleep: sleep
             }
         }.padding(26)
@@ -43,6 +42,7 @@ struct BackgroundView: View {
         switch model.backgroundTab {
         case .login: model.refreshLogin()
         case .running: memory.refresh()
+        case .ports: model.refreshPorts()
         case .sleep: model.refreshSleepRequests()
         }
     }
@@ -145,7 +145,7 @@ struct BackgroundView: View {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("현재 잠자기 방지 요청", systemImage: "moon.zzz").font(.headline)
+                        Text("현재 잠자기 방지 요청").font(.headline)
                         Spacer()
                         if let date = model.sleepRequestDate { Text(dayTime(date) + " 확인").font(.caption).foregroundStyle(.secondary) }
                     }
@@ -162,7 +162,7 @@ struct BackgroundView: View {
                     } else { Text("잠자기 방지 요청 확인 불가").foregroundStyle(.secondary) }
                 }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("최근 24시간 잠자기", systemImage: "battery.75percent").font(.headline)
+                    Text("최근 24시간 잠자기").font(.headline)
                     if rests.isEmpty { Text("이번 실행 중 잠자기 기록 없음").foregroundStyle(.secondary) }
                     ForEach(rests, id: \.date) { event in
                         HStack {

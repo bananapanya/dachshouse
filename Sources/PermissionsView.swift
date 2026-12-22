@@ -20,6 +20,11 @@ struct DiskAccessBlock: View {
 }
 struct PermissionsPanel: View {
     @ObservedObject var model: HouseModel
+    /// Also true again once a move that was running when the page opened has finished.
+    private var unread: Bool {
+        guard case .unknown = model.permissions else { return false }
+        return !model.moving && !model.permissionsBusy
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("외장 디스크를 연결한 뒤 다시 검사하세요. 경로로 표시된 항목은 시스템 설정에서 해제하세요.")
@@ -46,7 +51,7 @@ struct PermissionsPanel: View {
                 Button { model.confirmPermissions = true } label: { Label("권한 지우기", systemImage: "hand.raised.slash") }
                     .buttonStyle(ActionStyle(primary: true)).disabled(!ready)
             }
-        }.onAppear { if case .unknown = model.permissions { model.refreshPermissions() } }
+        }.task(id: unread) { if unread { model.refreshPermissions() } }
     }
     @ViewBuilder private var content: some View {
         if model.permissionsBusy {

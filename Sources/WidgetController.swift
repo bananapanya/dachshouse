@@ -105,7 +105,7 @@ private struct WidgetSurface: View {
         model.$menuOptions.combineLatest(outputs, network.$showMenu, battery.$showMenu.combineLatest(battery.$reading))
             .receive(on: RunLoop.main)
             .map { options, shown, net, power in
-                (shown.0 && options[.dashboard].runs) || (shown.1 && options[.disk].runs) ||
+                (shown.0 && options.parts.isEmpty && options[.dashboard].runs) || (shown.1 && options[.disk].runs) ||
                 (shown.2 && options[.cpu].runs) || (shown.3 && options[.memory].runs) ||
                 (net && options[.network].runs) || (power.0 && battery.hasBattery && options[.battery].runs)
             }.removeDuplicates().sink { active in

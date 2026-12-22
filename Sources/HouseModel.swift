@@ -130,6 +130,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var registeredLogins: [LoginEntry]?
     @Published private(set) var sleepRequests: [SleepRequest]?
     @Published private(set) var sleepRequestDate: Date?
+    @Published private(set) var ports: [ListeningPort]?
+    @Published private(set) var portsDate: Date?
+    @Published private(set) var portsBusy = false
     @Published var history = DiskHistory()
     @Published var disk: VolumePoint?
     @Published var scanningFolders = Set<String>()
@@ -160,7 +163,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var review: Review?
     @Published var notice: Notice?
     @Published var scannedAt = [Page: Date]()
-    @Published var tidyTab = TidyTab.duplicates { didSet { if tidyTab != oldValue { tidyChecked.removeAll() } } }
+    @Published var tidyTab = TidyTab.large { didSet { if tidyTab != oldValue { tidyChecked.removeAll() } } }
     @Published var tidyGroups = [TidyTab: [TidyGroup]]() {
         didSet { for tab in TidyTab.allCases where tidyGroups[tab] == nil { tidyScanned[tab] = nil } }
     }
@@ -174,14 +177,18 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var scanning = Set<Page>()
     private var request = UUID()
     private var inventoryJob: Task<Void, Never>?
+    private var trashScan = UUID()
     // Stays off until start() reads the file, so an early capacity refresh cannot replace it.
     private var historyReadable = false
     private var clock: Timer?
     private var diskMenuTimer: Timer?
     private var initialized = false
+    // Checks replace these two so that they never read the real home folder or Trash.
+    var baseLayout = { Layout() }
+    var scanTrash: @Sendable () -> TrashState = { TrashBin.scan() }
     var layout: Layout {
         let extra = preferences.stringArray(forKey: "appFolders") ?? []
-        var l = Layout()
+        var l = baseLayout()
         l.appRoots += extra.map { URL(fileURLWithPath: $0) }
         l.projectRoots += (preferences.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
         return l
@@ -338,6 +345,32 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             sleepRequestDate = Date()
         }
     }
+    func refreshPorts() {
+        guard !portsBusy else { return }
+        portsBusy = true
+        Task {
+            ports = await Task.detached(priority: .userInitiated) { ListeningPort.list() }.value
+            portsDate = Date()
+            portsBusy = false
+        }
+    }
+    func stopPort(_ row: ListeningPort) {
+        guard !portsBusy else { return }
+        portsBusy = true
+        Task {
+            let result = await Task.detached(priority: .userInitiated) { ListeningPort.stop(row) }.value
+            ports = await Task.detached(priority: .userInitiated) { ListeningPort.list() }.value
+            portsDate = Date()
+            portsBusy = false
+            switch result {
+            case .stopped: break // The row leaves the list; a dialog would only repeat that.
+            case .changed: notice = Notice(title: "종료하지 않음", detail: "\(row.port)번 포트를 쓰는 프로세스가 바뀌었습니다. 새 목록을 확인하세요.")
+            case .refused: notice = Notice(title: "종료할 수 없음", detail: row.name + "에 종료를 요청하지 못했습니다.")
+            case .stillOpen: notice = Notice(title: "\(row.port)번 포트가 아직 열려 있음",
+                                             detail: "종료를 요청했지만 3초 안에 닫히지 않았습니다. 종료 중이거나, brew services 같은 관리 도구가 다시 실행했을 수 있습니다.")
+            }
+        }
+    }
     func isRunning(_ app: MacApp) -> Bool { app.placement.stray ? runningPaths.contains(app.id) : running.contains(app.bundleKey) }
     func copies(of app: MacApp) -> [MacApp] { apps.filter { $0.bundleKey == app.bundleKey && $0.id != app.id } }
     @discardableResult
@@ -435,14 +468,17 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     private func staleTrash() {
         trash = TrashState.unknown
+        trashScan = UUID() // A scan under way read the Trash before this change.
         if page == .trash { refreshTrash() }
     }
     func refreshTrash() {
         guard !trashBusy else { return }
         trashBusy = true
         Task {
-            trash = await Task.detached(priority: .userInitiated) { TrashBin.scan() }.value
+            let scan = trashScan, read = scanTrash
+            let found = await Task.detached(priority: .userInitiated) { read() }.value
             trashBusy = false
+            if scan == trashScan { trash = found } else if page == .trash { refreshTrash() }
         }
     }
     func emptyTrash() {
@@ -456,7 +492,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             moving = false
             emptying = false
             tick()
-            refreshTrash()
+            staleTrash()
             switch result {
             case .success:
                 let after = VolumePoint.read()
@@ -506,13 +542,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         inventoryJob = Task {
             let found = await Task.detached(priority: .utility) { locations.inventory() }.value
             guard !Task.isCancelled else { return }
+            let shown = appID
             apps = found
             checkedApps.formIntersection(found.map(\.id))
             if !found.contains(where: { $0.id == appID }) {
                 appID = found.first(where: { !$0.protected })?.id ?? found.first?.id
             }
             inventoryBusy = false
-            if page == .apps { reloadCandidates() }
+            if page == .apps { reloadCandidates(keeping: appID == shown ? checked : []) }
             let unsized = remeasure ? found : found.filter { appSizes[$0.id] == nil }
             for group in stride(from: 0, to: unsized.count, by: 6) {
                 guard !Task.isCancelled else { return }
@@ -526,7 +563,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
     }
     func selectApp(_ id: String) { appID = id; reloadCandidates() }
-    func reloadCandidates() {
+    /// `selection` survives a refresh of the same app, for the rows that are still there.
+    func reloadCandidates(keeping selection: Set<String> = []) {
         if page.scans { scan(page); return }
         let token = UUID()
         request = token
@@ -548,12 +586,15 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             guard token == request else { return }
             loading = false
             candidates = rows
+            checked = Set(rows.filter { selection.contains($0.id) && lockReason($0) == nil }.map(\.id))
             outsideOwners = owners
         }
     }
     func lockReason(_ item: Candidate) -> String? {
         if let id = item.ownerID, running.contains(id.lowercased()) { return "앱 실행 중" }
-        if runningPaths.contains(where: { $0 == item.id || $0.hasPrefix(item.id + "/") }) { return "이 위치의 앱 실행 중" }
+        // Called for every row on each redraw; building the path once keeps long lists responsive.
+        let path = item.id, inside = path + "/"
+        if runningPaths.contains(where: { $0 == path || (item.stamp.directory && $0.hasPrefix(inside)) }) { return "이 위치의 앱 실행 중" }
         return item.recentUse
     }
     func eligible(_ item: Candidate) -> Bool { !moving && lockReason(item) == nil }
@@ -629,7 +670,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             forget(report.moved)
             if let event = HouseEvent.trashed(report.moved, items: items) { record(event) }
             if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil; permissions = .unknown }
-            if page == .apps { discover(remeasure: false) }
+            // The page may have changed while files were moving; the app list is shared by several of them.
+            if page == .apps || items.contains(where: { $0.kind == .app }) { discover(remeasure: false) }
             tick()
         }
     }
@@ -653,7 +695,7 @@ extension HouseModel {
         if let i = tidySettings.sortTargets.firstIndex(of: url.path) { tidySettings.sortTargets.remove(at: i) } else { tidySettings.sortTargets.append(url.path) }
     }
     /// Asks for a folder and checks that it may be tidied.
-    func chooseTidyFolder(prompt: String) -> URL? {
+    func chooseTidyFolder(prompt: String, moves: Bool = true) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -661,10 +703,11 @@ extension HouseModel {
         panel.prompt = prompt
         guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return nil }
         if let reason = layout.tidyRefusal(url) { notice = Notice(title: "선택할 수 없는 폴더", detail: reason); return nil }
+        if moves, !Layout.canMoveSafely(in: url) { notice = Notice(title: "선택할 수 없는 폴더", detail: Layout.unsafeVolume); return nil }
         return url
     }
     func addTidyFolder(sort: Bool) {
-        guard let url = chooseTidyFolder(prompt: sort ? "분류할 폴더 추가" : "검사할 폴더 추가") else { return }
+        guard let url = chooseTidyFolder(prompt: sort ? "분류할 폴더 추가" : "검사할 폴더 추가", moves: sort) else { return }
         if !tidyScope.contains(where: { $0.path == url.path }) { tidySettings.extra.append(url.path) }
         if sort { if !tidySettings.sortTargets.contains(url.path) { tidySettings.sortTargets.append(url.path) } }
         else { tidySettings.off.removeAll { $0 == url.path } }
@@ -740,6 +783,8 @@ extension HouseModel {
             let keeper = g.keepers.first
             for f in g.removable where tidyChecked.contains(f.id) && tidyLock(f) == nil {
                 switch tab {
+                case .large:
+                    items.append(TidyItem(file: f, check: .large(minimum: s.largeMinimum), action: .trash))
                 case .duplicates:
                     guard let keeper, let digest = g.digest else { continue }
                     items.append(TidyItem(file: f, check: .duplicate(keeper: keeper, digest: digest), action: .trash))
@@ -787,14 +832,14 @@ extension HouseModel {
         }
     }
     /// Takes handled files out of every list and remembers the moves for undo.
-    private func finishTidy(_ report: TidyReport, auto: Bool) -> String? {
+    func finishTidy(_ report: TidyReport, auto: Bool) -> String? {
         let gone = Set(report.trashed + report.moved.map(\.from))
         if !gone.isEmpty {
             for (tab, groups) in tidyGroups {
                 tidyGroups[tab] = groups.compactMap { g in
                     var g = g
                     g.files.removeAll { gone.contains($0.id) }
-                    if tab != .sort && (g.files.count < 2 || g.keepers.isEmpty) { return nil }
+                    if tab != .sort && tab != .large && (g.files.count < 2 || g.keepers.isEmpty) { return nil }
                     return g.files.isEmpty ? nil : g
                 }
             }

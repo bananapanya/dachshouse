@@ -22,7 +22,9 @@ paths:
 | `Ink.paper` / `Ink.card` / `Ink.active` | 바탕 / 카드 / 버튼·선택 배경 |
 | `.panelStyle()` | 카드 테두리와 바탕. 목록처럼 안쪽 여백을 직접 정할 때 |
 | `.cardStyle()` | 여백 16의 카드. 일반 카드는 이것만 쓴다 |
-| `.heroStyle(height:)` | 상태 화면 맨 위의 따뜻한 요약 띠 |
+| `.heroStyle(height:)` | 상태 화면 맨 위의 단색 요약 띠 |
+| `FactRow` · `QuietLink` | 띠 안의 이름과 값 한 줄, 테두리 없는 이동 링크 |
+| `.listHeader()` | 스크롤 목록의 열 제목. `Section`의 `header`에 넣고 `pinnedViews`로 고정한다 |
 | `SectionTitle` · `MeasuredLabel` · `BigValue` | 목록 위 제목, 측정 시각(새로 고침 옆), 큰 숫자와 단위 |
 | `TrendLine` · `Sparkline` · `ChangeBadge` | 시계열, 요약 카드의 작은 그래프, 증감 |
 | `MenuItemCard(metric:)` | 상태 화면의 메뉴 막대 설정. 화면마다 따로 만들지 않는다 |
@@ -32,6 +34,9 @@ paths:
 | `EmptyBlock(pose:)` | 빈 화면 |
 | `SniffingProgress` | 검사 중 |
 
+- 꾸밈을 더하지 않는다. 그라데이션, 제목 앞 아이콘, 화면마다 놓는 마스코트, 둥근 숫자 글꼴을 쓰지 않는다. 닥스는 내 Mac의 띠와 빈 화면에만 둔다.
+- 같은 값을 한 화면에 두 번 보여 주지 않는다. 버튼만 봐도 아는 설명은 쓰지 않는다.
+- 열 제목을 `ScrollView` 밖에 두지 않는다. 스크롤 막대를 항상 표시하는 Mac에서 값과 어긋난다.
 - 색을 더할 때는 `Color(light:dark:)`로 두 테마 값을 함께 정하고, 두 테마에서 모두 확인한다.
 - 테마 선택은 `preferredColorScheme`과 `NSApp.appearance`에 같이 적용된다. 하나만 바꾸면 메뉴나 선택 창이 다른 테마로 뜬다.
 - 움직이는 그림은 `accessibilityReduceMotion`을 따른다.

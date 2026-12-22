@@ -321,7 +321,7 @@ struct StatusPopup: View {
     private var cpu: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("CPU 사용률", systemImage: "cpu").font(.headline)
-            Text(cpuPercent(memory.cpu?.busy)).font(.system(size: 28, weight: .bold, design: .rounded))
+            Text(cpuPercent(memory.cpu?.busy)).font(.system(size: 28, weight: .semibold)).monospacedDigit()
             Meter(fraction: memory.cpu?.busy, color: Ink.cpu)
             LabeledContent("사용자", value: cpuPercent(memory.cpu?.user))
             LabeledContent("시스템", value: cpuPercent(memory.cpu?.system))
@@ -342,7 +342,7 @@ struct StatusPopup: View {
                     .buttonStyle(.plain).help("용량 새로 고침").accessibilityLabel("용량 새로 고침")
             }
             if let disk = model.disk {
-                Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .bold, design: .rounded))
+                Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .semibold)).monospacedDigit()
                 Meter(fraction: Double(disk.free) / Double(disk.total), color: Ink.disk)
                 LabeledContent("사용 중", value: DiskMenuValue.used.text(disk))
                 LabeledContent("전체", value: diskText(disk.total))
@@ -496,7 +496,7 @@ struct MenuItemCard: View {
         let gathered = model.dashboardInserted && model.menuOptions.parts.contains(metric)
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Label("메뉴 막대", systemImage: "menubar.rectangle").font(.headline)
+                Text("메뉴 막대").font(.headline)
                 Spacer()
                 MenuBarPreview(metric: metric, model: model, dimmed: !shown.wrappedValue)
                 Toggle("메뉴 막대에 표시", isOn: shown).labelsHidden().toggleStyle(.switch).controlSize(.small)

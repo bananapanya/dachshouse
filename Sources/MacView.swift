@@ -169,10 +169,6 @@ struct MacView: View {
                             }.buttonStyle(.plain).help(group.app.name + " 메모리와 디스크 사용량 보기")
                         }
                     }.panelStyle()
-                    if memory.groups.count > leaders.count && !byCPU {
-                        Text("앱 \(memory.groups.count)개 중 상위 \(leaders.count)개 · 창을 키우면 더 보입니다")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
                 }
             }.padding(26)
         }
@@ -201,12 +197,8 @@ struct MacView: View {
         Button { model.switchPage(page) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Label(page.rawValue, systemImage: page.symbol).font(.headline)
+                    Text(page.rawValue).font(.headline)
                     Spacer()
-                    if let measuredAt {
-                        Text(measuredAt.formatted(.dateTime.hour().minute()) + " 측정")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).help(dayTime(measuredAt))
-                    }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .bottom, spacing: 8) {
@@ -215,18 +207,20 @@ struct MacView: View {
                         if let change {
                             ChangeBadge(text: period + " " + change.0, rising: change.1, warnsWhenUp: warnsWhenUp)
                         } else {
-                            Text(trend.isEmpty ? "기록 모으는 중" : "변화 기록 부족").font(.caption2).foregroundStyle(.secondary)
+                            Text(" ").font(.caption2).accessibilityHidden(true) // Holds the line until there is a change to show.
                         }
                     }.layoutPriority(1)
                     Spacer(minLength: 4)
-                    Sparkline(points: change == nil ? [] : trend, color: color, range: range).frame(width: 92, height: 36)
-                        .help("최근 \(period) 추이")
+                    if change != nil {
+                        Sparkline(points: trend, color: color, range: range).frame(minWidth: 36, maxWidth: 92).frame(height: 36)
+                            .help("최근 \(period) 추이")
+                    }
                 }
                 Meter(fraction: fraction, color: color)
                 Text(caption).font(.caption).foregroundStyle(.secondary)
             }.lineLimit(1).minimumScaleFactor(0.78).frame(maxWidth: .infinity, alignment: .leading)
                 .cardStyle().contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).help(measuredAt.map { dayTime($0) + " 측정" } ?? page.rawValue)
     }
 }
 
@@ -258,7 +252,7 @@ private struct CPUOverview: View {
         HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Label("CPU 사용률", systemImage: "cpu").font(.headline)
+                    Text("CPU 사용률").font(.headline)
                     Spacer()
                     if let measuredAt = memory.cpuDate {
                         Text(measuredAt.formatted(.dateTime.hour().minute().second())).font(.caption.monospacedDigit())
@@ -286,23 +280,24 @@ private struct CPUOverview: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("최근 사용률 추이").font(.caption.weight(.semibold))
+                    Text("최근 2분").font(.caption.weight(.semibold)).fixedSize()
                     Spacer()
                     if recent.count > 1 {
                         let values = recent.map(\.busy)
-                        Text("최고 " + cpuPercent(values.max()) + "  ·  평균 " + cpuPercent(values.reduce(0, +) / Double(values.count)))
-                            .font(.caption2.monospacedDigit()).opacity(0.8)
+                        let average = "평균 " + cpuPercent(values.reduce(0, +) / Double(values.count))
+                        ViewThatFits(in: .horizontal) {
+                            Text("최고 " + cpuPercent(values.max()) + "  ·  " + average).lineLimit(1)
+                            Text(average).lineLimit(1)
+                        }.font(.caption2.monospacedDigit()).opacity(0.8)
                     }
                 }
                 HStack(spacing: 5) {
                     VStack(alignment: .trailing) { Text("100%"); Spacer(); Text("50%"); Spacer(); Text("0%") }
                         .font(.system(size: 9).monospacedDigit()).opacity(0.7).frame(width: 27)
                     if recent.count > 1 {
-                        TrendLine(points: recent, color: Ink.cpu, duration: 120, gap: Double(memory.interval) * 2.5,
-                                  guides: true, dots: false)
+                        TrendLine(points: recent, color: Ink.cpu, duration: 120, gap: Double(memory.interval) * 2.5, guides: true)
                     } else {
                         Text("측정 중…").font(.caption).frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Ink.cpu.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
                     }
                 }
                 if let start = recent.first, let end = recent.last, recent.count > 1 {
@@ -314,11 +309,11 @@ private struct CPUOverview: View {
                 }
             }.frame(maxWidth: .infinity).help("전체 CPU 사용률 · 이 화면이 보이는 동안 측정한 값")
             DachsHeaderButton(model: model, size: 74).frame(width: 122)
-            VStack(spacing: 13) {
-                LabeledContent("논리 코어", value: "\(ProcessInfo.processInfo.processorCount)개")
-                LabeledContent("발열 상태", value: ProcessInfo.processInfo.thermalState.label)
-                LabeledContent("활성 시간", value: uptime).help("시동 후 잠자기를 제외한 시간")
-            }.frame(width: 154).font(.callout.monospacedDigit())
+            VStack(spacing: 11) {
+                FactRow(title: "논리 코어", value: "\(ProcessInfo.processInfo.processorCount)개")
+                FactRow(title: "발열", value: ProcessInfo.processInfo.thermalState.label)
+                FactRow(title: "켜진 시간", value: uptime).help("시동 후 잠자기를 제외한 시간")
+            }.frame(width: 148)
         }.heroStyle(height: 150)
     }
 }

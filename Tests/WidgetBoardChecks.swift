@@ -1,8 +1,9 @@
 import AppKit
 
 @MainActor func checkWidgetBoard() throws {
-    let domain = "DachsHouse.BoardChecks." + UUID().uuidString
+    let domain = "DachsHouse.BoardChecks"
     let prefs = UserDefaults(suiteName: domain)!
+    prefs.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: domain) }
     let legacy = WidgetOptions(enabled: true, compact: true, content: .battery, skin: .snow, age: .puppy)
     prefs.set(try JSONEncoder().encode(legacy), forKey: "widgetOptions")

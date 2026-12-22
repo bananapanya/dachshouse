@@ -77,6 +77,10 @@ struct CaskCatalog {
         }
     }
 }
+/// Apps opened from Finder have no locale, and command line tools then escape every Korean character in their output.
+var utf8Environment: [String: String] {
+    ProcessInfo.processInfo.environment.merging(["LC_ALL": "en_US.UTF-8"]) { $1 }
+}
 struct CommandResult { let code: Int32; let data: Data }
 func runCommand(_ executable: URL, _ arguments: [String], env: [String:String]? = nil) throws -> CommandResult {
     let process = Process(), pipe = Pipe()

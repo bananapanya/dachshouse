@@ -10,7 +10,7 @@ struct Sidebar: View {
             HStack(spacing: 4) {
                 if !compact {
                     DachsHeaderButton(model: model, size: 30)
-                    Text("DachsHouse").font(.system(size: 15, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.9)
+                    Text("DachsHouse").font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.9)
                     Spacer(minLength: 0)
                 }
                 Button { model.compactSidebar.toggle() } label: {

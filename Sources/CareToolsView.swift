@@ -51,7 +51,7 @@ struct UpdatePanel: View {
     @ViewBuilder private func update(_ app: MacApp, report: UpdateCheck) -> some View {
         switch app.source.channel {
         case .system:
-            Link("소프트웨어 업데이트", destination: URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!)
+            QuietLink(title: "소프트웨어 업데이트", destination: URL(string: "x-apple.systempreferences:com.apple.Software-Update-Settings.extension")!)
         case .store:
             if let version = center.storeVersions[app.id] {
                 Text(version == app.version ? "버전 일치" : "스토어 " + version).font(.callout)

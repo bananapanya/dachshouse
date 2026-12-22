@@ -151,7 +151,7 @@ struct AppResourceSheet: View {
     private func metric(_ label: String, _ value: String, highlight: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.callout).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(highlight ? Ink.clay : Ink.heroText).lineLimit(1).minimumScaleFactor(0.68)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

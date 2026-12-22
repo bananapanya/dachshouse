@@ -15,8 +15,6 @@ struct DiagnosisView: View {
                 ActivityMonitorButton()
             }
             HStack(spacing: 20) {
-                PoseArt(pose: log.run != nil ? .sniff : log.load.sustained ? .run : pressure == .normal ? .rest : .listen,
-                        height: 68).frame(width: 123)
                 VStack(alignment: .leading, spacing: 8) {
                     if let run = log.run {
                         Text("진단 중  ·  \(min(run.seconds, 30)) / 30초").font(.headline.monospacedDigit())
@@ -33,7 +31,7 @@ struct DiagnosisView: View {
                 }
                 Spacer()
                 if log.run == nil {
-                    Button { tracking = false; memory.startDiagnosis() } label: { Label("30초 진단 시작", systemImage: "waveform.path.ecg") }
+                    Button { tracking = false; memory.startDiagnosis() } label: { Text("30초 진단 시작") }
                         .buttonStyle(ActionStyle(primary: true))
                 } else {
                     Button("진단 중지") { memory.cancelDiagnosis() }.buttonStyle(ActionStyle())
@@ -43,7 +41,7 @@ struct DiagnosisView: View {
                 Picker("진단 보기", selection: $tracking) {
                     Text("진단 기록").tag(false)
                     Text("메모리 추적 \(log.tracked.count)").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 if tracking {
                     Toggle("지속 증가 알림", isOn: Binding(get: { memory.growthAlerts }, set: { on in
@@ -89,7 +87,7 @@ struct DiagnosisView: View {
                 }
                 if log.events.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label("진단 기록 없음", systemImage: "clock").font(.headline)
+                        Text("진단 기록 없음").font(.headline)
                         Text("메모리 압력 상승, 1분 이상 지속된 CPU 부하, 스왑 급증을 기록합니다.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).panelStyle()

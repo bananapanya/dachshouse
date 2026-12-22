@@ -332,7 +332,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try await MainActor.run {
             let domain = "DachsHouse.ThemeChecks" // Fixed name: cfprefsd rewrites the file after removal, so a UUID would pile up.
             let defaults = UserDefaults(suiteName: domain)!
-            defaults.removePersistentDomain(forName: domain)
+            defaults.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
             defer { defaults.removePersistentDomain(forName: domain) }
             _ = NSApplication.shared
             let model = HouseModel(preferences: defaults)
@@ -651,6 +651,9 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             model.switchPage(.tidy)
             try expect(!model.loading && model.tidyBusy.isEmpty && model.tidyScanned.isEmpty, "Opening the tidy page alone scans nothing")
         }
+        try checkTools(in: url("Tools"))
+        try await checkFileTools(in: url("FileTools"))
+        try await checkRefresh(in: url("Refresh"))
         try await checkBattery()
         try await checkMemory()
         try checkLifecycle()

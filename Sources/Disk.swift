@@ -147,18 +147,28 @@ extension Layout {
         return report
     }
     static func openFiles(_ files: [String]) -> Set<String> {
+        struct Node: Hashable { let device: Int32; let inode: UInt64 }
         var result = Set<String>()
-        for start in stride(from: 0, to: files.count, by: 64) {
-            let batch = Array(files[start..<min(start + 64, files.count)])
+        // Every run walks all processes, so few large batches are faster. 500 full-length paths still fit in ARG_MAX.
+        for start in stride(from: 0, to: files.count, by: 500) {
+            let batch = Array(files[start..<min(start + 500, files.count)])
+            var nodes = [Node: [String]]()
+            for path in batch {
+                if let s = Stamp(path) { nodes[Node(device: s.device, inode: s.inode), default: []].append(path) } else { result.insert(path) }
+            }
             let p = Process(), pipe = Pipe(), errors = Pipe()
             p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-            p.arguments = ["-nP", "-w", "-a", "-u", NSUserName(), "-Fn0", "--"] + batch
+            p.arguments = ["-nP", "-w", "-a", "-u", NSUserName(), "-FDi0", "--"] + batch
+            p.environment = utf8Environment
             p.standardOutput = pipe
             p.standardError = errors
             do {
                 try p.run()
+                var complaints = Data()
+                let drained = DispatchGroup()
+                DispatchQueue.global(qos: .userInitiated).async(group: drained) { complaints = errors.fileHandleForReading.readDataToEndOfFile() }
                 let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
-                let complaints = errors.fileHandleForReading.readDataToEndOfFile()
+                drained.wait()
                 p.waitUntilExit()
                 // lsof exits with 1 both when nothing is open and when it failed; only stderr tells them apart.
                 guard p.terminationStatus == 0 || p.terminationStatus == 1,
@@ -167,9 +177,14 @@ extension Layout {
                     continue
                 }
                 result.formUnion(gone)
+                // Matched by file, not by name: lsof escapes characters its locale cannot print.
+                var device: Int32?
                 for field in bytes.split(separator: 0) {
-                    let field = field.drop(while: { $0 == 10 })
-                    if field.first == 110 { result.insert(String(decoding: field.dropFirst(), as: UTF8.self)) }
+                    let field = String(decoding: field.drop(while: { $0 == 10 }), as: UTF8.self)
+                    if field.hasPrefix("D0x") { device = UInt32(field.dropFirst(3), radix: 16).map(Int32.init(bitPattern:)) }
+                    else if field.first == "i", let device, let inode = UInt64(field.dropFirst()) {
+                        result.formUnion(nodes[Node(device: device, inode: inode)] ?? [])
+                    }
                 }
             } catch { result.formUnion(batch) }
         }

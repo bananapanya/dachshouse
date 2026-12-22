@@ -7,7 +7,7 @@ let userHome = fm.homeDirectoryForCurrentUser.standardizedFileURL
 let applicationID = "com.bananapanya.dachshouse"
 func shortPath(_ url: URL) -> String { (url.path as NSString).abbreviatingWithTildeInPath }
 func diskText(_ n: Int64) -> String {
-    n == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: n, countStyle: .decimal)
+    (0..<1000).contains(n) ? "\(n) B" : ByteCountFormatter.string(fromByteCount: n, countStyle: .decimal)
 }
 func changeText(_ n: Int64) -> String { n == 0 ? "변화 없음" : (n > 0 ? "+" : "−") + diskText(abs(n)) }
 
@@ -54,6 +54,33 @@ struct Usage: Codable, Equatable {
 func physical(_ url: URL) -> Bool {
     let u = url.standardizedFileURL
     return u.resolvingSymlinksInPath().path == u.path
+}
+/// The same path spelled as it is stored, so a rule that says "pdf" finds an existing "PDF". Links are not followed.
+func diskSpelling(_ url: URL) -> URL {
+    func storedName(_ path: String) -> String? {
+        var list = attrlist()
+        list.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        list.commonattr = attrgroup_t(ATTR_CMN_NAME)
+        var buffer = [UInt8](repeating: 0, count: 1100)
+        guard getattrlist(path, &list, &buffer, buffer.count, UInt32(FSOPT_NOFOLLOW)) == 0 else { return nil }
+        return buffer.withUnsafeBytes { raw in
+            let start = 4 + Int(raw.loadUnaligned(fromByteOffset: 4, as: Int32.self))
+            guard start >= 12, start < raw.count else { return nil }
+            return String(decoding: raw[start...].prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+    var path = ""
+    var missing = false
+    for part in url.standardizedFileURL.pathComponents.dropFirst() {
+        // A mount point reports its volume's name, which may be unrelated to the folder it is mounted on.
+        if !missing, let stored = storedName(path + "/" + part) {
+            path += "/" + (stored.lowercased() == part.lowercased() ? stored : part)
+        } else {
+            missing = true
+            path += "/" + part
+        }
+    }
+    return path.isEmpty ? url : URL(fileURLWithPath: path, isDirectory: true)
 }
 func safeComponent(_ name: String) -> Bool {
     !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.utf8.contains(0)
@@ -106,14 +133,15 @@ struct Layout {
         claude = agentRoot("CLAUDE_CONFIG_DIR", ".claude")
         codex = agentRoot("CODEX_HOME", ".codex")
         if home.path == userHome.path {
+            var seen = Set<String>()
             projectRoots = ["Work", "Projects", "Developer", "dev", "Code", "src", "repos", "Documents/GitHub"]
-                .map { home.appendingPathComponent($0, isDirectory: true) }
+                .map { diskSpelling(home.appendingPathComponent($0, isDirectory: true)) }.filter { seen.insert($0.path).inserted }
             strayFinder = { spotlightApps(home: home) }
             registeredCopies = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
         }
     }
     func inventory() -> [MacApp] {
-        var seen = Set<String>(), result = [MacApp]()
+        var seen = Set<String>(), found = [(url: URL, stray: Bool)]()
         let catalog = CaskCatalog(prefixes: brewPrefixes)
         for base in appRoots {
             guard let e = fm.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey],
@@ -122,22 +150,21 @@ struct Layout {
                 let ext = u.pathExtension.lowercased()
                 if ext == "app" {
                     e.skipDescendants()
-                    guard seen.insert(u.standardizedFileURL.path).inserted,
-                          let app = describe(u, catalog: catalog, stray: false) else { continue }
-                    result.append(app)
+                    if seen.insert(u.standardizedFileURL.path).inserted { found.append((u, false)) }
                 } else if e.level >= 6 || (try? u.resourceValues(forKeys: [.isPackageKey]).isPackage) == true {
                     e.skipDescendants()
                 }
             }
         }
-        for u in strayFinder() where seen.insert(u.standardizedFileURL.path).inserted {
-            if let app = describe(u, catalog: catalog, stray: true) { result.append(app) }
-        }
-        return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        for u in strayFinder() where seen.insert(u.standardizedFileURL.path).inserted { found.append((u, true)) }
+        // Each app waits for pkgutil and a signature check.
+        return parallelMap(found) { describe($0.url, catalog: catalog, stray: $0.stray) }.compactMap { $0 }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     private func describe(_ u: URL, catalog: CaskCatalog, stray: Bool) -> MacApp? {
-        guard let b = Bundle(url: u), let ident = b.bundleIdentifier, safeComponent(ident) else { return nil }
-        let info = b.infoDictionary ?? [:]
+        guard let b = Bundle(url: u) else { return nil }
+        // Bundle keeps the first Info.plist it read for a path, so an app updated since then would show its old version.
+        let info = NSDictionary(contentsOf: u.appendingPathComponent("Contents/Info.plist")) as? [String: Any] ?? b.infoDictionary ?? [:]
+        guard let ident = info["CFBundleIdentifier"] as? String, safeComponent(ident) else { return nil }
         let name = (b.localizedInfoDictionary?["CFBundleDisplayName"] as? String)
             ?? (info["CFBundleDisplayName"] as? String) ?? u.deletingPathExtension().lastPathComponent
         let source = identifySource(u, catalog: catalog)

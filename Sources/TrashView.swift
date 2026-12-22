@@ -14,7 +14,7 @@ struct TrashView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(model.trash.summary ?? (model.trashBusy ? "확인 중" : "내용을 확인할 수 없음"))
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .font(.system(size: 22, weight: .semibold)).monospacedDigit()
                     Spacer()
                     if model.emptying { ProgressView().controlSize(.small); Text("비우는 중…").font(.caption).foregroundStyle(.secondary) }
                     Button { model.confirmEmpty = true } label: { Label("휴지통 비우기", systemImage: "trash.slash") }

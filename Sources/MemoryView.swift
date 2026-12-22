@@ -38,7 +38,7 @@ struct MemoryView: View {
             HStack {
                 Picker("메모리 보기", selection: $tab) {
                     ForEach(MemoryTab.allCases, id: \.self) { item in Text(item.rawValue).tag(item) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 370)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Text("\(monitor.interval)초마다 측정").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
@@ -64,7 +64,7 @@ private struct MemorySummary: View {
         HStack(spacing: 22) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Label("사용 중", systemImage: "memorychip").font(.headline)
+                    Text("사용 중").font(.headline)
                     Spacer()
                     Circle().fill(sample.pressure.color).frame(width: 9)
                     Text("메모리 압력 " + sample.pressure.label).font(.headline)
@@ -72,7 +72,7 @@ private struct MemorySummary: View {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     BigValue(value: memoryText(sample.used), suffix: "/  " + memoryText(sample.total), size: 34)
                     Spacer()
-                    Text("\(sample.percent)%").font(.system(size: 22, weight: .semibold, design: .rounded))
+                    Text("\(sample.percent)%").font(.system(size: 22, weight: .semibold)).monospacedDigit()
                 }
                 MemoryBar(sample: sample)
                 HStack {
@@ -85,12 +85,12 @@ private struct MemorySummary: View {
             }
             Divider()
             VStack(spacing: 13) {
-                LabeledContent("사용 가능", value: memoryText(sample.available)).font(.headline)
+                FactRow(title: "사용 가능", value: memoryText(sample.available))
                     .help("전체 메모리에서 사용량을 뺀 추정치로, 재사용 가능한 캐시 포함")
-                LabeledContent("캐시된 파일", value: memoryText(sample.cached))
-                LabeledContent("스왑 사용", value: memoryText(sample.swapUsed))
+                FactRow(title: "캐시된 파일", value: memoryText(sample.cached))
+                FactRow(title: "스왑 사용", value: memoryText(sample.swapUsed))
                     .help("시동 디스크를 가상 메모리로 사용하는 양")
-            }.font(.callout.monospacedDigit()).frame(width: 176)
+            }.frame(width: 176)
         }.heroStyle(height: 148)
     }
     private func key(_ name: String, _ bytes: Int64, _ index: Int, _ help: String) -> some View {
@@ -124,7 +124,7 @@ private struct MemorySettings: View {
                 MenuItemCard(metric: .memory, model: model)
                 VStack(alignment: .leading, spacing: 13) {
                     HStack {
-                        Label("새로 고침", systemImage: "clock.arrow.circlepath").font(.headline)
+                        Text("새로 고침").font(.headline)
                         Spacer()
                         Picker("새로 고침 간격", selection: $monitor.interval) {
                             ForEach(MemoryMonitor.intervals, id: \.self) { value in Text("\(value)초").tag(value) }
@@ -134,7 +134,7 @@ private struct MemorySettings: View {
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("메모리 알림", systemImage: "bell").font(.headline)
+                    Text("메모리 알림").font(.headline)
                     HStack {
                         alertPicker(.pressure, title: "압력")
                         Spacer()
@@ -147,7 +147,7 @@ private struct MemorySettings: View {
                     if let error = monitor.alertError { Text(error).font(.caption).foregroundStyle(Ink.clay) }
                 }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
-                    Label("종료 보호", systemImage: "shield").font(.headline)
+                    Text("종료 보호").font(.headline)
                     Text("앱 관리에서 방패 버튼으로 추가하세요. Finder와 DachsHouse는 항상 보호됩니다.")
                         .font(.caption).foregroundStyle(.secondary)
                     ForEach(monitor.protectedApps.keys.sorted(), id: \.self) { bundle in
@@ -185,7 +185,7 @@ struct MemoryMenu: View {
                     Text("압력 " + sample.pressure.label).font(.callout)
                 }
                 HStack(alignment: .firstTextBaseline) {
-                    Text(memoryText(sample.used)).font(.system(size: 26, weight: .semibold, design: .rounded))
+                    Text(memoryText(sample.used)).font(.system(size: 26, weight: .semibold)).monospacedDigit()
                     Text("/ " + memoryText(sample.total)).foregroundStyle(.secondary)
                     Spacer()
                     Text("\(sample.percent)%").font(.headline)

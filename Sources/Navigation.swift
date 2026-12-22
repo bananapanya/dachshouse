@@ -87,10 +87,22 @@ struct RefreshButton: View {
 struct AddFolderButton: View {
     let title: String
     var disabled = false
+    /// Known folders to offer first. ⌘O always opens the folder picker.
+    var suggested: [(name: String, add: () -> Void)] = []
     let action: () -> Void
     var body: some View {
-        Button(action: action) { Label(title, systemImage: "folder.badge.plus") }
-            .buttonStyle(ActionStyle()).disabled(disabled)
+        Group {
+            if suggested.isEmpty {
+                Button(action: action) { Label(title, systemImage: "folder.badge.plus") }
+            } else {
+                Menu {
+                    ForEach(suggested, id: \.name) { Button($0.name, action: $0.add) }
+                    Divider()
+                    Button("다른 폴더…", action: action)
+                } label: { Label(title, systemImage: "folder.badge.plus") }
+                    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+            }
+        }.buttonStyle(ActionStyle()).disabled(disabled)
             .help(title + " (⌘O)")
             .focusedSceneValue(\.addFolder, PageAction(title: title, perform: disabled ? nil : action))
     }

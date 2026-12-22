@@ -1,8 +1,9 @@
 import AppKit
 
 @MainActor func checkActivity() throws {
-    let id = "DachsHouse.ActivityChecks." + UUID().uuidString
+    let id = "DachsHouse.ActivityChecks"
     let prefs = UserDefaults(suiteName: id)!
+    prefs.removePersistentDomain(forName: id) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: id) }
     let model = HouseModel(preferences: prefs)
     let memory = MemoryMonitor(preferences: prefs)

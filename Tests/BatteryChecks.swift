@@ -1,8 +1,9 @@
 import Foundation
 
 @MainActor func checkBattery() async throws {
-    let domain = "DachsHouse.BatteryChecks." + UUID().uuidString
+    let domain = "DachsHouse.BatteryChecks"
     let preferences = UserDefaults(suiteName: domain)!
+    preferences.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
     defer { preferences.removePersistentDomain(forName: domain) }
     let house = HouseModel(preferences: preferences)
     house.switchPage(.battery)

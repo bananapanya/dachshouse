@@ -13,13 +13,14 @@ struct CareView: View {
                     let active = item == center.section
                     Button { center.section = item } label: {
                         HStack(spacing: 7) {
-                            Image(systemName: item.icon).frame(width: 20)
-                            Text(item.rawValue).font(.system(size: 13, weight: .semibold))
+                            Text(item.rawValue).font(.system(size: 13, weight: active ? .semibold : .regular))
                             Spacer(minLength: 0)
                             if center.busy.contains(item) { ProgressView().controlSize(.mini) }
-                        }.padding(.horizontal, 11).frame(height: 36)
-                            .foregroundStyle(active ? Color.white : Ink.accent)
-                            .background(active ? Ink.walnut : Ink.card, in: RoundedRectangle(cornerRadius: 9))
+                        }.padding(.horizontal, 11).frame(height: 32)
+                            .foregroundStyle(Ink.accent)
+                            .background(active ? Ink.active : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(active ? Ink.accent : .primary.opacity(0.12)))
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
@@ -64,7 +65,7 @@ struct CareAction: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 17, weight: .bold))
+            Text(title).font(.system(size: 17, weight: .semibold))
             Spacer()
             Button(busy ? "확인 중…" : button, action: action).buttonStyle(ActionStyle(primary: true)).disabled(busy)
         }
@@ -147,7 +148,7 @@ private struct BackupPanel: View {
                     .disabled(center.busy.contains(.backup) || center.backup?.destinations?.isEmpty != false)
                 Button("백업에서 복원…") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Time Machine.app")) }
                     .buttonStyle(ActionStyle())
-                Link("Time Machine 설정", destination: URL(string: "x-apple.systempreferences:com.apple.Time-Machine-Settings.extension")!)
+                QuietLink(title: "Time Machine 설정", destination: URL(string: "x-apple.systempreferences:com.apple.Time-Machine-Settings.extension")!)
             }
         }.alert("Time Machine 백업을 시작할까요?", isPresented: $confirm) {
             Button("취소", role: .cancel) {}

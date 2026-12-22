@@ -2,8 +2,9 @@ import AppKit
 import UserNotifications
 
 @MainActor func checkCare(in base: URL) async throws {
-    let id = "DachsHouse.CareChecks." + UUID().uuidString
+    let id = "DachsHouse.CareChecks"
     let prefs = UserDefaults(suiteName: id)!
+    prefs.removePersistentDomain(forName: id) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: id) }
     let model = HouseModel(preferences: prefs)
     let care = model.care

@@ -102,8 +102,9 @@ import Foundation
     try expect(data.value(.network) == "—" && data.upstream == "—" && data.value(.cpu) == "—" &&
                data.value(.memory) == "—" && data.series(.network).samples.isEmpty, "Missing samples never become zero")
 
-    let id = "DachsHouse.WidgetChecks." + UUID().uuidString
+    let id = "DachsHouse.WidgetChecks"
     let prefs = UserDefaults(suiteName: id)!
+    prefs.removePersistentDomain(forName: id) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: id) }
     let model = HouseModel(preferences: prefs)
     try expect(model.widget.design == .instruments && !model.widget.enabled, "The new dashboard starts hidden")

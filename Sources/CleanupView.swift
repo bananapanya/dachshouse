@@ -260,7 +260,7 @@ struct CleanupPage: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Label(k.rawValue, systemImage: k.symbol).font(.caption).foregroundStyle(.secondary)
                             Text(model.loading ? "…" : model.scannedAt[model.page] == nil ? "–" : model.candidates.filter { $0.kind == k }.sizeText)
-                                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                                .font(.system(size: 22, weight: .semibold))
                         }.padding(14).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
                     }
                 }

@@ -200,12 +200,16 @@ struct Diagnostics {
             add(.init(date: date, title: "전체 CPU 부하 지속", detail: "1분 이상 연속 측정에서 사용률 85% 이상",
                       apps: top.map { DiagnosticApp($0, change: nil, cpu: cpu[$0.id]) }))
         }
-        if let old = lastSwap, (0...600).contains(date.timeIntervalSince(old.date)),
-           let from = old.swap, let to = sample.swap, to - from >= 512 << 20 {
-            add(.init(date: date, title: "스왑 빠르게 증가",
-                      detail: dayTime(old.date) + " 이후 " + memoryChangeText(to - from), apps: []))
+        // Compare with the start of the ten minutes, not the last sample: frequent samples would hide a steady rise.
+        if let to = sample.swap {
+            if let old = lastSwap, let from = old.swap, to >= from, (0...600).contains(date.timeIntervalSince(old.date)) {
+                if to - from >= 512 << 20 {
+                    add(.init(date: date, title: "스왑 빠르게 증가",
+                              detail: dayTime(old.date) + " 이후 " + memoryChangeText(to - from), apps: []))
+                    lastSwap = sample
+                }
+            } else { lastSwap = sample }
         }
-        lastSwap = sample
         if let report = run?.record(sample, groups: groups, cpu: cpu) { add(report); run = nil }
         guard groups != nil else { return [] }
         let live = Set(rows.map(\.id))

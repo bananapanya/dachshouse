@@ -84,26 +84,28 @@ struct MemoryList: View {
                     }.buttonStyle(ActionStyle(primary: true)).disabled(selection.isEmpty || monitor.quitting)
                 }
             }.padding(.horizontal, 14).frame(height: 52)
-            HStack(spacing: 12) {
-                Text(showProcesses ? "프로세스" : "앱 \(visible.count)개").padding(.leading, showProcesses ? 0 : 29)
-                Spacer()
-                Text("PID").frame(width: 58, alignment: .trailing)
-                if !showProcesses { Text("CPU").frame(width: 55, alignment: .trailing) }
-                Text(showProcesses ? "실행 후 최대" : "프로세스").frame(width: showProcesses ? 89 : 52, alignment: .trailing)
-                Text("변화").frame(width: 90, alignment: .trailing)
-                Text("사용 중").frame(width: 82, alignment: .trailing)
-                Color.clear.frame(width: showProcesses ? 16 : 72, height: 1)
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 15).padding(.bottom, 8)
-            Divider()
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    if visible.isEmpty {
-                        Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록 조회 실패 · 다시 시도하세요.") : "검색 결과 없음")
-                            .foregroundStyle(.secondary).padding(26)
-                    }
-                    ForEach(visible) { row in
-                        line(row)
-                        Divider().padding(.leading, 15)
+                LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
+                    Section {
+                        if visible.isEmpty {
+                            Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록 조회 실패 · 다시 시도하세요.") : "검색 결과 없음")
+                                .foregroundStyle(.secondary).padding(26)
+                        }
+                        ForEach(visible) { row in
+                            line(row)
+                            Divider().padding(.leading, 15)
+                        }
+                    } header: {
+                        HStack(spacing: 12) {
+                            Text(showProcesses ? "프로세스" : "앱 \(visible.count)개").padding(.leading, showProcesses ? 0 : 29)
+                            Spacer()
+                            Text("PID").frame(width: 58, alignment: .trailing)
+                            if !showProcesses { Text("CPU").frame(width: 55, alignment: .trailing) }
+                            Text(showProcesses ? "실행 후 최대" : "프로세스").frame(width: showProcesses ? 89 : 52, alignment: .trailing)
+                            Text("변화").frame(width: 90, alignment: .trailing)
+                            Text("사용 중").frame(width: 82, alignment: .trailing)
+                            Color.clear.frame(width: showProcesses ? 16 : 72, height: 1)
+                        }.padding(.horizontal, 15).listHeader()
                     }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity).id(showProcesses)
@@ -290,16 +292,18 @@ struct AppQuitButton: View {
         Button(waiting ? "실행 확인 중…" : "앱 종료…") {
             if matches.isEmpty {
                 waiting = true
-                memory.refresh()
+                memory.display(.quit, visible: true) // This page shows no usage, so ask for one app list.
             } else { review = MemoryReview(groups: matches, force: false) }
         }.buttonStyle(ActionStyle()).controlSize(.small).disabled(waiting || memory.quitting)
             .help("PID와 시작 시각을 다시 확인한 뒤 종료를 요청합니다")
             .onChange(of: memory.refreshing) { _, busy in
                 guard waiting, !busy else { return }
                 waiting = false
+                defer { memory.display(.quit, visible: false) }
                 if !matches.isEmpty { review = MemoryReview(groups: matches, force: false) }
                 else { memory.result = Notice(title: "종료할 수 없음", detail: app.name + "은(는) 종료 보호 중이거나 이 위치에서 실행 중이 아닙니다.") }
             }
+            .onDisappear { memory.display(.quit, visible: false) }
             .sheet(item: $review) { plan in
                 MemoryQuitSheet(plan: plan) {
                     review = nil

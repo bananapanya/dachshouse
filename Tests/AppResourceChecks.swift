@@ -53,8 +53,9 @@ import AppKit
 
 @MainActor func checkMenuOptions() throws {
     try checkPets()
-    let domain = "DachsHouse.MenuChecks." + UUID().uuidString
+    let domain = "DachsHouse.MenuChecks"
     let preferences = UserDefaults(suiteName: domain)!
+    preferences.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
     defer { preferences.removePersistentDomain(forName: domain) }
     let model = HouseModel(preferences: preferences)
     preferences.set(["/Fixture/Apps"], forKey: "appFolders")

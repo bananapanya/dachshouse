@@ -12,27 +12,8 @@ struct Overview: View {
                     if let p = model.disk { MeasuredLabel(date: p.date) }
                     RefreshButton(busy: !model.scanningFolders.isEmpty) { model.refreshOverview() }
                 }
-                if let p = model.disk { CapacityTile(p: p) }
+                if let p = model.disk { CapacityBand(now: p, points: model.history.points) }
                 SpaceComparisonView(model: model)
-                TrendTile(points: model.history.points)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        SectionTitle(title: "측정 폴더", count: model.history.folders.count)
-                        Spacer()
-                        AddFolderButton(title: "폴더 추가") { model.pickFolder() }
-                    }
-                    Text("폴더를 추가하거나 새로 고칠 때 크기를 측정합니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    VStack(spacing: 0) {
-                        if model.history.folders.isEmpty {
-                            EmptyBlock(icon: "folder.badge.plus", title: "측정 폴더 없음", message: "크기 변화를 비교할 폴더를 추가하세요.")
-                        }
-                        ForEach(model.history.folders) { folder in
-                            FolderLine(model: model, folder: folder)
-                            if folder.id != model.history.folders.last?.id { Divider().padding(.leading, 57) }
-                        }
-                    }.panelStyle()
-                }
                 let changes = growth
                 if !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
@@ -68,97 +49,40 @@ struct Overview: View {
     }
 }
 
-struct CapacityTile: View {
-    let p: VolumePoint
-    var body: some View {
-        let used = max(0, p.total - p.free)
-        let fraction = min(1, Double(used) / Double(max(p.total, 1)))
-        HStack(spacing: 20) {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("여유 공간", systemImage: "internaldrive").font(.system(size: 12, weight: .semibold))
-                BigValue(value: diskText(p.free), size: 44)
-                Text("전체 " + diskText(p.total)).font(.subheadline)
-                GeometryReader { geo in
-                    Capsule().fill(Color.primary.opacity(0.12)).overlay(alignment: .leading) {
-                        Capsule().fill(Ink.disk).frame(width: geo.size.width * fraction)
-                    }
-                }.frame(height: 7).padding(.top, 6)
-                HStack { Text("사용 중 " + diskText(used)); Spacer(); Text("\(Int(fraction * 100))%") }
-                    .font(.caption.monospacedDigit())
-            }.frame(minWidth: 185, maxWidth: .infinity, alignment: .leading)
-            HouseArt().frame(maxWidth: .infinity, maxHeight: 158)
-        }.heroStyle(height: 180)
-
-    }
-}
-struct TrendTile: View {
+/// Free space now, and how the used space moved over the last day.
+struct CapacityBand: View {
+    let now: VolumePoint
     let points: [VolumePoint]
     var body: some View {
-        HStack(spacing: 18) {
-            VStack(alignment: .leading, spacing: 5) {
-                Label("사용량 추이", systemImage: "waveform.path.ecg").font(.headline)
-                Text("최근 24시간").font(.caption).foregroundStyle(.secondary)
-            }
-            let samples = points.filter { Date().timeIntervalSince($0.date) <= 86400 }
-            let values = samples.map { $0.total - $0.free }
-            let delta = (values.last ?? 0) - (values.first ?? 0)
-            Text(values.count > 1 ? changeText(delta) : "첫 측정").font(.system(size: 25, weight: .semibold, design: .rounded))
-            Canvas { ctx, size in
-                let maxY = size.height - 3
-                for f in [0.1, 0.5, 0.9] {
-                    var line = Path(); line.move(to: CGPoint(x: 0, y: maxY * f)); line.addLine(to: CGPoint(x: size.width, y: maxY * f))
-                    ctx.stroke(line, with: .color(.secondary.opacity(0.2)), style: .init(lineWidth: 0.8, dash: [3,4]))
+        let used = max(0, now.total - now.free)
+        let fraction = min(1, Double(used) / Double(max(now.total, 1)))
+        let day = points.filter { (0...86400).contains(now.date.timeIntervalSince($0.date)) && $0.total == now.total }
+        HStack(spacing: 24) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("여유 공간").font(.headline)
+                BigValue(value: diskText(now.free), suffix: "/  " + diskText(now.total), size: 40)
+                Meter(fraction: fraction, color: Ink.disk)
+                HStack { Text("사용 중 " + diskText(used)); Spacer(); Text("\(Int(fraction * 100))%") }
+                    .font(.caption.monospacedDigit())
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("최근 24시간 사용량").font(.headline)
+                    Spacer()
+                    if let first = day.first, let last = day.last, day.count > 1 {
+                        Text(changeText((last.total - last.free) - (first.total - first.free))).font(.callout.weight(.semibold).monospacedDigit())
+                    }
                 }
-                guard let minV = values.min(), let maxV = values.max(), let first = samples.first else { return }
-                let spread = Double(max(maxV - minV, 1))
-                let duration = max((samples.last?.date ?? first.date).timeIntervalSince(first.date), 1)
-                var line = Path()
-                for (i, v) in values.enumerated() {
-                    let x = 3 + (size.width - 6) * samples[i].date.timeIntervalSince(first.date) / duration
-                    let y = maxV == minV ? maxY / 2 : 3 + (maxY - 6) * (1 - Double(v - minV) / spread)
-                    let point = CGPoint(x: x, y: y)
-                    if i == 0 { line.move(to: point) } else { line.addLine(to: point) }
-                    if i == values.count-1 { ctx.fill(Path(ellipseIn: CGRect(x: x-3, y: y-3, width: 6, height: 6)), with: .color(Ink.disk)) }
+                if let first = day.first, let last = day.last, day.count > 1 {
+                    Sparkline(points: day.map { ($0.date, Double($0.total - $0.free)) }, color: Ink.disk).frame(maxHeight: .infinity)
+                    HStack { Text(dayTime(first.date)); Spacer(); Text(dayTime(last.date)) }.font(.caption.monospacedDigit())
+                } else {
+                    Text("두 번째 측정부터 변화가 표시됩니다.").font(.callout).foregroundStyle(.secondary)
+                        .frame(maxHeight: .infinity, alignment: .top)
                 }
-                ctx.stroke(line, with: .color(Ink.disk), lineWidth: 2)
-            }.accessibilityHidden(true)
-            Text(samples.last.map { dayTime($0.date) } ?? "측정 대기 중")
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(16).frame(height: 83).panelStyle()
-    }
-}
-struct FolderLine: View {
-    @ObservedObject var model: HouseModel
-    let folder: Watched
-    private var displayName: String {
-        model.layout.watchLocations.first { $0.id == folder.id }?.name ?? folder.url.lastPathComponent
-    }
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "folder.fill").foregroundStyle(Ink.accent).font(.title3)
-                .frame(width: 34, height: 34).background(Ink.active, in: RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(displayName).font(.headline)
-                Text(shortPath(folder.url)).lineLimit(1).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if model.scanningFolders.contains(folder.path) { ProgressView().controlSize(.small) }
-            if let issue = model.folderErrors[folder.path] { Text("측정 실패").foregroundStyle(Ink.clay).help(issue) }
-            else if let snapshot = folder.last {
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(diskText(snapshot.bytes) + (snapshot.partial ? "+" : "")).font(.headline.monospacedDigit())
-                    Text(snapshot.partial || folder.before?.partial == true ? "비교 불가" :
-                         folder.before.map { changeText(snapshot.bytes - $0.bytes) } ?? "첫 측정")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            Menu {
-                Button("지금 측정") { model.measure(folder.url) }
-                Button("폴더 열기") { showFolder(folder.url) }
-                Button("측정 목록에서 제거") { model.stopWatching(folder.path) }
-            } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        }.padding(14).contentShape(Rectangle()).onTapGesture { model.openFolder = folder.url }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.heroStyle(height: 146)
     }
 }
 

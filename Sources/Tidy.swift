@@ -5,13 +5,15 @@ import Foundation
 // Folder tidying: identical files, loose files sorted into folders, and older versions of a document.
 // Files are only moved to the Trash or renamed within one disk, never overwritten and never deleted.
 
-enum TidyTab: String, CaseIterable { case duplicates = "중복 파일", sort = "자동 분류", versions = "버전 정리" }
+enum TidyTab: String, CaseIterable { case large = "큰 파일", duplicates = "중복 파일", sort = "자동 분류", versions = "버전 정리" }
 
 struct TidyFile: Identifiable {
     let url: URL
     let stamp: Stamp
-    let size: Int64
+    var size: Int64
     let dataless: Bool // An iCloud placeholder: reading it would download the file.
+    var used: Date? = nil     // When it was last opened, if Spotlight knows
+    var allocated: Int64 = 0  // Space on disk. Virtual disks claim far more than they use.
     var links = 1      // Hard links. Trashing one name of several frees nothing.
     let root: URL
     var id: String { url.path }
@@ -28,6 +30,8 @@ enum KeepPolicy: String, CaseIterable, Codable {
 enum VersionAction: String, CaseIterable, Codable {
     case backupHere = "같은 폴더의 백업 폴더로", backupCentral = "지정한 백업 폴더로", trash = "휴지통으로"
 }
+
+enum LargeOrder: String, CaseIterable, Codable { case size = "큰 순", unused = "오래 안 연 순" }
 
 /// File kinds a person would name. Rules pick one from a menu instead of typing extensions.
 enum FileKind: String, CaseIterable, Codable {
@@ -491,6 +495,8 @@ struct TidySettings: Codable, Equatable {
     var rules = SortRule.standard
     var others = false              // Files no rule matches go to "기타"
     var minimum: Int64 = 1_000_000
+    var largeMinimum: Int64 = 500_000_000
+    var largeOrder = LargeOrder.size
     var keep = KeepPolicy.place
     var versionKeep = 1
     var versionAction = VersionAction.backupHere
@@ -506,6 +512,7 @@ struct TidySettings: Codable, Equatable {
         let d = TidySettings()
         off = value(.off, d.off); extra = value(.extra, d.extra); sortTargets = value(.sortTargets, d.sortTargets)
         rules = value(.rules, d.rules); others = value(.others, d.others)
+        largeMinimum = max(1_000_000, value(.largeMinimum, d.largeMinimum)); largeOrder = value(.largeOrder, d.largeOrder)
         minimum = value(.minimum, d.minimum); keep = value(.keep, d.keep)
         versionKeep = max(1, value(.versionKeep, d.versionKeep)); versionAction = value(.versionAction, d.versionAction)
         versionWords = value(.versionWords, d.versionWords)
@@ -524,6 +531,7 @@ struct TidySettings: Codable, Equatable {
 
     func needsRescan(_ tab: TidyTab, since old: Self) -> Bool {
         if tab == .sort { return sortTargets != old.sortTargets || rules != old.rules || others != old.others }
+        if tab == .large { return off != old.off || extra != old.extra || largeMinimum != old.largeMinimum }
         if off != old.off || extra != old.extra || backupName != old.backupName || central != old.central { return true }
         return tab == .duplicates ? minimum != old.minimum : versionWords != old.versionWords
     }
@@ -583,6 +591,7 @@ struct TidyGroup: Identifiable {
 }
 
 enum TidyCheck {
+    case large(minimum: Int64)
     case duplicate(keeper: TidyFile, digest: String)
     case version(keeper: TidyFile, key: String)
     case sort(destination: URL)
@@ -735,6 +744,12 @@ extension Layout {
         return nil
     }
 
+    /// ExFAT and FAT cannot refuse to overwrite an existing file during a rename, so nothing is moved between folders there.
+    static func canMoveSafely(in folder: URL) -> Bool {
+        (try? URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming != false
+    }
+    static let unsafeVolume = "이 디스크 형식(ExFAT·FAT)에서는 같은 이름의 파일을 덮어쓸 수 있어 옮기지 않아요"
+
     private func prepareDestination(_ dir: URL) throws {
         if let reason = placeRefusal(dir.path) { throw HouseError(reason) }
         // Validate the existing parent before creating anything below it, even for a nested rule.
@@ -769,7 +784,8 @@ extension Layout {
                           !isProtected(url.path), !isManagedFolder(entry) else { continue }
                     visit(url, root: root, depth: depth + 1)
                 } else if stamp.regular, !partial.contains(url.pathExtension.lowercased()), seen.insert(url.path).inserted {
-                    out.append(TidyFile(url: url, stamp: stamp, size: Int64(s.st_size), dataless: s.st_flags & 0x4000_0000 != 0, links: Int(s.st_nlink), root: root))
+                    out.append(TidyFile(url: url, stamp: stamp, size: Int64(s.st_size), dataless: s.st_flags & 0x4000_0000 != 0,
+                                        allocated: Int64(s.st_blocks) * 512, links: Int(s.st_nlink), root: root))
                 }
             }
         }
@@ -815,6 +831,22 @@ extension Layout {
         }
     }
 
+    // MARK: Large files
+
+    /// Files that take up at least `minimum` on this disk. iCloud placeholders and hard links would free nothing.
+    static func largeFiles(_ files: [TidyFile], minimum: Int64) -> [TidyFile] {
+        files.filter { !$0.dataless && $0.links == 1 && $0.allocated >= max(1, minimum) }
+            .map { file in
+                var file = file
+                file.size = file.allocated
+                return file
+            }.sorted { $0.size != $1.size ? $0.size > $1.size : $0.id < $1.id }
+    }
+    /// The last time a person opened the file. The file system's access date also moves when Spotlight or a backup reads it.
+    static func lastOpened(_ url: URL) -> Date? {
+        MDItemCreateWithURL(nil, url as CFURL).flatMap { MDItemCopyAttribute($0, kMDItemLastUsedDate) as? Date }
+    }
+
     // MARK: Versions
 
     static func versionFamilies(_ files: [TidyFile], _ matcher: VersionMatcher) -> [(key: String, files: [TidyFile])] {
@@ -848,11 +880,11 @@ extension Layout {
             guard let parts = rule.path(ctx) else { continue }
             var folder = rule.destination.map { URL(fileURLWithPath: $0) } ?? f.folder
             for part in parts { folder.appendPathComponent(part) }
-            folder = folder.standardizedFileURL
+            folder = diskSpelling(folder)
             return folder.path == f.folder.path ? nil : SortPlace(rule: rule.name, id: rule.id, folder: folder) // Already in place: it stays.
         }
         guard s.others else { return nil }
-        let folder = f.folder.appendingPathComponent("기타").standardizedFileURL
+        let folder = diskSpelling(f.folder.appendingPathComponent("기타"))
         return folder.path == f.folder.path ? nil : SortPlace(rule: "규칙에 없는 파일", id: nil, folder: folder)
     }
 
@@ -863,6 +895,12 @@ extension Layout {
         if s.backupNameValid { names.insert(s.backupName) }
         if let central = s.central { skip.insert(URL(fileURLWithPath: central).standardizedFileURL.path) }
         switch tab {
+        case .large:
+            return Self.largeFiles(tidyFiles(roots, recursive: true), minimum: s.largeMinimum).map { file in
+                var file = file
+                file.used = Self.lastOpened(file.url)
+                return TidyGroup(id: file.id, title: file.name, files: [file])
+            }
         case .duplicates:
             let sets = Self.duplicateSets(tidyFiles(roots, recursive: true, skipping: skip, skippingNames: names), minimum: s.minimum)
             return sets.map { set in
@@ -916,6 +954,12 @@ extension Layout {
             if open.contains(f.id) { fail("앱이 열어 둔 파일"); continue }
             var destination: URL?
             switch item.check {
+            case .large(let minimum):
+                var info = stat()
+                guard lstat(f.id, &info) == 0, Stamp(info: info) == f.stamp, info.st_nlink == 1, info.st_flags & 0x4000_0000 == 0,
+                      Int64(info.st_blocks) * 512 >= minimum else {
+                    fail("검사 후 크기가 바뀌었어요. 다시 검사하세요"); continue
+                }
             case .duplicate(let keeper, let digest):
                 guard !selected.contains(keeper.stamp) else { fail("남길 파일도 함께 골랐어요"); continue }
                 let key = keeper.id + "\n" + digest
@@ -952,6 +996,7 @@ extension Layout {
                 }
                 do {
                     let dir = destination.standardizedFileURL
+                    guard Self.canMoveSafely(in: f.folder) else { throw HouseError(Self.unsafeVolume) }
                     try prepareDestination(dir)
                     guard let d = Stamp(dir.path), d.directory else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
                     guard d.device == f.stamp.device else { throw HouseError("다른 디스크로는 옮기지 않아요") }

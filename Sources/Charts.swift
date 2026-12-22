@@ -9,7 +9,7 @@ struct TrendLine: View {
     var floor: Double = 1
     var breaks = Set<Date>()
     var guides = false
-    var dots = true
+    var dots = false
 
     static func cpu(_ samples: [AppCPU.Point], interval: Int) -> Self {
         Self(points: samples.map { ($0.date, $0.fraction) }, color: Ink.colors[2], duration: 300,
@@ -38,7 +38,10 @@ struct TrendLine: View {
                 else { segments.append([position]) }
                 last = date
             }
-            let shade = Gradient(colors: [color.opacity(0.26), color.opacity(0.02)])
+            var base = Path()
+            base.move(to: CGPoint(x: 0, y: size.height - 3))
+            base.addLine(to: CGPoint(x: size.width, y: size.height - 3))
+            context.stroke(base, with: .color(.secondary.opacity(0.35)), lineWidth: 0.8)
             for segment in segments {
                 guard let first = segment.first, let tail = segment.last else { continue }
                 var line = Path()
@@ -48,8 +51,8 @@ struct TrendLine: View {
                     area.addLine(to: CGPoint(x: tail.x, y: size.height - 3))
                     area.addLine(to: CGPoint(x: first.x, y: size.height - 3))
                     area.closeSubpath()
-                    context.fill(area, with: .linearGradient(shade, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-                    context.stroke(line, with: .color(color), style: .init(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                    context.fill(area, with: .color(color.opacity(0.10)))
+                    context.stroke(line, with: .color(color), style: .init(lineWidth: 1.5, lineJoin: .round))
                 }
                 if dots || segment.count == 1 {
                     for point in (dots ? segment : [first]) {
@@ -60,7 +63,7 @@ struct TrendLine: View {
             if let tail = segments.last?.last {
                 context.fill(Path(ellipseIn: CGRect(x: tail.x - 3, y: tail.y - 3, width: 6, height: 6)), with: .color(color))
             }
-        }.background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 7)).accessibilityHidden(true)
+        }.accessibilityHidden(true)
     }
 }
 
@@ -88,13 +91,7 @@ struct Sparkline: View {
             }
             var path = Path()
             path.addLines(line)
-            var area = path
-            area.addLine(to: CGPoint(x: line[line.count - 1].x, y: size.height))
-            area.addLine(to: CGPoint(x: line[0].x, y: size.height))
-            area.closeSubpath()
-            context.fill(area, with: .linearGradient(Gradient(colors: [color.opacity(0.3), color.opacity(0.02)]),
-                                                     startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
-            context.stroke(path, with: .color(color), style: .init(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            context.stroke(path, with: .color(color), style: .init(lineWidth: 1.4, lineJoin: .round))
             let tail = line[line.count - 1]
             context.fill(Path(ellipseIn: CGRect(x: tail.x - 2.6, y: tail.y - 2.6, width: 5.2, height: 5.2)), with: .color(color))
         }.accessibilityHidden(true)

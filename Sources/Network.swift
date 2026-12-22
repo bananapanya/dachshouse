@@ -9,11 +9,17 @@ struct TransferCounters: Equatable {
         guard links.count == previous.count else { return nil }
         var down = 0.0, up = 0.0
         for (name, value) in links {
-            guard let old = previous[name], value.down >= old.down, value.up >= old.up else { return nil }
-            down += Double(value.down - old.down)
-            up += Double(value.up - old.up)
+            guard let old = previous[name], let received = step(value.down, old.down), let sent = step(value.up, old.up) else { return nil }
+            down += Double(received)
+            up += Double(sent)
         }
         return (down, up)
+    }
+    /// macOS hands this app 32-bit interface counters, so they start over every 4 GB. A smaller drop is a reset link.
+    private static func step(_ new: UInt64, _ old: UInt64) -> UInt64? {
+        if new >= old { return new - old }
+        guard old <= UInt32.max, old - new > 1 << 31 else { return nil }
+        return new + (1 << 32) - old
     }
 
     static func includes(_ name: String) -> Bool {
@@ -115,6 +121,10 @@ struct TransferHistory {
     enum Surface { case page, popup, dashboard, widget, widgetPreview, quality, status }
     @Published private(set) var history = TransferHistory()
     @Published private(set) var interfaces = [String]()
+    /// Per-app transfer. Read only while the network page is visible.
+    @Published private(set) var apps = AppTraffic()
+    private var readingApps = false
+    private var appToken = 0
     @Published var showMenu: Bool {
         didSet {
             guard oldValue != showMenu else { return }
@@ -154,6 +164,7 @@ struct TransferHistory {
     func setSleeping(_ value: Bool) {
         sleeping = value
         history.pause()
+        pauseApps()
         schedule(force: true)
     }
 
@@ -165,7 +176,39 @@ struct TransferHistory {
 
     func display(_ surface: Surface, visible show: Bool) {
         if show { visible.insert(surface) } else { visible.remove(surface) }
+        if surface == .page && !show { pauseApps() }
         schedule()
+        if surface == .page && show { sampleApps() }
+    }
+
+    func resetApps() {
+        appToken &+= 1
+        apps = AppTraffic()
+        sampleApps()
+    }
+
+    private func pauseApps() {
+        appToken &+= 1 // A reading still under way belongs to the interval that just ended.
+        apps.pause()
+    }
+
+    private func sampleApps() {
+        guard !observers.isEmpty, !sleeping, visible.contains(.page), !readingApps else { return }
+        readingApps = true
+        let token = appToken, running = TrafficOwner.apps()
+        Task {
+            let (snapshot, owners, time, date) = await Task.detached(priority: .utility) {
+                let snapshot = TrafficSnapshot.read()
+                let time = ProcessInfo.processInfo.systemUptime, date = Date()
+                let owners = (snapshot?.names ?? [:]).reduce(into: [pid_t: TrafficOwner]()) { result, item in
+                    result[item.key] = TrafficOwner.find(item.key, name: item.value, apps: running)
+                }
+                return (snapshot, owners, time, date)
+            }.value
+            readingApps = false
+            guard token == appToken else { sampleApps(); return }
+            apps.observe(snapshot, time: time, date: date) { owners[$0] ?? TrafficOwner(id: "pid:\($0)", name: "PID \($0)", url: nil) }
+        }
     }
 
     private func schedule(force: Bool = false) {
@@ -176,7 +219,10 @@ struct TransferHistory {
         guard let cadence else { history.pause(); interfaces = []; return }
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: cadence, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sample() }
+            Task { @MainActor in
+                self?.sample()
+                self?.sampleApps()
+            }
         }
         timer?.tolerance = cadence * 0.1
     }

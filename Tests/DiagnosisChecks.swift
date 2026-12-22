@@ -4,8 +4,9 @@ import AppKit
     #if HOUSE_TESTS
     try checkWidgetData()
     #endif
-    let id = "DachsHouse.DiagnosticChecks." + UUID().uuidString
+    let id = "DachsHouse.DiagnosticChecks"
     let prefs = UserDefaults(suiteName: id)!
+    prefs.removePersistentDomain(forName: id) // Left behind if an earlier run stopped halfway.
     defer { prefs.removePersistentDomain(forName: id) }
     let house = HouseModel(preferences: prefs)
     let monitor = MemoryMonitor(preferences: prefs)

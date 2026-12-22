@@ -88,8 +88,9 @@ import SwiftUI
     }
 
     private static func checkPanels() async {
-        let name = "DachsHouse.WindowChecks." + UUID().uuidString
+        let name = "DachsHouse.WindowChecks"
         let prefs = UserDefaults(suiteName: name)!
+        prefs.removePersistentDomain(forName: name) // Left behind if an earlier run stopped halfway.
         defer { prefs.removePersistentDomain(forName: name) }
         let model = HouseModel(preferences: prefs)
         let memory = MemoryMonitor(preferences: prefs)

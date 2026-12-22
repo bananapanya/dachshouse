@@ -6,19 +6,6 @@ import UserNotifications
 enum CareSection: String, CaseIterable {
     case week = "주간 요약", backup = "백업과 복원", storage = "여유 공간 알림", drives = "디스크 상태"
     case updates = "업데이트", startup = "시작 시 사용량", network = "연결 품질", developer = "개발 환경"
-
-    var icon: String {
-        switch self {
-        case .week: return "calendar"
-        case .backup: return "clock.arrow.circlepath"
-        case .storage: return "bell.badge"
-        case .drives: return "externaldrive"
-        case .updates: return "arrow.down.app"
-        case .startup: return "speedometer"
-        case .network: return "network"
-        case .developer: return "hammer"
-        }
-    }
 }
 
 @MainActor final class CareCenter: ObservableObject {

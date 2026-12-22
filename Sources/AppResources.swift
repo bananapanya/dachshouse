@@ -17,6 +17,13 @@ struct AppFocus: Identifiable {
         instance = group.id
     }
 
+    init(name: String, bundle: String, url: URL) {
+        self.name = name
+        self.bundle = bundle
+        self.url = url
+        instance = nil
+    }
+
     init(_ app: MacApp) {
         name = app.name
         bundle = app.bundle

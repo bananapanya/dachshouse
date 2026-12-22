@@ -42,10 +42,8 @@ enum Ink {
                              dark: NSColor(red: 0.62, green: 0.40, blue: 0.22, alpha: 1))
     static let heroText = Color(light: NSColor(red: 0.265, green: 0.176, blue: 0.113, alpha: 1),
                                 dark: NSColor(red: 0.965, green: 0.912, blue: 0.835, alpha: 1))
-    static let heroStart = Color(light: NSColor(red: 0.988, green: 0.948, blue: 0.851, alpha: 1),
-                                 dark: NSColor(red: 0.232, green: 0.178, blue: 0.143, alpha: 1))
-    static let heroEnd = Color(light: NSColor(red: 0.925, green: 0.843, blue: 0.721, alpha: 1),
-                               dark: NSColor(red: 0.345, green: 0.258, blue: 0.195, alpha: 1))
+    static let band = Color(light: NSColor(red: 0.941, green: 0.898, blue: 0.827, alpha: 1),
+                            dark: NSColor(red: 0.243, green: 0.194, blue: 0.160, alpha: 1))
     static let colors = [Color(red: 0.17, green: 0.44, blue: 0.35), Color(red: 0.81, green: 0.51, blue: 0.28),
                          Color(red: 0.41, green: 0.55, blue: 0.68), Color(red: 0.69, green: 0.64, blue: 0.39),
                          Color(red: 0.61, green: 0.47, blue: 0.60)]
@@ -71,14 +69,30 @@ extension View {
         background(RoundedRectangle(cornerRadius: 11).fill(Ink.card))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(0.09)))
     }
+    /// Column titles for a list, as the header of a pinned section. Placed above the scroll view instead,
+    /// they would not line up with the rows on a Mac that always shows scroll bars.
+    func listHeader() -> some View {
+        VStack(spacing: 0) {
+            font(.caption).foregroundStyle(.secondary).frame(height: 30)
+            Divider()
+        }.background(Ink.card)
+    }
     /// A padded card. Use this instead of choosing a padding per screen.
     func cardStyle() -> some View { padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle() }
-    /// The warm summary band at the top of a status screen.
+    /// The flat summary band at the top of a status screen.
     func heroStyle(height: CGFloat? = nil) -> some View {
         padding(.horizontal, 20).padding(.vertical, 16).frame(height: height)
             .foregroundStyle(Ink.heroText)
-            .background(LinearGradient(colors: [Ink.heroStart, Ink.heroEnd], startPoint: .leading, endPoint: .trailing),
-                        in: RoundedRectangle(cornerRadius: 14))
+            .background(Ink.band, in: RoundedRectangle(cornerRadius: 11))
+    }
+}
+/// Text link into System Settings or another app. A bare `Link` would use the system blue.
+struct QuietLink: View {
+    let title: String
+    let destination: URL
+    var body: some View {
+        Link(destination: destination) { Label(title, systemImage: "arrow.up.right") }
+            .font(.callout).foregroundStyle(Ink.accent)
     }
 }
 /// Heading above a list or group of cards.
@@ -102,6 +116,19 @@ struct MeasuredLabel: View {
             .font(.caption.monospacedDigit()).foregroundStyle(.secondary).help(dayTime(date) + " 측정")
     }
 }
+/// One fact in a summary band: the name on the left edge, its value on the right.
+struct FactRow: View {
+    let title: String
+    let value: String
+    var warning = false
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+            Spacer(minLength: 0)
+            Text(value).fontWeight(.semibold).foregroundStyle(warning ? Ink.clay : Ink.heroText)
+        }.font(.callout.monospacedDigit()).lineLimit(1).accessibilityElement(children: .combine)
+    }
+}
 /// The large number of a summary, with its unit or qualifier beside it.
 struct BigValue: View {
     let value: String
@@ -109,9 +136,9 @@ struct BigValue: View {
     var size: CGFloat = 26
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit()
-                .tracking(-size / 36).lineLimit(1).minimumScaleFactor(0.7)
-            if let suffix { Text(suffix).font(size > 30 ? .callout : .caption).foregroundStyle(.secondary).lineLimit(1) }
+            Text(value).font(.system(size: size, weight: .semibold)).monospacedDigit()
+                .tracking(-size / 40).lineLimit(1).minimumScaleFactor(0.7)
+            if let suffix { Text(suffix).font(size > 30 ? .callout : .caption).foregroundStyle(.secondary).lineLimit(1).fixedSize() }
         }
     }
 }

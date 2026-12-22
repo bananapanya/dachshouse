@@ -2,8 +2,9 @@ import Combine
 import Foundation
 
 @MainActor func checkMemory() async throws {
-    let domain = "DachsHouse.MemoryChecks." + UUID().uuidString
+    let domain = "DachsHouse.MemoryChecks"
     let preferences = UserDefaults(suiteName: domain)!
+    preferences.removePersistentDomain(forName: domain) // Left behind if an earlier run stopped halfway.
     defer { preferences.removePersistentDomain(forName: domain) }
     let house = HouseModel(preferences: preferences)
     try expect(house.page == .mac && !house.page.scans, "Open Mac overview without walking files")
