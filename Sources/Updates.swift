@@ -8,7 +8,10 @@ import Sparkle
     static let shared = Updates()
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     /// The version of a published update this copy has not installed.
-    @Published private(set) var available: String?
+    @Published private(set) var available: String? {
+        // Marks the Dock icon too, since the title bar badge is gone while the main window is closed.
+        didSet { NSApp?.dockTile.badgeLabel = available == nil ? nil : "↑" }
+    }
     /// True once a check found that no newer version is published.
     @Published private(set) var upToDate = false
     /// A newer version that is published but not offered: the user skipped it, or this Mac cannot run it.
@@ -62,6 +65,16 @@ extension Updates: SPUUpdaterDelegate {
             self.passedOver = latest ? nil : newest
             self.upToDate = latest
             self.failure = nil
+        }
+    }
+    /// Sparkle stops offering a skipped version without reporting another check, which would leave the badges up.
+    nonisolated func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
+                             state: SPUUserUpdateState) {
+        guard choice == .skip else { return }
+        let version = updateItem.displayVersionString
+        Task { @MainActor in
+            self.available = nil
+            self.passedOver = version
         }
     }
     nonisolated func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
