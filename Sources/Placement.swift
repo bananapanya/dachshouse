@@ -88,6 +88,11 @@ func adminComponents(of app: MacApp) -> [URL] {
 }
 
 extension Layout {
+    /// True only when nothing is at the path. One that cannot be read, as without Full Disk Access, counts as present.
+    func missing(_ path: String) -> Bool {
+        var info = stat()
+        return stat(path, &info) != 0 && (errno == ENOENT || errno == ENOTDIR)
+    }
     struct Agent { let url: URL; let label: String; let program: String }
     func launchAgents() -> [Agent] {
         let root = home.appendingPathComponent("Library/LaunchAgents")
@@ -124,6 +129,8 @@ extension Layout {
             return parts.count > 2 && ["github", "gitlab"].contains(parts[1].lowercased()) ? parts[2] : parts[1]
         }
         let reverseDNS = #"^[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+){2,}$"#
+        // Apps in a search folder on a disk that is not connected are not in the list, but their data is still here.
+        let unplugged = appRoots.contains { $0.path.hasPrefix("/Volumes/") && missing($0.path) }
         for sub in ["Caches", "Logs", "Application Support", "HTTPStorages", "WebKit", "Saved Application State"] {
             for url in children(sub) {
                 let full = url.lastPathComponent
@@ -136,7 +143,8 @@ extension Layout {
                       // Outside caches and logs this is real data, so any sibling app from the same vendor rules it out.
                       sub == "Caches" || sub == "Logs" || !vendors.contains(vendor(name)),
                       NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) == nil else { continue }
-                add(url, name, labels[sub] ?? sub, software(name), vendors.contains(vendor(name)) ? "설치된 앱이 쓰는 파일일 수 있음" : nil)
+                add(url, name, labels[sub] ?? sub, software(name), vendors.contains(vendor(name)) ? "설치된 앱이 쓰는 파일일 수 있음"
+                    : unplugged ? "연결되지 않은 디스크의 앱이 쓰는 파일일 수 있음" : nil)
             }
         }
         // Vendor-named caches such as Caches/Adobe survive the app. Report large ones no remaining app could own.
@@ -148,7 +156,7 @@ extension Layout {
                   Usage(url).bytes >= 100_000_000 else { continue }
             add(url, url.lastPathComponent + " 캐시", "캐시", url.lastPathComponent)
         }
-        for agent in launchAgents() where !fm.fileExists(atPath: agent.program)
+        for agent in launchAgents() where missing(agent.program)
             && !agent.program.hasPrefix("/Volumes/") && !agent.label.hasPrefix("com.apple.") {
             add(agent.url, agent.label + " · 실행할 앱이 없는 자동 실행", "자동 실행", software(agent.label))
         }

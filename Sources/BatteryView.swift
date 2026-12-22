@@ -222,6 +222,12 @@ struct BatteryUsagePanel: View {
     }
 }
 
+/// "4시간 30분 전". An axis in hours has marks between them.
+func minutesAgo(_ minutes: Int) -> String {
+    let hours = minutes / 60, rest = minutes % 60
+    return (hours > 0 ? "\(hours)시간 " : "") + (rest > 0 || hours == 0 ? "\(rest)분 " : "") + "전"
+}
+
 private struct BatteryTrend: View {
     let points: [BatteryPoint]
     let now: Date
@@ -273,7 +279,7 @@ private struct BatteryTrend: View {
                 HStack {
                     ForEach(0..<4) { index in
                         let offset = minutes * (4 - index) / 4
-                        Text(offset % 60 == 0 ? "\(offset / 60)시간 전" : "\(offset)분 전")
+                        Text(minutesAgo(offset))
                         Spacer()
                     }
                     Text("지금")

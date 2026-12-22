@@ -52,6 +52,13 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
                    "A display name cannot claim another application's known profile")
         let failed = l.moveToTrash(found) { _ in throw TestFailure(message: "Injected rejection") }
         try expect(failed.failed.count == found.count && failed.moved.isEmpty, "Failed app removal preserves its data")
+        var attempted = [String]()
+        let halfway = l.moveToTrash(found) { item in
+            attempted.append(item.path)
+            if item.pathExtension == "app" { throw TestFailure(message: "Injected rejection") }
+        }
+        try expect(attempted == [app.url.path] && halfway.moved.isEmpty && halfway.failed.count == found.count,
+                   "When the app itself cannot be moved, its data is not even tried")
         // Permissions of an app being removed
         var resets = [String]()
         let recorder = PermissionReset { resets.append($0) }
@@ -191,6 +198,18 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try write("Library/Caches/TinyVendor/blob")
         let names = Set(l.leftovers(apps: apps).map { $0.url.lastPathComponent })
         try expect(names.contains("dead.plist") && !names.contains("alive.plist"), "Only agents with a missing program are leftovers")
+        try write("Locked/tool")
+        try agent("net.locked.tool", url("Locked/tool").path)
+        try write("Library/Application Support/net.locked.tool/data")
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: url("Locked").path)
+        let unread = Set(l.leftovers(apps: apps).map { $0.url.lastPathComponent })
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url("Locked").path)
+        try expect(!unread.contains("net.locked.tool.plist") && !unread.contains("net.locked.tool"),
+                   "A program that cannot be checked is not missing, and its service keeps its data")
+        var away = l
+        away.appRoots.append(URL(fileURLWithPath: "/Volumes/DachsHouse-Missing-" + UUID().uuidString + "/Apps"))
+        func note(_ layout: Layout) -> String? { layout.leftovers(apps: apps).first { $0.title == "net.elsewhere.gone" }?.caution }
+        try expect(note(l) == nil && note(away)?.contains("디스크") == true, "Data may belong to apps on a disk that is not connected")
         try expect(names.contains { $0.hasPrefix("my-test-") } && !names.contains(appID + ".plist"), "Throwaway test settings")
         try expect(names.contains("net.elsewhere.gone") && !names.contains("org.dachshouse.gone"), "A remaining app of the same vendor protects data")
         try expect(names.contains("GoneVendor") && !names.contains("TinyVendor"), "Large vendor caches")
@@ -269,9 +288,16 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         venvRoot.projectRoots = [url("Work/thesis")]
         try expect(venvRoot.devRules().allSatisfy { !$0.url.path.hasPrefix(url("Work/thesis").path) }, "Never offer a project root as a virtual environment")
         for path in ["Library/Application Support/Host/Extension/package.json", "Library/Application Support/Host/Extension/node_modules/a.js"] { try write(path) }
+        for folder in [".claude/local", ".codex/tool", "Work/web/.claude/worktrees/w"] {
+            try write(folder + "/package.json")
+            try write(folder + "/node_modules/a.js")
+        }
         var homeRoot = l
         homeRoot.projectRoots = [base]
         let everywhere = homeRoot.devRules().map(\.url.path)
+        try expect(!everywhere.contains { $0.hasPrefix(url(".claude").path + "/") || $0.hasPrefix(url(".codex").path + "/") }
+                   && everywhere.contains(url("Work/web/.claude/worktrees/w/node_modules").path),
+                   "With home as a project folder, the agents' own installations stay and worktrees inside a project are still found")
         try expect(everywhere.contains(url("Work/web/node_modules").path) && !everywhere.contains { $0.hasPrefix(url("Library/Application Support").path) },
                    "With home as a project folder, extensions other apps installed in Library stay out")
         for path in ["token", "accelerate/default_config.yaml", "lerobot/me/recorded/a", "hub/models--a/blob", "datasets/a/b", "xet/shard"] { try write(".cache/huggingface/" + path) }
@@ -466,6 +492,15 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try aged("Oldest/report (1).pdf", same, at: old.addingTimeInterval(-3600))
         try expect(l.keepOrder(l.tidyFiles([url("Oldest")], recursive: false), .oldest).first?.name == "report (1).pdf",
                    "Explicit oldest policy outranks a copy suffix")
+        try aged("Incoming/big.zip", Data())
+        try aged("Incoming/big.zip.part")
+        try aged("Incoming/done.zip")
+        try expect(l.tidyFiles([url("Incoming")], recursive: false).map(\.name) == ["done.zip"],
+                   "A download in progress and the empty file that holds its name are left alone")
+        try write("Exclusive/a", Data("a".utf8))
+        try write("Exclusive/b", Data("b".utf8))
+        try expect((try? renameExclusive(url("Exclusive/a"), url("Exclusive/b"))) == nil && fm.fileExists(atPath: url("Exclusive/a").path)
+                   && (try? Data(contentsOf: url("Exclusive/b"))) == Data("b".utf8), "A move never replaces a file that is already there")
         let dupItems = dupes[0].removable.map { TidyItem(file: $0, check: .duplicate(keeper: dupes[0].keepers[0], digest: dupes[0].digest!), action: .trash) }
         var binnedTidy = [String]()
         let keeperChanged = try { () throws -> TidyReport in

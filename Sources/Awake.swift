@@ -134,7 +134,7 @@ struct AwakePower {
             if let held { power.release(held.id) }
             held = (id, display)
         }
-        if let timer, timer.isValid, timer.fireDate == session.end { return }
+        // Set again each time: a timer does not count the time the Mac slept, and would fire that much late.
         timer?.invalidate()
         timer = session.end.map { end in
             let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in

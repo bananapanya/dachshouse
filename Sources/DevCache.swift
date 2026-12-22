@@ -85,6 +85,8 @@ extension Layout {
                     if name.hasPrefix("."), ![".build", ".venv", ".worktrees", ".claude", ".codex"].contains(name) { continue }
                     // Extensions that apps keep there look like projects once the home folder is added as one.
                     if url.path == library.path { continue }
+                    // The agents install themselves there with a package.json and node_modules of their own.
+                    if url.path == claude.path || url.path == codex.path { continue }
                     walk(url, depth + 1)
                 }
             }

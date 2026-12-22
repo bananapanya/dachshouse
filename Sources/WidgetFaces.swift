@@ -98,6 +98,8 @@ struct WidgetHistory: View {
             }.font(.system(size: 10, weight: .medium)).foregroundStyle(p.muted).frame(height: 12)
         }.padding(compact ? 13 : 16)
             .onChange(of: metric) { _, _ in cursor = nil }
+            // The plot leaves without ending its hover.
+            .onChange(of: series.samples.count < 2) { _, _ in cursor = nil }
     }
 
 }

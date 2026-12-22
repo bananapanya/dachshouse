@@ -177,4 +177,6 @@ private func checkBatteryUsage(now: Date) throws {
     let flat = stride(from: -32, through: 0, by: 8).map { point($0, 67) }
     try expect(BatteryUsage(points: flat, events: [], now: now).latest?.rate == 0,
                "Distinguish a measured flat window from unavailable observations")
+    try expect([360, 270, 90, 45, 1440].map(minutesAgo) == ["6시간 전", "4시간 30분 전", "1시간 30분 전", "45분 전", "24시간 전"],
+               "Marks between hours on the six-hour axis do not switch to minutes alone")
 }

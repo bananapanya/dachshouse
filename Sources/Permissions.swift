@@ -175,7 +175,7 @@ extension Layout {
     func serviceNames() -> [String] {
         func names(_ url: URL) -> [String] { (try? fm.contentsOfDirectory(atPath: url.path)) ?? [] }
         let library = URL(fileURLWithPath: "/Library")
-        var all = launchAgents().filter { fm.fileExists(atPath: $0.program) }.map(\.label)
+        var all = launchAgents().filter { !missing($0.program) }.map(\.label)
         for sub in ["LaunchDaemons", "LaunchAgents", "PrivilegedHelperTools"] { all += names(library.appendingPathComponent(sub)) }
         let extensions = library.appendingPathComponent("SystemExtensions")
         for folder in names(extensions) { all += names(extensions.appendingPathComponent(folder)) }

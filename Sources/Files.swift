@@ -278,7 +278,7 @@ extension Layout {
     func unlistedCopies(of app: MacApp, known: [MacApp]) -> [URL] {
         let paths = Set((known + [app]).map { $0.url.resolvingSymlinksInPath().path })
         return registeredCopies(app.bundle).filter { url in
-            !paths.contains(url.resolvingSymlinksInPath().path) && fm.fileExists(atPath: url.path)
+            !paths.contains(url.resolvingSymlinksInPath().path) && !missing(url.path)
                 && !url.path.hasPrefix(home.path + "/.Trash/")
         }
     }

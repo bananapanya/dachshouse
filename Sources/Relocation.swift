@@ -92,7 +92,8 @@ struct Relocation {
             let retired = work.appendingPathComponent("DachsHouse " + (installed?.version ?? "이전 버전") + ".app") // Its name in the Trash
             try renameExclusive(destination, retired)
             do { try renameExclusive(staged, destination) } catch {
-                try? renameExclusive(retired, destination)
+                // If it cannot go back, it stays in the work folder. Removing that would delete it for good.
+                do { try renameExclusive(retired, destination) } catch { keepWork = true }
                 throw error
             }
             do { try trash(retired) } catch { keepWork = true }

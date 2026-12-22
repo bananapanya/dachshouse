@@ -478,7 +478,11 @@ struct SortRulesSheet: View {
                 }.frame(width: 230)
                 Divider().padding(.horizontal, 12)
                 if let i = index {
-                    RuleEditor(model: model, rule: $rules[i], previews: previews(rules[i].id), sampled: loaded, samples: sample)
+                    // By id: a field that ends editing as its rule is removed would write to an index that is gone.
+                    let shown = rules[i], id = shown.id
+                    RuleEditor(model: model, rule: Binding(get: { rules.first { $0.id == id } ?? shown }, set: { rule in
+                        if let at = rules.firstIndex(where: { $0.id == id }) { rules[at] = rule }
+                    }), previews: previews(id), sampled: loaded, samples: sample)
                 } else {
                     EmptyBlock(icon: "slider.horizontal.3", title: "규칙을 고르세요", message: "왼쪽에서 규칙을 고르거나 + 로 새로 만드세요.").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }

@@ -33,7 +33,7 @@ private struct WidgetSurface: View {
 
     private func edit() {
         model.widgetBoard.selection = id
-        open(.mac)
+        open(model.page)
         model.editingWidget = true
     }
     let visibility: (Bool) -> Void
@@ -72,14 +72,14 @@ private struct WidgetSurface: View {
                 Divider()
                 Toggle("작게", isOn: settings.compact)
                 Toggle("항상 위에 표시", isOn: settings.floating)
-                Button("위젯 꾸미기…", action: edit)
+                Button("위젯 편집…", action: edit)
             }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 9) {
                     Button {
                         edit()
                     } label: { Image(systemName: "slider.horizontal.3") }
-                        .help("위젯 꾸미기").accessibilityLabel("위젯 꾸미기")
+                        .help("위젯 편집").accessibilityLabel("위젯 편집")
                     Button { model.widgetBoard[id].enabled = false } label: { Image(systemName: "xmark") }
                         .help("위젯 숨기기").accessibilityLabel("위젯 숨기기")
                 }.buttonStyle(.plain).font(.system(size: 11, weight: .bold))

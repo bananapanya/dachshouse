@@ -788,8 +788,12 @@ extension Layout {
         let partial: Set<String> = ["download", "crdownload", "part", "partial", "opdownload"]
         func visit(_ dir: URL, root: URL, depth: Int) {
             guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isPackageKey], options: [.skipsHiddenFiles]) else { return }
+            // Firefox puts an empty file with the final name next to "name.part" until the download ends.
+            let arriving = Set(entries.map(\.lastPathComponent).filter { partial.contains(($0 as NSString).pathExtension.lowercased()) }
+                .map { ($0 as NSString).deletingPathExtension })
             for entry in entries {
                 let name = entry.lastPathComponent
+                if arriving.contains(name) { continue }
                 let url = dir.appendingPathComponent(name) // Keep the root's spelling; listing may add /private.
                 guard !name.hasPrefix("."), !name.hasPrefix("~$") else { continue }
                 var s = stat()

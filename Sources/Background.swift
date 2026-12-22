@@ -69,6 +69,7 @@ struct LoginEntry: Identifiable {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sfltool")
         process.arguments = ["dumpbtm"]
+        process.environment = utf8Environment
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
