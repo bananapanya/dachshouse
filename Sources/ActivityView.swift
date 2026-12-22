@@ -130,6 +130,7 @@ struct DashboardMenu: View {
                 jump(.network, "네트워크", "arrow.up.arrow.down", NetworkMenuValue.both.text(network.history.rate))
                 jump(.diagnosis, "Mac 진단", "stethoscope", memory.diagnostics.run == nil ? "기록 보기" : "측정 중")
             }.padding(.horizontal, 10).padding(.vertical, 4).panelStyle()
+            AwakeRow(awake: model.awake).padding(.horizontal, 10).padding(.vertical, 7).panelStyle()
             HStack {
                 Text("최근 활동").font(.headline)
                 Spacer()

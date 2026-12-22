@@ -69,10 +69,16 @@ enum WindowClosePolicy: String, CaseIterable {
         return .terminateCancel
     }
 
+    /// macOS drops the request by itself. This leaves the record of when and why it ended.
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.awake.stop(.quit)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         let menu = battery?.menuInserted == true || memory?.menuInserted == true ||
             memory?.cpuMenuInserted == true || model?.diskMenuInserted == true ||
-            network?.menuInserted == true || model?.dashboardInserted == true || model?.widgetBoard.hasVisibleItems == true
+            network?.menuInserted == true || model?.dashboardInserted == true || model?.widgetBoard.hasVisibleItems == true ||
+            model?.awake.session != nil
         return (model?.closePolicy ?? .followMenu).shouldQuit(hasMenu: menu)
     }
 

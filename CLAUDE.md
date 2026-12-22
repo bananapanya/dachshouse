@@ -51,6 +51,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `CareCenter.swift` · `CareMetrics.swift` · `CareProbes.swift` · `UpdateCheck.swift` | 주간 집계와 여유 공간 경고, 선택한 진단 명령 및 설치 출처별 버전 확인 |
 | `CareView.swift` · `CareToolsView.swift` | Mac 관리의 여덟 화면과 정리 확인창에서 함께 사용하는 백업 상태 |
 | `Background.swift` · `BackgroundView.swift` | 현재 계정의 로그인 항목과 사용자 에이전트, 앱과 도우미, 잠자기 방지 요청 |
+| `Awake.swift` · `AwakeView.swift` | 사용자가 켠 잠자기 방지(`IOPMAssertion`)와 시간·배터리·발열에 따른 해제, 잠자기 탭의 카드와 메뉴 팝업의 한 줄 |
 | `Battery.swift` · `BatteryMonitor.swift` | 내장 배터리 정보와 상태, 잔량 이력, 알림, 충전 한도 변경 후 재확인 |
 | `BatteryUsage.swift` · `BatteryView.swift` | 최근 방전 속도와 이전 구간 비교, 잠자기 전후 잔량, 배터리 화면과 팝업 |
 | `Bridge.h` · `ChargeLimit.m` | Swift 연결 헤더와 선택적 PowerUI 연동. 지원하는 기기에서 메서드 형식과 허용값을 확인한 뒤 사용자가 고른 한도만 요청한다. |
@@ -91,6 +92,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - `growthAlerts`는 사용자가 허용한 지속 증가 알림 설정이다. 실행 중인 앱의 추적 목록과 진단 기록은 메모리에만 둔다.
 - `careWeek`는 7일간의 일별 메모리 압력·발열 최고 단계와 배터리 구간 합계, 마지막 방전 집계 시각을 저장한다. `spaceWarning`은 용량 경고 기준과 최근 알림을 보낸 볼륨의 크기를 보관한다. 디스크 변화량은 기존 기록에서 계산한다.
 - 활동 기록은 기존 시스템 이력에 `houseEvents`의 정리·잠자기·발열 기록(최근 24시간 최대 512건)을 합친다. 발열 단계가 바뀌면 직전 30초 내 측정한 전체 CPU 값이 있을 때만 함께 저장한다. 앱 이름·PID·경로를 넣지 않는다. 앱별 CPU, 전송 속도, 로그인 항목 비교 기준은 메모리에만 둔다.
+- 잠자기 방지는 옵션(`awakeMinutes`, `awakeDisplay`, `awakeFloor`)만 저장한다. 켜져 있던 세션은 저장하지 않아 앱을 다시 열면 꺼진 상태다. 해제 기록은 `houseEvents`의 `awake`(시작 시각과 이유)로 남는다.
 - 배터리 설정과 최근 하루의 잔량·전원 연결 기록은 UserDefaults에 둔다. `BatteryPoint.startsSegment`는 앱 재실행이나 잠자기 복귀 등으로 중단된 측정의 첫 유효값을 표시한다. 방전 속도는 기존 기록에서만 계산한다. 충전 한도는 macOS가 관리하며 앱 시작 시 다시 쓰지 않는다.
 - `~/Library/Application Support/DachsHouse/monitor-v1.json`(`start()`에서 읽기 전에는 저장하지 않는다): 용량 이력과 모니터링 폴더. 최근 하루는 모두, 그 전은 시간당 하나씩 32일 보관한다. 모니터링 폴더는 최근 두 번의 상세 목록과 하루 한 건의 전체 크기를 보관한다. 일부만 측정한 값은 장기 비교에서 뺀다.
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
@@ -120,6 +122,9 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - `sfltool dumpbtm`은 실행할 때마다 관리자 암호를 묻는다. 사용자가 **등록 항목 읽기**를 누를 때만 실행하고(`refreshLogin(readRegistered:)`), 그 결과를 앱이 켜져 있는 동안 재사용한다. 탭 열기·새로 고침·시작 부하 측정은 사용자 에이전트만 다시 읽는다.
 - 저장 공간 메뉴나 상태 닥스를 켜거나 위젯이 보이면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
 - 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 응용 프로그램 상세의 종료 버튼(`AppQuitButton`)도 같다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.
+- 잠자기 방지는 사용자가 켠 동안에만 `IOPMAssertion` 하나를 든다. 시간이 끝나거나, 발열이 '높음' 이상이거나, 배터리 사용 중 잔량이 하한 이하면 스스로 해제한다(`AwakeSession.ending`). 전원 상태나 잔량을 읽지 못하면 그 조건으로는 해제하지 않는다. 배터리 측정 주기를 바꾸지 않고 `BatteryMonitor`가 이미 읽은 값만 쓴다.
+  - 뚜껑을 덮었을 때의 잠자기는 막지 않는다. 권한 없이 막는 길은 문서에 없는 `kPMSetClamshellSleepState` 하나인데, 커널이 이 값을 하나만 두고 powerd도 외부 디스플레이의 클램셸 모드와 잠자기 전후에 같은 값을 쓴다. 앱이 값을 되돌리면 클램셸 모드로 쓰던 Mac이 잠들 수 있고, 잠자기에서 깨면 powerd가 앱의 값을 덮어쓴다. 넣으려면 외부 디스플레이가 있을 때와 없을 때 실제로 뚜껑을 덮어 확인한다.
+  - 검사는 `AwakePower`를 바꿔 넣어 실제 Mac의 잠자기를 건드리지 않는다.
 - 열린 포트의 종료는 앱과 시스템 서비스가 아닌 프로세스에만 `SIGTERM`으로 요청한다(`ListeningPort.stop`). 직전에 PID·시작 시각·경로·포트를 다시 확인하고, 강제 종료는 넣지 않는다.
 - 명령줄 도구의 출력에서 경로나 이름을 읽을 때는 `utf8Environment`를 넘긴다. Finder에서 실행한 앱에는 로캘이 없어 한글이 `\xeb…`로 바뀌어 나온다.
 - 파일을 읽는 일은 `Task.detached`에서 하고, 결과만 메인 액터에서 반영한다.

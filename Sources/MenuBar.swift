@@ -291,7 +291,7 @@ struct StatusPopup: View {
                 case .dashboard: DashboardMenu(model: model, open: open)
                 case .network: NetworkMenu()
                 case .memory: MemoryMenu(model: model)
-                case .battery: BatteryMenu()
+                case .battery: BatteryMenu(awake: model.awake)
                 case .cpu: cpu
                 case .disk: storage
                 }

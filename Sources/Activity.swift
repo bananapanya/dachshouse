@@ -15,7 +15,7 @@ extension ProcessInfo.ThermalState {
 // Only system measurements and counts belong in persistent events.
 struct HouseEvent: Codable, Equatable {
     enum Kind: String, Codable {
-        case trash, empty, sort, autoSort, undo, uninstall, sleep, thermal
+        case trash, empty, sort, autoSort, undo, uninstall, sleep, thermal, awake
     }
     let kind: Kind
     let date: Date
@@ -26,6 +26,7 @@ struct HouseEvent: Codable, Equatable {
     var after: Int?
     var thermalState: Int?
     var systemCPU: Int?
+    var reason: String?
 
     static func retained(_ values: [Self], now: Date) -> [Self] {
         Array(values.filter { (0...86400).contains(now.timeIntervalSince($0.date)) }.suffix(512))
@@ -62,6 +63,9 @@ struct HouseEvent: Codable, Equatable {
             let title = level == .nominal ? "발열 정상 복귀" : "발열 " + (level?.label ?? "확인 불가")
             let detail = systemCPU.map { "직전 30초 안에 측정한 전체 CPU \($0)%" } ?? "직전 30초 내 전체 CPU 기록 없음"
             return .init(date, .thermal, title, detail, .diagnosis)
+        case .awake:
+            let span = start.map { $0.formatted(.dateTime.hour().minute()) + "부터 켜 둠" } ?? "시작 시각 확인 불가"
+            return .init(date, .sleep, reason.flatMap(AwakeEnd.init(rawValue:))?.title ?? "잠자기 방지 해제", span, .background)
         }
     }
 }

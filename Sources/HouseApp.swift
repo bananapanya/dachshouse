@@ -118,7 +118,7 @@ struct GeneralSettings: View {
                 Picker("마지막 창을 닫을 때", selection: $model.closePolicy) {
                     ForEach(WindowClosePolicy.allCases, id: \.self) { policy in Text(policy.label).tag(policy) }
                 }.labelsHidden().pickerStyle(.radioGroup)
-                Text("앱을 종료하면 측정, 알림, 자동 분류가 중지됩니다.")
+                Text("앱을 종료하면 측정, 알림, 자동 분류, 잠자기 방지가 중지됩니다.")
                     .font(.callout).foregroundStyle(.secondary)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
             UpdateSettings()

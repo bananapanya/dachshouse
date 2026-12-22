@@ -287,6 +287,7 @@ private struct BatteryTrend: View {
 }
 
 struct BatteryMenu: View {
+    @ObservedObject var awake: AwakeKeeper
     @EnvironmentObject private var monitor: BatteryMonitor
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -316,6 +317,8 @@ struct BatteryMenu: View {
             } else {
                 Text("배터리 상태 확인 불가").font(.headline)
             }
+            Divider()
+            AwakeRow(awake: awake)
         }.onAppear { monitor.refresh() }
     }
 }

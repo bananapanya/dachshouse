@@ -149,6 +149,7 @@ struct BackgroundView: View {
         let rests = model.events.reversed().filter { $0.kind == .sleep && (0...86400).contains(-$0.date.timeIntervalSinceNow) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                AwakeCard(awake: model.awake) { model.refreshSleepRequests() }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Text("현재 잠자기 방지 요청").font(.headline)

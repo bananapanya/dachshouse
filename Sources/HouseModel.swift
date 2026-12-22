@@ -35,6 +35,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
 
 @MainActor final class HouseModel: ObservableObject {
     let care: CareCenter
+    let awake: AwakeKeeper
     private let preferences: UserDefaults
     @Published private(set) var events = [HouseEvent]()
     private var sleepStart: (date: Date, level: Int?)?
@@ -88,9 +89,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             NSApp.appearance = appearance.native
         }
     }
-    init(preferences: UserDefaults = .standard) {
+    init(preferences: UserDefaults = .standard, power: AwakePower = .system) {
         self.preferences = preferences
         care = CareCenter(preferences: preferences)
+        awake = AwakeKeeper(preferences: preferences, power: power)
         widgetBoard = WidgetBoard.restore(from: preferences)
         if let data = preferences.data(forKey: "houseEvents"),
            let saved = try? JSONDecoder().decode([HouseEvent].self, from: data) {
@@ -110,6 +112,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             tidySettings = first
         }
         updateEvents(events, now: Date())
+        awake.ended = { [weak self] session, reason, date in
+            self?.record(.init(kind: .awake, date: date, start: session.start, reason: reason.rawValue))
+        }
     }
     @Published var tidySettings: TidySettings {
         didSet {
@@ -222,18 +227,30 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             refreshLogin()
         }
         let workspace = NSWorkspace.shared.notificationCenter
+        if let battery {
+            awake.conditions = { [weak battery] in
+                let power = battery?.reading
+                return AwakeConditions(pluggedIn: power.flatMap { $0.state == .unknown ? nil : $0.pluggedIn },
+                                       level: power?.level, thermal: ProcessInfo.processInfo.thermalState)
+            }
+            // Published before the monitor holds the new reading.
+            battery.$reading.receive(on: RunLoop.main).sink { [weak self] _ in self?.awake.update() }
+                .store(in: &workspaceObservers)
+        }
         workspace.publisher(for: NSWorkspace.willSleepNotification).sink { [weak self] _ in
             self?.beginSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
         }.store(in: &workspaceObservers)
         workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             self?.endSleep(date: Date(), level: BatteryReading.read(profile: nil)?.level)
             self?.observeThermal(ProcessInfo.processInfo.thermalState, at: Date())
+            self?.awake.update()
             if self?.showDiskMenu == true || self?.statusDiskVisible == true { self?.refreshCapacityIfStale() }
         }.store(in: &workspaceObservers)
         observeThermal(ProcessInfo.processInfo.thermalState, at: Date())
         NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
             .receive(on: RunLoop.main).sink { [weak self, weak memory] _ in
                 self?.observeThermal(ProcessInfo.processInfo.thermalState, at: Date(), cpu: memory?.cpuHistory.last)
+                self?.awake.update()
             }.store(in: &workspaceObservers)
         NSApp.appearance = appearance.native
         do {
