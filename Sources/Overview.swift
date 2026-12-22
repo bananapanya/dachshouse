@@ -12,7 +12,13 @@ struct Overview: View {
                     if let p = model.disk { MeasuredLabel(date: p.date) }
                     RefreshButton(busy: !model.scanningFolders.isEmpty) { model.refreshOverview() }
                 }
-                if let p = model.disk { CapacityBand(now: p, points: model.history.points) }
+                if let p = model.disk {
+                    CapacityBand(now: p, points: model.history.points)
+                    if let extra = model.reclaimable {
+                        Text(ReclaimableSpace.note(extra)).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 SpaceComparisonView(model: model)
                 let changes = growth
                 if !changes.isEmpty {

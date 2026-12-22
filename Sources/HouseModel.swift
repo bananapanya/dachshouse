@@ -124,6 +124,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var appFocus: AppFocus?
     @Published private(set) var login = LoginSnapshot()
     @Published var backgroundTab: BackgroundTab = .login
+    @Published var diagnosisTab: DiagnosisTab = .records
     @Published private(set) var loginBusy = false
     @Published private(set) var loginRunning = Set<String>()
     // `sfltool dumpbtm` asks for an administrator password, so it only runs when the user asks for it.
@@ -133,8 +134,12 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published private(set) var ports: [ListeningPort]?
     @Published private(set) var portsDate: Date?
     @Published private(set) var portsBusy = false
+    @Published private(set) var toolStorage: ToolStorage? // Sizes to show on the build cache page. Never candidates.
+    @Published private(set) var reports: ReportList?
+    @Published private(set) var reportsBusy = false
     @Published var history = DiskHistory()
     @Published var disk: VolumePoint?
+    @Published private(set) var reclaimable: Int64?
     @Published var scanningFolders = Set<String>()
     @Published var folderErrors = [String: String]()
     @Published var openFolder: URL?
@@ -305,6 +310,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     func refreshCapacity() {
         if let point = VolumePoint.read(), point.valid {
             disk = point
+            Task {
+                let extra = await Task.detached(priority: .utility) { ReclaimableSpace.read() }.value
+                if disk?.date == point.date { reclaimable = extra }
+            }
             care.checkSpace(point)
             if let last = history.points.last, last.date > point.date { history.points.removeAll { $0.date > point.date } }
             if history.points.last.map({ point.date.timeIntervalSince($0.date) >= 55 }) ?? true {
@@ -352,6 +361,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             ports = await Task.detached(priority: .userInitiated) { ListeningPort.list() }.value
             portsDate = Date()
             portsBusy = false
+        }
+    }
+    func refreshReports() {
+        guard !reportsBusy else { return }
+        reportsBusy = true
+        Task {
+            reports = await Task.detached(priority: .userInitiated) { ReportList.read() }.value
+            reportsBusy = false
         }
     }
     func stopPort(_ row: ListeningPort) {
@@ -441,6 +458,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         guard scanning.insert(p).inserted else { return }
         let locations = layout
         Task {
+            let storage = p == .dev ? Task.detached(priority: .userInitiated) { ToolStorage.read(locations) } : nil
             let rows = await Task.detached(priority: .userInitiated) { () -> [Candidate] in
                 let rules: [Rule]
                 switch p {
@@ -451,6 +469,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                 return parallelMap(rules, { $0.item() }).compactMap { $0 }.filter { p != .dev || $0.size.bytes >= 10_000_000 }
                     .sorted { $0.size.bytes > $1.size.bytes }
             }.value
+            if let storage { toolStorage = await storage.value }
             scanning.remove(p)
             cache[p] = rows
             scannedAt[p] = Date()

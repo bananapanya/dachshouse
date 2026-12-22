@@ -227,11 +227,17 @@ struct SplitHandle: View {
 
 struct CleanupPage: View {
     @ObservedObject var model: HouseModel
+    @HouseState private var showStorage = false
+    /// Measured by the build scan, listed apart from what this app can move to the Trash.
+    private var storage: ToolStorage? {
+        guard model.page == .dev, !initial, let found = model.toolStorage, !found.isEmpty else { return nil }
+        return found
+    }
     private var permissions: Bool { model.page == .remains && model.remainsTab == .permissions }
     private var initial: Bool { model.page == .dev && model.scannedAt[.dev] == nil && !model.loading }
     private var subtitle: String? {
         switch model.page {
-        case .dev: return initial ? nil : "10MB 이상인 항목"
+        case .dev: return initial || (showStorage && storage != nil) ? nil : "10MB 이상인 항목"
         case .agents: return "이 Mac에 저장된 대화 기록, 로그, 캐시"
         default: return permissions ? "삭제한 앱의 접근 권한" : "삭제한 앱의 파일로 추정되는 항목"
         }
@@ -250,11 +256,17 @@ struct CleanupPage: View {
                     if permissions { model.refreshPermissions() } else { model.reloadCandidates() }
                 }
             }
+            if let storage {
+                Picker("보기", selection: $showStorage) {
+                    Text("정리할 항목").tag(false)
+                    Text("시뮬레이터·모델  " + (model.loading ? "…" : storage.total.text)).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+            }
             if initial {
                 EmptyBlock(icon: "hammer", title: "빌드 결과, 의존성, 캐시 검사",
-                           message: "프로젝트 폴더에서 10MB 이상인 항목을 찾습니다.", pose: .listen)
+                           message: "프로젝트 폴더에서 10MB 이상인 항목을 찾고, iOS 시뮬레이터와 Ollama 모델의 용량을 잽니다.", pose: .listen)
                     .frame(maxHeight: .infinity).panelStyle()
-            } else if model.page != .remains {
+            } else if model.page != .remains && !(showStorage && storage != nil) {
                 HStack(spacing: 10) {
                     ForEach(model.page == .dev ? [Kind.build, .deps, .cache] : [.cache, .log, .history], id: \.self) { k in
                         VStack(alignment: .leading, spacing: 8) {
@@ -271,6 +283,11 @@ struct CleanupPage: View {
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
             }
             if permissions { PermissionsPanel(model: model).padding(14).panelStyle() }
+            else if showStorage, let storage {
+                Group {
+                    if model.loading { SniffingProgress(text: "용량 측정 중…") } else { ToolStoragePanel(storage: storage) }
+                }.padding(14).frame(maxWidth: .infinity, maxHeight: .infinity).panelStyle()
+            }
             else if !initial { RowsPanel(model: model, mode: model.page).padding(14).panelStyle() }
         }.padding(24)
     }

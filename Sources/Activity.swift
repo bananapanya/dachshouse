@@ -72,7 +72,7 @@ struct ActivityRow: Identifiable {
         case history(hours: Int, category: Category?)
     }
     enum Category: String, CaseIterable {
-        case memory = "메모리", thermal = "발열", power = "전원", disk = "저장 공간", cleanup = "정리", sleep = "잠자기"
+        case memory = "메모리", thermal = "발열", power = "전원", disk = "저장 공간", cleanup = "정리", sleep = "잠자기", report = "오류"
         var symbol: String {
             switch self {
             case .memory: return "memorychip"
@@ -81,6 +81,7 @@ struct ActivityRow: Identifiable {
             case .disk: return "internaldrive"
             case .cleanup: return "trash"
             case .sleep: return "moon.zzz.fill"
+            case .report: return "exclamationmark.triangle"
             }
         }
     }
@@ -100,7 +101,7 @@ struct ActivityRow: Identifiable {
     }
 
     static func timeline(memory: [MemoryPoint], power: [BatteryPoint], disk: [VolumePoint],
-                         events: [HouseEvent], now: Date = Date(), scope: Scope = .history(hours: 24, category: nil)) -> [Self] {
+                         events: [HouseEvent], reports: [MacReport] = [], now: Date = Date(), scope: Scope = .history(hours: 24, category: nil)) -> [Self] {
         let category: Category?
         let start: Date
         switch scope {
@@ -155,6 +156,9 @@ struct ActivityRow: Identifiable {
             }
         }
         if case .latest = scope { return Array(rows.suffix(1)) }
+        if category == nil || category == .report {
+            rows += ReportList.activity(reports.filter { wanted($0.date) })
+        }
         return rows.sorted { $0.date > $1.date }
     }
 }

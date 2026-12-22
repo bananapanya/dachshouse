@@ -652,6 +652,10 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             try expect(!model.loading && model.tidyBusy.isEmpty && model.tidyScanned.isEmpty, "Opening the tidy page alone scans nothing")
         }
         try checkTools(in: url("Tools"))
+        try checkReports(in: url("Reports"))
+        try checkToolStorage(in: url("ToolStorage"))
+        try checkFreeSpace()
+        print("PASS — error reports, simulator and model sizes, and space macOS can free.")
         try await checkFileTools(in: url("FileTools"))
         try await checkRefresh(in: url("Refresh"))
         try await checkBattery()

@@ -12,6 +12,27 @@ struct VolumePoint: Codable {
         return .init(date: Date(), total: capacity, free: available)
     }
 }
+/// Space macOS says it can free on demand. Finder already counts it as available; `VolumePoint.free` does not.
+enum ReclaimableSpace {
+    static let minimum: Int64 = 1_000_000_000
+    /// Asks another process for its estimate, so keep it off the main thread.
+    static func read(at url: URL = userHome) -> Int64? {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        let available = try? fresh.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        // Compare readings taken together; the point on screen may be minutes old.
+        return extra(available: available ?? nil, volume: VolumePoint.read(at: url))
+    }
+    /// Volumes without an estimate report 0, which must not read as "nothing to free".
+    static func extra(available: Int64?, volume: VolumePoint?) -> Int64? {
+        guard let available, let volume, volume.valid, available > 0, available <= volume.total else { return nil }
+        let extra = available - volume.free
+        return extra >= minimum ? extra : nil
+    }
+    static func note(_ bytes: Int64) -> String {
+        "필요하면 macOS가 약 \(diskText(bytes))를 더 확보할 수 있습니다. Finder는 이 용량까지 여유 공간으로 표시합니다."
+    }
+}
 struct FolderEntry: Codable, Identifiable {
     var path: String
     var directory: Bool

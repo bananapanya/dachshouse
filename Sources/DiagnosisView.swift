@@ -1,9 +1,12 @@
 import SwiftUI
 
+enum DiagnosisTab: String, CaseIterable {
+    case records = "진단 기록", tracking = "메모리 추적", reports = "오류 기록"
+}
+
 struct DiagnosisView: View {
     @ObservedObject var model: HouseModel
     @EnvironmentObject private var memory: MemoryMonitor
-    @HouseState private var tracking = false
     private var log: Diagnostics { memory.diagnostics }
     private var pressure: MemoryPressure { memory.reading?.pressure ?? .unknown }
 
@@ -31,19 +34,22 @@ struct DiagnosisView: View {
                 }
                 Spacer()
                 if log.run == nil {
-                    Button { tracking = false; memory.startDiagnosis() } label: { Text("30초 진단 시작") }
+                    Button { model.diagnosisTab = .records; memory.startDiagnosis() } label: { Text("30초 진단 시작") }
                         .buttonStyle(ActionStyle(primary: true))
                 } else {
                     Button("진단 중지") { memory.cancelDiagnosis() }.buttonStyle(ActionStyle())
                 }
             }.heroStyle()
             HStack {
-                Picker("진단 보기", selection: $tracking) {
-                    Text("진단 기록").tag(false)
-                    Text("메모리 추적 \(log.tracked.count)").tag(true)
+                Picker("진단 보기", selection: $model.diagnosisTab) {
+                    ForEach(DiagnosisTab.allCases, id: \.self) { tab in
+                        Text(tab == .tracking ? tab.rawValue + " \(log.tracked.count)" : tab.rawValue).tag(tab)
+                    }
                 }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
-                if tracking {
+                if model.diagnosisTab == .reports {
+                    RefreshButton(busy: model.reportsBusy) { model.refreshReports() }
+                } else if model.diagnosisTab == .tracking {
                     Toggle("지속 증가 알림", isOn: Binding(get: { memory.growthAlerts }, set: { on in
                         Task { await memory.enableGrowthAlerts(on) }
                     })).toggleStyle(.switch).controlSize(.small)
@@ -58,13 +64,21 @@ struct DiagnosisView: View {
                     Button("기록 지우기") { memory.clearDiagnostics() }.buttonStyle(.plain).foregroundStyle(.secondary)
                 }
             }
-            if tracking { trackedApps } else { reports }
+            switch model.diagnosisTab {
+            case .records: records
+            case .tracking: trackedApps
+            case .reports: ReportsView(model: model)
+            }
         }.padding(26)
-            .onAppear { memory.display(.diagnosis, visible: true) }
+            .onAppear {
+                memory.display(.diagnosis, visible: true)
+                if model.diagnosisTab == .reports { model.refreshReports() }
+            }
+            .onChange(of: model.diagnosisTab) { _, tab in if tab == .reports { model.refreshReports() } }
             .onDisappear { memory.display(.diagnosis, visible: false) }
     }
 
-    @ViewBuilder private var reports: some View {
+    @ViewBuilder private var records: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 let growth = log.recentGrowth.prefix(3)

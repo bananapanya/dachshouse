@@ -28,6 +28,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `HouseDelegate.swift` · `WindowVisibility.swift` | 시작 시 알림 등록과 이동 예약, 마지막 창을 닫을 때의 동작, 창과 팝업의 실제 표시 상태 |
 | `Memory.swift` · `MemoryMonitor.swift` | Mach CPU·메모리 통계, 압력, 스왑, 이력, 임계값 알림 |
 | `Diagnostics.swift` · `DiagnosisView.swift` | 30초 진단, 압력 상승·CPU 부하·스왑 변화 기록, 실행별 메모리 추적 |
+| `Reports.swift` · `ReportsView.swift` | macOS 진단 보고서(`DiagnosticReports`) 읽기와 앱·구성 요소·그 밖의 프로세스 구분, 진단의 오류 기록 탭, 활동 기록용 묶음 |
 | `SpaceHistory.swift` · `SpaceView.swift` | 직전·1일·7일·30일 비교, 급증 기준, 추천 폴더 |
 | `WidgetBoard.swift` · `WidgetOptions.swift` · `WidgetEditor.swift` · `WidgetController.swift` | 여러 위젯의 설정과 배치, 미리보기, NSPanel별 표시 상태를 합산한 측정 |
 | `WidgetData.swift` · `WidgetCharts.swift` · `WidgetSkin.swift` | 기존 측정값과 구간별 이력, 그래프·눈금·링, 스킨의 색·글꼴·배경 |
@@ -54,10 +55,11 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `HouseModel.swift` | 화면 상태 전부(`@MainActor`). 검사·이동·비우기를 백그라운드로 보내고 결과를 받는다 |
 | `Files.swift` | 핵심 타입(`Layout`, `MacApp`, `Rule`, `Candidate`, `Stamp`, `Usage`), 앱 목록, 앱·AI 정리 규칙 |
 | `DevCache.swift` | 빌드 캐시 규칙(`devRules`), 병렬 처리(`parallelMap`) |
+| `ToolStorage.swift` · `ToolStorageView.swift` | 빌드 캐시 화면의 iOS 시뮬레이터·Ollama 모델 용량. `device.plist`와 매니페스트를 직접 읽고 표시만 한다 |
 | `Placement.swift` | 앱 위치 분류(설치됨·설치 안 됨·빌드 사본·웹 바로가기), 잔여 파일 규칙(`leftovers`) |
 | `InstallSource.swift` | 설치 출처 판별, Homebrew Cask 목록, `runCommand` |
 | `CaskRemoval.swift` | `brew uninstall` 실행(직접 또는 터미널) |
-| `Disk.swift` | 용량 이력 저장, **휴지통 이동과 직전 재확인(`moveToTrash`)** |
+| `Disk.swift` | 용량 이력 저장, macOS가 더 확보할 수 있는 용량(`ReclaimableSpace`), **휴지통 이동과 직전 재확인(`moveToTrash`)** |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
 | `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
 | `Updates.swift` | 자동 업데이트(Sparkle), 제목 막대의 새 버전 배지(`UpdateBadgeAccessory`), 설정의 업데이트 그룹. 소스 빌드에서는 확인하지 않는다 |
@@ -100,6 +102,9 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 시작 부하 측정(60초 동안 약 5초마다), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.
 - 기본 메모리 측정은 300초마다, CPU·메모리 메뉴와 상태 닥스는 15초마다, 아이콘 없이 알림만 켜면 30초마다 실행한다. 주간 외의 위젯이나 위젯 편집의 미리보기(`widgetPreview`)가 보이면 약 5초마다 시스템 CPU와 메모리를 확인한다. 위젯이나 상태 닥스만으로는 주기적인 프로세스 조회를 시작하거나 앱별 조회 주기를 단축하지 않는다.
 - 네트워크는 해당 화면·연결 품질·팝업 또는 통합 팝업이 보이면 약 2초, 전용 메뉴나 통합 항목에 모은 네트워크 값, 네트워크 위젯 또는 그 미리보기가 보이면 약 5초, 나머지는 중지한다. 앱별 전송량(`nettop`)은 네트워크 화면이 보일 때만 같은 주기로 읽고, 화면을 벗어난 동안의 전송은 더하지 않는다. 로그인 항목, 열린 포트, 잠자기 방지 요청은 탭을 열거나 새로 고칠 때 읽는다. 시작 부하 측정을 선택해도 로그인 항목을 한 번 조회한다.
+- macOS 진단 보고서는 오류 기록 탭과 활동 기록을 열거나 새로 고칠 때만 읽는다(`refreshReports`). 읽기만 하고 옮기거나 지우지 않는다. 앱 이름이 들어 있어 저장하지 않으며, 위젯과 통합 메뉴가 쓰는 `.latest` 범위에 넣지 않는다. `is_simulated` 보고서는 프로세스가 살아남은 오류라 종료로 세지 않는다. 형식을 모르는 값은 비워 둔다.
+- 시뮬레이터와 Ollama 모델은 전용 명령이 휴지통 없이 지우므로 `Rule`·`Candidate`로 만들지 않는다. 용량은 빌드 캐시 검사 때만 재고, 삭제 명령은 ID와 이름을 확인한 뒤 복사만 한다. 실행 여부는 `device.plist`의 `state`가 아니라 `launchd_sim` 프로세스로 판단하고, 확인하지 못하면 실행 중으로 본다.
+- `ReclaimableSpace`는 `refreshCapacity()`에서만 읽고 저장하지 않는다. 여유 공간·기록·알림·위젯은 계속 `systemFreeSize`를 쓴다. 지원하지 않는 볼륨은 0을 돌려주므로 확인 불가로 보고 숨긴다.
 - `sfltool dumpbtm`은 실행할 때마다 관리자 암호를 묻는다. 사용자가 **등록 항목 읽기**를 누를 때만 실행하고(`refreshLogin(readRegistered:)`), 그 결과를 앱이 켜져 있는 동안 재사용한다. 탭 열기·새로 고침·시작 부하 측정은 사용자 에이전트만 다시 읽는다.
 - 저장 공간 메뉴나 상태 닥스를 켜거나 위젯이 보이면 5분 주기로 용량만 확인한다. 앱 상세에서 선택한 앱의 크기는 열 때와 다시 측정할 때만 읽는다. `measureApp`에서는 전체 앱 탐색이나 정리 후보 선정을 시작하지 않는다. 같은 번들 ID의 사본이 있으면 캐시가 공유될 수 있다고 안내한다.
 - 앱 종료와 강제 종료는 `MemoryQuitSheet`를 거친다. 응용 프로그램 상세의 종료 버튼(`AppQuitButton`)도 같다. 종료 전에 PID, 시작 시각, 번들 ID와 경로, 종료 보호 상태를 다시 확인한다. 강제 종료는 한 번에 한 앱만 허용한다.

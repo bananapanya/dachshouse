@@ -2,7 +2,9 @@ import SwiftUI
 
 extension HouseModel {
     func timeline(_ memory: MemoryMonitor, _ battery: BatteryMonitor, now: Date = Date(), scope: ActivityRow.Scope) -> [ActivityRow] {
-        ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events, now: now, scope: scope)
+        // Reports name apps, so they stay off the dashboard and desktop widgets, which use the latest scope.
+        ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events,
+                             reports: reports?.reports ?? [], now: now, scope: scope)
     }
 }
 
@@ -38,7 +40,7 @@ struct ActivityView: View {
                 }
                 if rows.isEmpty {
                     EmptyBlock(icon: "clock", title: "최근 \(hours)시간 기록 없음",
-                               message: "DachsHouse가 실행되는 동안의 변화만 기록합니다.", pose: .listen)
+                               message: category == .report ? "macOS가 남긴 오류 보고서가 없습니다." : "DachsHouse가 실행되는 동안의 변화만 기록합니다.", pose: .listen)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).panelStyle()
                 } else {
                     ScrollView {
@@ -46,6 +48,7 @@ struct ActivityView: View {
                             ForEach(rows) { row in
                                 Button {
                                     if row.category == .sleep { model.backgroundTab = .sleep }
+                                    if row.destination == .diagnosis { model.diagnosisTab = row.category == .report ? .reports : .records }
                                     model.switchPage(row.destination)
                                 } label: {
                                     HStack(spacing: 15) {
@@ -76,8 +79,11 @@ struct ActivityView: View {
                 } else if category == .disk || category == .cleanup {
                     Text("여유 공간은 100MB 이상 변할 때 기록합니다. 휴지통으로 옮긴 용량과 다를 수 있습니다.")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if category == .report {
+                    Text("macOS가 남긴 보고서입니다. DachsHouse를 켜지 않은 동안의 오류도 표시합니다.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-            }.padding(26)
+            }.padding(26).onAppear { model.refreshReports() }
         }
     }
 }
