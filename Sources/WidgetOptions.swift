@@ -62,8 +62,48 @@ enum DachsMood: CaseIterable {
 enum WidgetSkin: String, CaseIterable, Codable {
     case liquid, frost, berry, mint, lavender, neon
     case porcelain, terminal, blueprint, aurora, grove, coast, moon, snow, bloom, cream, walnut, graphite
+    /// Follows the app's theme and its light or dark mode. The rest of this row holds one theme and one mode each.
+    case house
+    case monoDay, monoNight, oceanDay, oceanNight, nordicDay, nordicNight, mintDay, mintNight
+    case forestDay, forestNight, sunsetDay, sunsetNight, roseDay, roseNight, irisDay, irisNight
+
+    static let scenes = Array(allCases.prefix { $0 != .house })
+    static let tones = Array(allCases.drop { $0 != .house })
+
+    func resolved(night: Bool) -> WidgetSkin {
+        guard self == .house else { return self }
+        switch HouseTheme.current {
+        case .walnut: return night ? .walnut : .cream
+        case .mono: return night ? .monoNight : .monoDay
+        case .ocean: return night ? .oceanNight : .oceanDay
+        case .nordic: return night ? .nordicNight : .nordicDay
+        case .mint: return night ? .mintNight : .mintDay
+        case .forest: return night ? .forestNight : .forestDay
+        case .sunset: return night ? .sunsetNight : .sunsetDay
+        case .rose: return night ? .roseNight : .roseDay
+        case .iris: return night ? .irisNight : .irisDay
+        }
+    }
+
     var title: String {
         switch self {
+        case .house: return "앱 테마"
+        case .monoDay: return "모노 라이트"
+        case .monoNight: return "모노 다크"
+        case .oceanDay: return "오션 라이트"
+        case .oceanNight: return "오션 다크"
+        case .nordicDay: return "노르딕 라이트"
+        case .nordicNight: return "노르딕 다크"
+        case .mintDay: return "민트 라이트"
+        case .mintNight: return "민트 다크"
+        case .forestDay: return "포레스트 라이트"
+        case .forestNight: return "포레스트 다크"
+        case .sunsetDay: return "선셋 라이트"
+        case .sunsetNight: return "선셋 다크"
+        case .roseDay: return "로즈 라이트"
+        case .roseNight: return "로즈 다크"
+        case .irisDay: return "아이리스 라이트"
+        case .irisNight: return "아이리스 다크"
         case .liquid: return "리퀴드"
         case .frost: return "서리 유리"
         case .berry: return "딸기 우유"
@@ -315,7 +355,10 @@ struct WidgetPreset: Identifiable {
         .init(id: "Mac 진단", layout: .vitals, content: .summary, skin: .graphite),
         .init(id: "주간 요약", layout: .week, content: .summary, skin: .porcelain),
         .init(id: "벚꽃 시계", layout: .clock, content: .summary, skin: .bloom),
-        .init(id: "달리는 닥스", layout: .track, content: .cpu, skin: .coast)
+        .init(id: "달리는 닥스", layout: .track, content: .cpu, skin: .coast),
+        .init(id: "앱 테마 요약", layout: .instruments, content: .summary, skin: .house),
+        .init(id: "오션 추이", layout: .history, content: .memory, skin: .oceanNight),
+        .init(id: "아이리스 모음", layout: .mix, content: .summary, skin: .irisNight)
     ]
 }
 

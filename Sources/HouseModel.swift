@@ -89,6 +89,19 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             NSApp.appearance = appearance.native
         }
     }
+    @Published var theme: HouseTheme {
+        didSet {
+            preferences.set(theme.rawValue, forKey: "houseTheme")
+            HouseTheme.apply(theme) { [self] turned in
+                guard let chosen = appearance.scheme else { return }
+                passingScheme = turned ? (chosen == .dark ? .light : .dark) : nil
+            }
+        }
+    }
+    /// Set only while a new theme is applied (`HouseTheme.apply`).
+    @Published private(set) var passingScheme: ColorScheme?
+    /// What the windows ask for with `preferredColorScheme`.
+    var scheme: ColorScheme? { passingScheme ?? appearance.scheme }
     init(preferences: UserDefaults = .standard, power: AwakePower = .system) {
         self.preferences = preferences
         care = CareCenter(preferences: preferences)
@@ -104,6 +117,9 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         closePolicy = preferences.string(forKey: "windowClosePolicy").flatMap(WindowClosePolicy.init(rawValue:)) ?? .followMenu
         compactSidebar = preferences.bool(forKey: "compactSidebar")
         appearance = preferences.string(forKey: "houseAppearance").flatMap(AppearanceChoice.init(rawValue:)) ?? .system
+        let chosen = preferences.string(forKey: "houseTheme").flatMap(HouseTheme.init(rawValue:)) ?? .walnut
+        theme = chosen
+        HouseTheme.apply(chosen)
         if let saved = preferences.data(forKey: "tidySettings").flatMap({ try? JSONDecoder().decode(TidySettings.self, from: $0) }) {
             tidySettings = saved
         } else {

@@ -5,9 +5,9 @@ extension WidgetSkin {
     var instrument: Instrument {
         switch self {
         case .cream, .walnut: return .needle
-        case .moon, .aurora, .snow, .liquid, .frost: return .orbit
+        case .moon, .aurora, .snow, .liquid, .frost, .oceanDay, .oceanNight, .irisDay, .irisNight: return .orbit
         case .terminal, .blueprint, .neon: return .scope
-        case .graphite: return .meter
+        case .graphite, .monoDay, .monoNight: return .meter
         default: return .tile
         }
     }
@@ -82,7 +82,7 @@ private struct InstrumentTile: View {
                 LinearGradient(colors: [Color(red: 1, green: 0.97, blue: 0.8), Color(red: 0.96, green: 0.78, blue: 0.5)],
                                startPoint: .top, endPoint: .bottom)
             } else {
-                edge.fill(kind == .scope || kind == .meter ? Color.black.opacity(0.24) : p.card)
+                edge.fill(kind == .scope || kind == .meter ? Color.black.opacity(p.dark ? 0.24 : 0.07) : p.card)
             }
             if kind == .needle && metric != .network {
                 analog.foregroundStyle(Color(red: 0.26, green: 0.15, blue: 0.08))

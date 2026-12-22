@@ -7,8 +7,17 @@ struct WidgetCard: View {
     @EnvironmentObject private var battery: BatteryMonitor
     @EnvironmentObject private var network: NetworkMonitor
 
+    @Environment(\.colorScheme) private var scheme
+
+    /// The face only ever sees a skin with colors of its own.
+    private var shown: WidgetOptions {
+        var style = model.widgetBoard[id ?? model.widgetBoard.selection]
+        style.skin = style.skin.resolved(night: scheme == .dark)
+        return style
+    }
+
     var body: some View {
-        let style = model.widgetBoard[id ?? model.widgetBoard.selection]
+        let style = shown
         let diagnostic = style.design == .vitals
         let data = WidgetData(cpu: memory.cpu, cpuHistory: memory.cpuHistory, memory: memory.reading,
                               memoryHistory: memory.history.recent, disk: model.disk, diskHistory: model.history.points,

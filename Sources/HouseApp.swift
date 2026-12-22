@@ -32,7 +32,7 @@ struct HouseApp: App {
                 .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(memory).environmentObject(battery).environmentObject(network)
                 .environment(\.locale, Locale(identifier: "ko_KR"))
-                .preferredColorScheme(model.appearance.scheme)
+                .preferredColorScheme(model.scheme)
         }
         status(.dashboard, inserted: $model.dashboardInserted)
         status(.cpu, inserted: $memory.cpuMenuInserted)
@@ -71,7 +71,7 @@ struct HouseApp: App {
                 .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(memory).environmentObject(battery).environmentObject(network)
                 .environment(\.locale, Locale(identifier: "ko_KR"))
-                .preferredColorScheme(model.appearance.scheme)
+                .preferredColorScheme(model.scheme)
         } label: {
             let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
             if inserted.wrappedValue, let look = model.menuOptions.runner(metric) {
@@ -111,6 +111,7 @@ struct GeneralSettings: View {
                 Picker("화면 모드", selection: $model.appearance) {
                     ForEach(AppearanceChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
                 }.pickerStyle(.segmented)
+                ThemeSwatches(model: model)
                 Toggle("사이드바에 아이콘만 표시", isOn: $model.compactSidebar)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
             VStack(alignment: .leading, spacing: 10) {
@@ -122,6 +123,42 @@ struct GeneralSettings: View {
                     .font(.callout).foregroundStyle(.secondary)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
             UpdateSettings()
+        }
+    }
+}
+
+/// One small window per theme, in its own colors for the current light or dark mode.
+struct ThemeSwatches: View {
+    @ObservedObject var model: HouseModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("테마 색")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 10) {
+                ForEach(HouseTheme.allCases, id: \.self) { theme in
+                    let tone = theme.tone, chosen = theme == model.theme
+                    let edge = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Button { model.theme = theme } label: {
+                        VStack(spacing: 4) {
+                            HStack(spacing: 0) {
+                                Color(tone.side).frame(width: 17)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Capsule().fill(Color(tone.accent)).frame(width: 24, height: 5)
+                                    HStack(spacing: 2.5) {
+                                        ForEach(0..<4, id: \.self) { index in
+                                            Circle().fill(Color(tone.series[index])).frame(width: 5, height: 5)
+                                        }
+                                    }
+                                }.padding(6).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                    .background(Color(tone.card), in: RoundedRectangle(cornerRadius: 4))
+                                    .padding(5).background(Color(tone.paper))
+                            }.frame(height: 40).clipShape(edge)
+                                .overlay(edge.strokeBorder(chosen ? Ink.accent : Color.primary.opacity(0.14), lineWidth: chosen ? 2 : 1))
+                            Text(theme.title).font(.caption.weight(chosen ? .semibold : .regular))
+                                .foregroundStyle(chosen ? Color.primary : Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(theme.title).accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
         }
     }
 }

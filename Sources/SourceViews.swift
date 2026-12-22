@@ -40,7 +40,7 @@ struct SourcePill: View {
         }.font(.system(size: 11, weight: .semibold)).fixedSize()
         .padding(.horizontal, 9).padding(.vertical, 6)
         .foregroundStyle(active ? Color.white : Ink.accent)
-        .background(active ? Ink.walnut : Ink.active, in: Capsule())
+        .background(active ? Ink.badge : Ink.active, in: Capsule())
     }
 }
 

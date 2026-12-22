@@ -44,10 +44,78 @@ import SwiftUI
             await checkRunner()
             await checkDesktop()
             await checkQuitting()
+            checkThemes()
             checkWidgetSizes()
             exit(0)
         }
         app.run()
+    }
+
+    /// A new theme reaches a view that nothing else updates, in a window on screen and in one that is not.
+    private static func checkThemes() {
+        func fail(_ text: String) -> Never {
+            print("FAIL — theme colors: " + text)
+            exit(1)
+        }
+        let domain = "DachsHouse.ThemeWindowChecks"
+        let prefs = UserDefaults(suiteName: domain)!
+        prefs.removePersistentDomain(forName: domain)
+        let model = HouseModel(preferences: prefs)
+        struct Square: View {
+            @ObservedObject var model: HouseModel
+            let asks: Bool
+            var body: some View {
+                // The app's windows ask for their mode; widgets and sheets only take the app's.
+                let square = Rectangle().fill(Ink.accent).frame(width: 40, height: 40)
+                if asks { square.preferredColorScheme(model.scheme) } else { square }
+            }
+        }
+        func open(shown: Bool, asks: Bool) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 40, height: 40), styleMask: .borderless,
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.ignoresMouseEvents = true
+            window.alphaValue = 0.05
+            window.contentView = NSHostingView(rootView: Square(model: model, asks: asks))
+            if shown { window.orderFrontRegardless() }
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window
+        }
+        // The bitmap is in the display's color space, so a window is compared with a new one, not with the palette.
+        func color(_ window: NSWindow) -> [Int] {
+            guard let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return [] }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            guard let pixel = bitmap.colorAt(x: 20, y: 20) else { return [] }
+            return [pixel.redComponent, pixel.greenComponent, pixel.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        let windows = [open(shown: true, asks: true), open(shown: false, asks: true),
+                       open(shown: true, asks: false), open(shown: false, asks: false)]
+        var themes = [HouseTheme.ocean, .rose, .mono, .forest, .iris, .walnut]
+        for mode in [AppearanceChoice.dark, .light, .system] {
+            model.appearance = mode
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            var before = windows.map(color)
+            for theme in themes.prefix(2) {
+                model.theme = theme
+                for (index, window) in windows.enumerated() {
+                    let drawn = color(window)
+                    let fresh = open(shown: false, asks: index < 2)
+                    defer { fresh.close() }
+                    guard !drawn.isEmpty, drawn == color(fresh) else {
+                        fail("\(mode) \(theme) window \(index) drew \(drawn), a new window \(color(fresh))")
+                    }
+                    guard drawn != before[index] else { fail("\(mode) \(theme) window \(index) kept the previous theme's color") }
+                    guard window.effectiveAppearance.name == NSApp.effectiveAppearance.name, model.scheme == mode.scheme else {
+                        fail("\(mode) window \(index) did not return to its own light or dark mode")
+                    }
+                    before[index] = drawn
+                }
+            }
+            themes.removeFirst(2)
+        }
+        prefs.removePersistentDomain(forName: domain)
+        windows.forEach { $0.close() }
+        print("PASS — a new theme recolors open and hidden windows without rebuilding their views.")
     }
 
     // Offscreen only. Exercise both the charts and the fallback for Macs without a battery.

@@ -6,7 +6,9 @@ struct WidgetEditor: View {
     @EnvironmentObject private var network: NetworkMonitor
     @EnvironmentObject private var memory: MemoryMonitor
     @HouseState private var visible = false
-    @HouseState private var presets = true
+    @Environment(\.colorScheme) private var scheme
+    private enum Shelf { case presets, scenes, tones }
+    @HouseState private var shelf = Shelf.presets
     @HouseState private var removing: String?
     private var style: WidgetOptions { model.widget }
     private var showsMascot: Bool {
@@ -62,10 +64,11 @@ struct WidgetEditor: View {
                 options.frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack {
-                Picker("스타일", selection: $presets) {
-                    Text("추천 조합").tag(true)
-                    Text("스킨").tag(false)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 208)
+                Picker("스타일", selection: $shelf) {
+                    Text("추천 조합").tag(Shelf.presets)
+                    Text("스킨").tag(Shelf.scenes)
+                    Text("테마 색").tag(Shelf.tones)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 280)
                 Spacer()
                 Picker("효과", selection: $model.widget.decoration) {
                     ForEach(WidgetEffect.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -74,8 +77,8 @@ struct WidgetEditor: View {
                 Text(style.skin.title + "  ·  " + style.displayName)
                     .font(.callout.weight(.medium)).foregroundStyle(.secondary)
             }
-            if presets {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 9), count: 5), spacing: 5) {
+            if shelf == .presets {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 5) {
                     ForEach(WidgetPreset.all) { preset in
                         let chosen = style.shows(preset) && style.skin == preset.skin
                         swatch(preset.skin, title: preset.id, icon: preset.layout == .instruments ? preset.content.icon : preset.layout.symbol,
@@ -84,7 +87,7 @@ struct WidgetEditor: View {
                 }
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 5) {
-                    ForEach(WidgetSkin.allCases, id: \.self) { skin in
+                    ForEach(shelf == .tones ? WidgetSkin.tones : WidgetSkin.scenes, id: \.self) { skin in
                         swatch(skin, title: skin.title, icon: nil, selected: skin == style.skin) { model.widget.skin = skin }
                     }
                 }
@@ -239,11 +242,12 @@ struct WidgetEditor: View {
 
     private func swatch(_ skin: WidgetSkin, title: String, icon: String?, selected: Bool,
                         action: @escaping () -> Void) -> some View {
-        let p = skin.paint
+        let shown = skin.resolved(night: scheme == .dark)
+        let p = shown.paint
         let edge = RoundedRectangle(cornerRadius: p.corner)
         return Button(action: action) {
             ZStack {
-                skin.backdrop(scenic: true)
+                shown.backdrop(scenic: true)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         if let icon { Image(systemName: icon) }

@@ -4,6 +4,7 @@ import Foundation
     try checkWidgetBoard()
     try checkWidgetComparison()
     try checkWidgetBars()
+    try checkPalettes()
     let start = Date(timeIntervalSince1970: 1_700_000_000)
     func t(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
     typealias Point = WidgetSeries.Sample

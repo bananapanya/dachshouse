@@ -175,6 +175,11 @@ struct HouseCommands: Commands {
                     ForEach(AppearanceChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
                 }.pickerStyle(.inline)
             }
+            Menu("테마 색") {
+                Picker("테마 색", selection: $model.theme) {
+                    ForEach(HouseTheme.allCases, id: \.self) { theme in Text(theme.title).tag(theme) }
+                }.pickerStyle(.inline)
+            }
             Divider()
             Button("위젯 편집…") {
                 open(model.page)

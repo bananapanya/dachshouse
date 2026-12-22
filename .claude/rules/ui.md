@@ -14,7 +14,7 @@ paths:
 
 ## 스타일
 
-크림색 라이트와 월넛색 다크. 공용 스타일은 `Theme.swift`에 있다. 새로 만들기 전에 먼저 찾아본다.
+기본은 크림색 라이트와 월넛색 다크. 사용자가 테마 색(`HouseTheme`)을 바꾸면 `Ink`의 색이 모두 그 테마의 값으로 바뀐다. 공용 스타일은 `Theme.swift`, 테마별 색은 `Palette.swift`에 있다. 새로 만들기 전에 먼저 찾아본다.
 
 | 쓸 것 | 용도 |
 | --- | --- |
@@ -38,8 +38,8 @@ paths:
 - 꾸밈을 더하지 않는다. 그라데이션, 제목 앞 아이콘, 화면마다 놓는 마스코트, 둥근 숫자 글꼴을 쓰지 않는다. 닥스는 내 Mac의 띠와 빈 화면에만 둔다.
 - 같은 값을 한 화면에 두 번 보여 주지 않는다. 버튼만 봐도 아는 설명은 쓰지 않는다.
 - 열 제목을 `ScrollView` 밖에 두지 않는다. 스크롤 막대를 항상 표시하는 Mac에서 값과 어긋난다.
-- 색을 더할 때는 `Color(light:dark:)`로 두 테마 값을 함께 정하고, 두 테마에서 모두 확인한다.
-- 테마 선택은 `preferredColorScheme`과 `NSApp.appearance`에 같이 적용된다. 하나만 바꾸면 메뉴나 선택 창이 다른 테마로 뜬다.
+- 화면에는 `Ink`의 색을 쓴다. 테마와 상관없는 색을 더할 때는 `Color(light:dark:)`로 라이트와 다크 값을 함께 정한다. 테마를 따라야 하는 색은 `Tone`에 역할을 더하고 테마마다 두 값을 넣은 뒤 `Tests/PaletteChecks.swift`에 대비 검사를 더한다.
+- 화면 모드 선택은 `preferredColorScheme`과 `NSApp.appearance`에 같이 적용된다. 하나만 바꾸면 메뉴나 선택 창이 다른 모드로 뜬다.
 - 움직이는 그림은 `accessibilityReduceMotion`을 따른다.
 - 최소 창 크기는 940×590.
 - 그림만 있는 버튼에는 이름(`accessibilityLabel`)을 붙인다. 메뉴 막대 항목의 이름은 그림에 직접 넣는다(`MenuArt.named`). SwiftUI의 `accessibilityLabel`은 메뉴 막대 항목까지 전달되지 않는다.

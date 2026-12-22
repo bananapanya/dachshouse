@@ -72,6 +72,7 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `MenuPet.swift` · `PetArt.swift` · `PetPortraits.swift` · `PetRun.swift` · `PetPicker.swift` | 메뉴 막대·위젯 친구의 품종과 털색, 포즈별 그림, 달리기, 고르는 화면 |
 | `DachsStyle.swift` | 화면 머리의 닥스 그림과 모양 편집 |
 | `Content.swift` · `Sidebar.swift` · `Navigation.swift` | 화면 전환과 시트, 사이드바, 화면 묶음과 단축키 |
+| `Palette.swift` | 테마 색 셋(`HouseTheme`)과 테마별 색(`Tone`), 열린 창에 새 테마를 반영하는 `HouseTheme.apply` |
 | `Overview` · `CleanupView` · `TidyView` · `TrashView` · `PermissionsView` · `SourceViews` · `Theme` | 화면과 공용 스타일 |
 
 데이터 흐름:
@@ -98,7 +99,7 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
   - 저장하는 타입에 필드를 더할 때는 **Optional**로 한다. 아니면 예전 기록을 못 읽는다(`Usage.newest` 참고).
   - 기록을 읽지 못하면 `historyReadable`이 꺼져 저장을 멈춘다. 원본을 덮어쓰지 않기 위해서다.
 - `~/Library/Application Support/DachsHouse/tidy-log-v1.json`: 폴더 정리로 옮긴 파일의 원래 위치. 한 번 실행한 것이 한 묶음이고 최근 20묶음을 남긴다. '되돌리기'는 마지막 묶음부터 돌려놓는다.
-- UserDefaults: `windowClosePolicy`(기본 `followMenu`, 항상 실행 `keepRunning`, 종료 `quit`), `houseAppearance`, `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비), `tidySettings`(폴더 정리 설정과 분류 규칙. JSON. 필드마다 따로 기본값으로 돌아가서 하나가 깨져도 나머지는 남는다)
+- UserDefaults: `windowClosePolicy`(기본 `followMenu`, 항상 실행 `keepRunning`, 종료 `quit`), `houseAppearance`, `houseTheme`(테마 색. 모르는 값은 `walnut`), `appFolders`, `projectFolders`, `skipMoveToApplications`(옮기기 안내에서 "다시 묻지 않기"), `appListWidth`(설치 앱 목록 너비), `tidySettings`(폴더 정리 설정과 분류 규칙. JSON. 필드마다 따로 기본값으로 돌아가서 하나가 깨져도 나머지는 남는다)
 
 ## 작업 규칙
 
@@ -107,6 +108,9 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 메뉴 막대의 달리기는 항목의 그림을 장면마다 바꾸지 않는다. macOS는 항목을 화면마다 여러 벌 복사해 두고 그림이 바뀔 때마다 모두 다시 그려서, 초당 12장만 바꿔도 코어의 4분의 1을 쓴다. `MenuRunner`가 항목에 이름만 있는 빈 그림을 두고, 항목과 복사본마다 레이어를 얹어 장면을 바꾼다.
   - 복사본은 문서에 없는 동작이라 위치·색·투명도를 macOS가 그린 결과에서 읽는다(`Trace`). 복사본을 모두 찾지 못하거나 얹은 결과가 세 번 어긋나면 항목이 직접 그린다.
   - 레이어가 화면에 실제로 보이는지는 앱이 알 수 없다. macOS 27에서만 눈으로 확인했으므로 26 이하는 항상 직접 그린다. 새 macOS에서는 다른 화면을 쓰는 동안 흐려진 항목까지 확인한다.
+- `Ink`의 색은 그릴 때마다 `HouseTheme.current`를 읽는 동적 색이다. SwiftUI는 화면 모드가 바뀔 때만 색을 다시 계산하므로, 테마를 바꾸면 `HouseTheme.apply`가 창마다 반대 모드를 잠깐 지정해 레이아웃을 한 번 돌리고 그리기 전에 되돌린다. 뷰를 다시 만들지 않아 열린 시트와 입력이 남는다. `preferredColorScheme`으로 라이트나 다크를 요청한 창은 창의 모양을 무시하므로 그동안 요청 값(`HouseModel.scheme`)도 함께 뒤집는다. 시스템 모드에서 요청 값까지 뒤집으면 오히려 색이 남으니, 화면 모드와 창 종류별로 `./test.sh --windows`의 검사를 확인한다. `.id`로 다시 만들면 화면의 `onDisappear`와 `WindowVisibility`가 새 화면보다 늦게 불려 측정이 꺼질 수 있다.
+  - 메뉴 막대 항목의 창은 건너뛴다. 테마 색을 쓰지 않고, `MenuRunner`가 그 창의 모양을 macOS가 그린 결과와 비교한다.
+  - 위젯의 **앱 테마** 스킨(`WidgetSkin.house`)은 `WidgetCard`에서 테마와 화면 모드에 맞는 스킨으로 바꿔 넘긴다. `WidgetFace`와 그 아래 뷰는 `house`를 받지 않는다.
 - 실행 중인 앱의 변화는 `NSWorkspace.runningApplications`의 KVO로 받는다. 메뉴 막대에만 있는 앱은 실행·종료 알림을 보내지 않는다.
 - 파일을 옮기거나 되돌리는 중에 종료하면 기록까지 남긴 뒤 종료한다(`mustFinish`). `.terminateLater`를 쓰지 않는다. 업데이트처럼 메인 큐에서 종료를 요청하면 AppKit이 그 자리에서 기다려 이동이 끝났다는 결과를 받지 못하고 앱이 멈춘다. 시트가 열려 있으면 AppKit이 종료 요청을 무시하므로 `NoticeSheet`만 종료를 막지 않게 했다. 입력이 있는 시트는 그대로 막는다.
 - 내 Mac, 앱 상세, 메모리의 앱 관리·내 프로세스 탭, 백그라운드의 실행 중 탭, Mac 진단, 메모리 팝업이 보일 때 앱별 측정이 필요하다. 화면을 가리면 앱별 알림이나 정밀 진단(2초), 시작 부하 측정(60초 동안 약 5초마다), 직접 추적한 앱(약 1분)이 있는 경우에만 주기적으로 사용자 프로세스를 조회한다. 압력이 상승하면 당시 상위 앱을 한 번 기록한다.

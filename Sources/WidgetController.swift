@@ -62,7 +62,9 @@ private struct WidgetSurface: View {
                     }
                 }
                 Picker("스킨", selection: settings.skin) {
-                    ForEach(WidgetSkin.allCases, id: \.self) { skin in Text(skin.title).tag(skin) }
+                    ForEach(WidgetSkin.scenes, id: \.self) { skin in Text(skin.title).tag(skin) }
+                    Divider()
+                    ForEach(WidgetSkin.tones, id: \.self) { skin in Text(skin.title).tag(skin) }
                 }
                 Picker("효과", selection: settings.decoration) {
                     ForEach(WidgetEffect.allCases, id: \.self) { effect in Text(effect.title).tag(effect) }

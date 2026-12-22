@@ -720,7 +720,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try checkSpaceHistory()
         try await checkCare(in: url("Care"))
         print("PASS — backups, drive history, storage alerts, weekly report, app updates, startup, transfers and developer tools.")
-        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, permission cleanup, moving into Applications, folder tidying, battery monitoring, charge limits, Mac overview, memory statistics, history, alerts, app protection, network, diagnostics, cores, graphics and drives, space history, widgets and keeping the Mac awake.")
+        print("PASS — inventory, exact matching, app failure ordering, AI isolation, active history, link replacement, orphan checks, native Trash, folder deltas, persistence, disk capacity, install sources, Homebrew removal, theme switching and persistence, theme colors, permission cleanup, moving into Applications, folder tidying, battery monitoring, charge limits, Mac overview, memory statistics, history, alerts, app protection, network, diagnostics, cores, graphics and drives, space history, widgets and keeping the Mac awake.")
         if CommandLine.arguments.contains("--audit") {
             let real = Layout()
             let found = real.inventory()

@@ -53,7 +53,7 @@ struct Content: View {
         }
         // Quitting takes a few seconds. By then another page may be open.
         .sheet(item: $memory.result) { note in NoticeSheet(note: note) { memory.result = nil } }
-        .preferredColorScheme(model.appearance.scheme)
+        .preferredColorScheme(model.scheme)
         // The launch and quit notifications leave out apps that live only in the menu bar.
         .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications, options: .new).receive(on: RunLoop.main)) { _ in model.refreshRunning() }
     }

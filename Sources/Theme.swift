@@ -20,33 +20,27 @@ enum AppearanceChoice: String, CaseIterable {
         }
     }
 }
+/// The colors of the chosen theme (`HouseTheme`). Each follows the theme and the light or dark mode by itself.
 enum Ink {
-    static let walnut = Color(red: 0.40, green: 0.245, blue: 0.145)
-    static let side = Color(light: NSColor(red: 0.925, green: 0.869, blue: 0.790, alpha: 1),
-                            dark: NSColor(red: 0.191, green: 0.142, blue: 0.119, alpha: 1))
-    static let navText = Color(light: NSColor(red: 0.255, green: 0.174, blue: 0.122, alpha: 1), dark: .white)
-    static let navSelected = Color(light: NSColor(red: 0.994, green: 0.965, blue: 0.903, alpha: 1),
-                                   dark: NSColor(white: 1, alpha: 0.13))
-    static let gold = Color(red: 0.94, green: 0.74, blue: 0.43)
-    static let clay = Color(light: NSColor(red: 0.66, green: 0.30, blue: 0.18, alpha: 1),
-                            dark: NSColor(red: 0.96, green: 0.67, blue: 0.47, alpha: 1))
-    static let paper = Color(light: NSColor(red: 0.972, green: 0.955, blue: 0.921, alpha: 1),
-                             dark: NSColor(red: 0.142, green: 0.124, blue: 0.113, alpha: 1))
-    static let card = Color(light: .white, dark: NSColor(red: 0.187, green: 0.161, blue: 0.144, alpha: 1))
-    static let active = Color(light: NSColor(red: 0.933, green: 0.883, blue: 0.808, alpha: 1),
-                              dark: NSColor(red: 0.31, green: 0.242, blue: 0.188, alpha: 1))
-    static let accent = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
-                              dark: NSColor(red: 0.92, green: 0.75, blue: 0.54, alpha: 1))
+    private static func ink(_ pair: KeyPath<Tone, Tone.Pair>) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let pair = HouseTheme.current.tone[keyPath: pair]
+            return NSColor(rgb: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? pair.dark : pair.light)
+        })
+    }
+    static let side = ink(\.side)
+    static let navText = ink(\.navText)
+    static let navSelected = ink(\.navSelected)
+    static let clay = ink(\.clay)
+    static let paper = ink(\.paper)
+    static let card = ink(\.card)
+    static let active = ink(\.active)
+    static let accent = ink(\.accent)
     /// Accent behind white text. The dark-theme accent is too light for white, so this one stays deeper.
-    static let badge = Color(light: NSColor(red: 0.41, green: 0.243, blue: 0.145, alpha: 1),
-                             dark: NSColor(red: 0.62, green: 0.40, blue: 0.22, alpha: 1))
-    static let heroText = Color(light: NSColor(red: 0.265, green: 0.176, blue: 0.113, alpha: 1),
-                                dark: NSColor(red: 0.965, green: 0.912, blue: 0.835, alpha: 1))
-    static let band = Color(light: NSColor(red: 0.941, green: 0.898, blue: 0.827, alpha: 1),
-                            dark: NSColor(red: 0.243, green: 0.194, blue: 0.160, alpha: 1))
-    static let colors = [Color(red: 0.17, green: 0.44, blue: 0.35), Color(red: 0.81, green: 0.51, blue: 0.28),
-                         Color(red: 0.41, green: 0.55, blue: 0.68), Color(red: 0.69, green: 0.64, blue: 0.39),
-                         Color(red: 0.61, green: 0.47, blue: 0.60)]
+    static let badge = ink(\.badge)
+    static let heroText = ink(\.heroText)
+    static let band = ink(\.band)
+    static let colors = (0..<5).map { index in ink(\.series[index]) }
 }
 extension Color {
     init(light: NSColor, dark: NSColor) {
