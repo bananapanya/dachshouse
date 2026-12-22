@@ -73,6 +73,26 @@ import UserNotifications
     try expect(!gap && !duplicate && week.days.count == 7 && week.days.last?.rate == 12 &&
                week.days.last?.pressure == .critical && week.days.last?.thermal == ProcessInfo.ThermalState.serious.rawValue,
                "Weekly peaks, valid discharge intervals, and seven-day retention")
+    let zone = NSTimeZone.default
+    defer { NSTimeZone.default = zone }
+    NSTimeZone.default = TimeZone(identifier: "Asia/Seoul")!
+    var trip = CareWeek()
+    for n in 0..<7 { _ = trip.observe(date: date((n - 6) * 86400), pressure: .warning) }
+    let home = trip.days.map(\.day), stored = try JSONEncoder().encode(trip)
+    NSTimeZone.default = TimeZone(identifier: "America/Los_Angeles")!
+    trip = try JSONDecoder().decode(CareWeek.self, from: stored)
+    trip.trim(date(60))
+    try expect(trip.days.map(\.day) == home && trip.columns(at: date(60)).filter { $0.pressure == .warning }.count >= 6, "The week survives a flight to another time zone")
+    try expect(trip.observe(date: date(120), pressure: .critical) && trip.columns(at: date(120)).last?.pressure == .critical, "New readings still count after flying west")
+    var plain = try JSONSerialization.jsonObject(with: stored) as! [String: [[String: Any]]]
+    plain["days"] = plain["days"]!.map { $0.filter { $0.key != "day" } }
+    NSTimeZone.default = TimeZone(identifier: "Asia/Seoul")!
+    var old = try JSONDecoder().decode(CareWeek.self, from: JSONSerialization.data(withJSONObject: plain))
+    old.trim(date(60))
+    try expect(old.days.map(\.day) == home, "Read a week saved before days were stored")
+    old.trim(date(40 * 86400))
+    try expect(old.days.isEmpty, "Drop days older than a week")
+    NSTimeZone.default = zone
     try expect(CareWeek.change(on: now, volumes: [volume(28), volume(27, 60)]) == -1_000_000_000 &&
                CareWeek.change(on: now, volumes: [volume(28), volume(27, 60, total: 120)]) == nil, "Same drive size for daily change")
 
@@ -141,6 +161,11 @@ import UserNotifications
     try fm.createDirectory(at: cache, withIntermediateDirectories: true)
     try Data(repeating: 41, count: 16384).write(to: cache.appendingPathComponent("test"))
     let tools = ToolFootprint.list(Layout(home: base, roots: []), apps: [], rows: [process])
+    let native = MemoryProcess(id: .init(pid: 9, start: 1), parent: 1, name: "2.1.0", bytes: 70, peak: 70, resident: 70)
+    func claude(_ path: String) -> Int? {
+        ToolFootprint.list(Layout(home: base, roots: []), apps: [], rows: [native], path: { _ in path }).first { $0.name == "Claude" }?.processes
+    }
+    try expect(claude("/Users/a/.local/share/claude/versions/2.1.0") == 1 && claude("/opt/other/2.1.0") == 0, "Claude Code names its program after the version")
     let node = tools.first { $0.name == "Node" }
     try expect(tools.count == 5 && node?.memory == 80 && node?.folders.first?.1?.bytes ?? 0 > 0,
                "Measure only recognized tool folders and processes")

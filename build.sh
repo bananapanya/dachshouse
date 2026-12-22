@@ -14,7 +14,7 @@ binaries=()
 for arch in ${ARCHS:-$(uname -m)}; do
     clang -O2 -arch "$arch" -mmacosx-version-min=14.0 -c Sources/Measure.c -o "build/Measure-$arch.o"
     clang -O2 -fobjc-arc -arch "$arch" -mmacosx-version-min=14.0 -c Sources/ChargeLimit.m -o "build/ChargeLimit-$arch.o"
-    swiftc -O -swift-version 5 -target "$arch-apple-macos14.0" -import-objc-header Sources/Bridge.h ${flags[@]+"${flags[@]}"} \
+    swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$arch-apple-macos14.0" -import-objc-header Sources/Bridge.h ${flags[@]+"${flags[@]}"} \
         Sources/*.swift "build/Measure-$arch.o" "build/ChargeLimit-$arch.o" -o "$out/DachsHouse-$arch"
     binaries+=("$out/DachsHouse-$arch")
 done

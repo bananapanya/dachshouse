@@ -23,7 +23,9 @@ struct Content: View {
                 case .battery: BatteryView(model: model)
                 case .dev, .agents, .remains: CleanupPage(model: model).id(model.page)
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Ink.paper)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.top, 1) // A page that scrolls would reach under the title bar, and macOS draws a lighter strip there.
+                .background(Ink.paper)
         }
         .tint(Ink.accent)
         .background(WindowVisibility { visible in
@@ -41,15 +43,19 @@ struct Content: View {
         .sheet(isPresented: $model.confirmEmpty) { EmptyTrashSheet(model: model) }
         .sheet(item: $model.review) { ReviewSheet(review: $0, model: model) }
         .sheet(item: $model.tidyReview) { TidySheet(review: $0, model: model) }
+        // Menu shortcuts still change the page behind a sheet. Here that does not close the editor with unsaved rules.
+        .sheet(isPresented: $model.editingRules) { SortRulesSheet(model: model) }
         .sheet(isPresented: Binding(get: { model.openFolder != nil }, set: { if !$0 { model.openFolder = nil } })) {
             if let url = model.openFolder { FolderBrowser(root: url, watch: model.history.folders.first { $0.path == url.path }) }
         }
         .sheet(item: $model.notice) { note in
             NoticeSheet(note: note, openTrash: { model.notice = nil; model.switchPage(.trash) }) { model.notice = nil }
         }
+        // Quitting takes a few seconds. By then another page may be open.
+        .sheet(item: $memory.result) { note in NoticeSheet(note: note) { memory.result = nil } }
         .preferredColorScheme(model.appearance.scheme)
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in model.refreshRunning() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in model.refreshRunning() }
+        // The launch and quit notifications leave out apps that live only in the menu bar.
+        .onReceive(NSWorkspace.shared.publisher(for: \.runningApplications, options: .new).receive(on: RunLoop.main)) { _ in model.refreshRunning() }
     }
 }
 struct NoticeSheet: View {
@@ -69,6 +75,14 @@ struct NoticeSheet: View {
                 if note.trashed { Button("휴지통 보기") { openTrash() } }
                 Spacer(); Button("확인") { close() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 520, height: 250)
+        }.padding(22).frame(width: 520, height: 250).background(QuitsWhileOpen())
     }
+}
+/// AppKit refuses to quit while a sheet is open. A notice holds nothing to lose, and one is open when the move ends that quitting waited for.
+private struct QuitsWhileOpen: NSViewRepresentable {
+    final class Anchor: NSView {
+        override func viewDidMoveToWindow() { window?.preventsApplicationTerminationWhenModal = false }
+    }
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
 }

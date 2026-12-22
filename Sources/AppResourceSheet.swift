@@ -14,7 +14,7 @@ struct AppResourceSheet: View {
     private var group: MemoryGroup? { matches.count == 1 ? matches.first : nil }
     private var otherPaths: Set<String> { focus.otherPaths(apps: model.apps, running: memory.groups) }
     private var shared: Bool { storage?.shared == true || !otherPaths.isEmpty }
-    private var known: MacApp? { model.apps.first { $0.id == focus.path && $0.bundle == focus.bundle } }
+    private var known: MacApp? { model.apps.first { $0.bundle == focus.bundle && AppFocus.path($0.url) == focus.path } }
     private var processNote: String {
         if memory.processes == nil { return memory.refreshing ? "프로세스 확인 중…" : "프로세스 목록 조회 실패" }
         if matches.count > 1 { return "같은 앱이 여러 개 실행 중입니다. 메모리에서 PID를 확인하세요." }
@@ -49,7 +49,7 @@ struct AppResourceSheet: View {
             }
             if let group {
                 HStack(spacing: 14) {
-                    Label("CPU", systemImage: "cpu").font(.headline)
+                    Text("CPU").font(.headline)
                     Text(cpuPercent(memory.appCPU.current[group.id])).font(.headline.monospacedDigit())
                     let points = memory.appCPU.samples[group.id] ?? []
                     if points.count > 1 {
@@ -113,7 +113,7 @@ struct AppResourceSheet: View {
         let change = group.flatMap { memory.baseline?.change(for: $0) }
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("메모리", systemImage: "memorychip").font(.headline)
+                Text("메모리").font(.headline)
                 Spacer()
                 if let date = memory.reading?.date, group != nil {
                     Text(date.formatted(.dateTime.hour().minute().second())).font(.caption).foregroundStyle(.secondary)
@@ -133,7 +133,7 @@ struct AppResourceSheet: View {
         let pending = measuring ? "측정 중…" : "확인 불가"
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Label("디스크", systemImage: "internaldrive").font(.headline)
+                Text("디스크").font(.headline)
                 Spacer()
                 if measuring { ProgressView().controlSize(.small) }
                 else if let storage { Text(dayTime(storage.date)).font(.caption).foregroundStyle(.secondary) }

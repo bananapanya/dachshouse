@@ -102,6 +102,16 @@ struct DriveStatus: Identifiable {
     let smart: String?
     let capacity: VolumePoint?
     var id: String { uuid ?? url.path }
+    var failing: Bool { smart == "Failing" }
+    /// diskutil answers in English on every Mac.
+    var smartText: String {
+        switch smart {
+        case "Verified": return "정상"
+        case "Failing": return "이상 · 데이터를 백업하세요"
+        case "Not Supported": return "지원 안 함"
+        default: return smart ?? "확인 불가"
+        }
+    }
 
     static func read(_ url: URL) -> Self {
         let data = CareProbe.run("/usr/sbin/diskutil", ["info", "-plist", url.path], timeout: 4)
@@ -183,7 +193,8 @@ struct ToolFootprint: Identifiable {
     var memory: Int64?
     var id: String { name }
 
-    static func list(_ layout: Layout, apps: [MemoryApp], rows: [MemoryProcess]?) -> [Self] {
+    static func list(_ layout: Layout, apps: [MemoryApp], rows: [MemoryProcess]?,
+                     path: (pid_t) -> String? = MemoryProcess.path(of:)) -> [Self] {
         let node = layout.devRules().filter { $0.owner == "Node" }.map(\.url)
         let paths: [(String, [URL])] = [
             ("Docker", [layout.home.appendingPathComponent("Library/Containers/com.docker.docker/Data/vms")]),
@@ -205,6 +216,8 @@ struct ToolFootprint: Identifiable {
         let known = ["node":"Node", "docker":"Docker", "xcodebuild":"Xcode", "claude":"Claude", "codex":"Codex"]
         for row in rows ?? [] where !grouped.contains(row.id) {
             if let name = known[row.name.lowercased()] { byTool[name, default: []].append(row) }
+            // Claude Code's own installer names the program after its version.
+            else if row.name.first?.isNumber == true, path(row.id.pid)?.contains("/claude/versions/") == true { byTool["Claude", default: []].append(row) }
         }
         return parallelMap(paths) { name, urls in
             let targets: [(URL, Usage?)] = urls.map { url in

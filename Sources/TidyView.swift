@@ -19,7 +19,6 @@ func folderName(_ url: URL) -> String {
 struct TidyView: View {
     @ObservedObject var model: HouseModel
     @HouseState private var expanded = Set<String>()
-    @HouseState private var editingRules = false
     @HouseState private var pendingAuto: Int?
     private var tab: TidyTab { model.tidyTab }
     var body: some View {
@@ -48,7 +47,6 @@ struct TidyView: View {
         }
         .padding(24)
         .onChange(of: model.tidyTab) { _, _ in expanded.removeAll() }
-        .sheet(isPresented: $editingRules) { SortRulesSheet(model: model) }
         .alert("자동 분류를 켤까요?", isPresented: Binding(get: { pendingAuto != nil }, set: { if !$0 { pendingAuto = nil } })) {
             Button("취소", role: .cancel) { pendingAuto = nil }
             Button("켜기") {
@@ -60,7 +58,7 @@ struct TidyView: View {
                 pendingAuto = nil
             }
         } message: {
-            Text("지금 한 번, 이후 앱 실행 중 \(TidySettings.autoLabel(pendingAuto ?? 0)) 확인 없이 파일을 옮깁니다.\n\n열려 있거나 1시간 이내에 변경된 파일은 제외합니다. 휴지통은 사용하지 않습니다. ‘되돌리기’로 최근 이동을 취소할 수 있습니다.")
+            Text("지금 한 번, 이후 앱 실행 중 \(TidySettings.autoLabel(pendingAuto ?? 0)) 확인 없이 파일을 옮깁니다.\n\n열려 있는 파일, 1시간 이내에 변경되거나 폴더에 들어온 파일은 제외합니다. 휴지통은 사용하지 않습니다. ‘되돌리기’로 최근 이동을 취소할 수 있습니다.")
         }
     }
     @ViewBuilder private var options: some View {
@@ -89,7 +87,7 @@ struct TidyView: View {
         case .sort:
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 14) {
-                    Button { editingRules = true } label: {
+                    Button { model.editingRules = true } label: {
                         Label("분류 규칙 \(model.tidySettings.rules.filter(\.on).count)개 편집", systemImage: "slider.horizontal.3")
                     }.buttonStyle(ActionStyle())
                     Toggle("규칙에 없는 파일은 '기타' 폴더로", isOn: $model.tidySettings.others).toggleStyle(.checkbox)
@@ -102,7 +100,9 @@ struct TidyView: View {
                         ForEach(TidySettings.autoChoices, id: \.self) { Text(TidySettings.autoLabel($0)).tag($0) }
                     }.fixedSize()
                 }
-                if model.tidySettings.autoSort > 0 {
+                if let issue = model.autoSortIssue {
+                    Label("자동 분류 멈춤 · " + issue, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Ink.clay)
+                } else if model.tidySettings.autoSort > 0 {
                     Label("자동 분류 켜짐 · \(TidySettings.autoLabel(model.tidySettings.autoSort)) · 앱 실행 중에만 적용" + (model.autoStatus.map { " · 마지막 " + $0 } ?? ""),
                           systemImage: "clock.arrow.circlepath").font(.caption).foregroundStyle(Ink.accent)
                 }
@@ -115,7 +115,6 @@ struct TidyView: View {
 
 struct VersionOptions: View {
     @ObservedObject var model: HouseModel
-    @HouseState private var words = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 16) {
@@ -128,11 +127,11 @@ struct VersionOptions: View {
                 switch model.tidySettings.versionAction {
                 case .backupHere:
                     TextField("백업 폴더 이름", text: $model.tidySettings.backupName).textFieldStyle(.roundedBorder).frame(width: 110)
-                        .help("버전이 있던 폴더 안에 이 이름의 폴더를 만들어 옮겨요")
+                        .help("버전이 있던 폴더 안에 이 이름의 폴더를 만들어 옮깁니다")
                     if !model.tidySettings.backupNameValid { Text("쓸 수 없는 이름").font(.caption).foregroundStyle(Ink.clay) }
                 case .backupCentral:
                     Button {
-                        if let url = model.chooseTidyFolder(prompt: "백업 폴더로 쓰기") { model.tidySettings.central = url.path }
+                        if let url = model.chooseTidyFolder(prompt: "백업 폴더로 쓰기", from: model.activeTidyRoots) { model.tidySettings.central = url.path }
                     } label: {
                         Label(model.tidySettings.central.map { shortPath(URL(fileURLWithPath: $0)) } ?? "백업 폴더 고르기", systemImage: "folder")
                             .lineLimit(1).truncationMode(.middle)
@@ -141,18 +140,14 @@ struct VersionOptions: View {
                 }
                 Spacer()
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("버전 표시 단어").foregroundStyle(.secondary)
-                TextField("final, 최종, 수정", text: $words).textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(apply)
-                if words != model.tidySettings.versionWords.joined(separator: ", ") { Button("적용", action: apply) }
-                Text("쉼표로 구분하세요. (1), copy, 복사본, v2는 자동 인식합니다.").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                WordsField(text: Binding(get: { model.tidySettings.versionWords.joined(separator: ", ") },
+                                         set: { model.tidySettings.versionWords = RuleCondition(.name, .contains, $0).rawWords }),
+                           hint: "final, 최종, 수정")
             }
+            Text("(1), copy, 복사본, v2는 자동 인식합니다.").font(.caption).foregroundStyle(.secondary)
         }.font(.callout)
-        .onAppear { words = model.tidySettings.versionWords.joined(separator: ", ") }
-    }
-    private func apply() {
-        model.tidySettings.versionWords = words.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        words = model.tidySettings.versionWords.joined(separator: ", ")
     }
 }
 
@@ -161,7 +156,8 @@ struct FolderChips: View {
     let sort: Bool
     var body: some View {
         let scope = model.tidyScope
-        let all = scope + model.sortRoots.filter { r in !scope.contains { $0.path == r.path } }
+        // A folder to sort may be out of reach for now, such as one on an external disk.
+        let all = scope + (sort ? model.sortRoots.filter { r in !scope.contains { $0.path == r.path } } : [])
         HStack(spacing: 8) {
             Text(sort ? "분류할 폴더" : "검사할 폴더").font(.caption.bold()).foregroundStyle(.secondary).fixedSize()
             ScrollView(.horizontal, showsIndicators: false) {
@@ -319,6 +315,7 @@ struct TidyGroupHeader: View {
                     .font(.system(size: 15)).foregroundStyle(count == 0 ? Color.secondary : Ink.accent)
             }.buttonStyle(.plain).disabled(usable.isEmpty || model.moving).opacity(usable.isEmpty ? 0.35 : 1)
                 .accessibilityLabel(group.title + " 전체 선택")
+                .accessibilityValue(count == 0 ? "선택 안 됨" : count >= usable.count ? "선택됨" : "일부 선택됨")
             Button(action: toggleOpen) {
                 HStack(spacing: 9) {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
@@ -366,7 +363,7 @@ struct TidyFileRow: View {
         let kept = group.keep.contains(file.id)
         HStack(spacing: 9) {
             if kept {
-                Image(systemName: "star.fill").foregroundStyle(Ink.accent).frame(width: 16).help("남길 파일")
+                Image(systemName: "star.fill").foregroundStyle(Ink.accent).frame(width: 16).help("남길 파일").accessibilityHidden(true)
             } else {
                 Toggle("", isOn: Binding(get: { model.tidyChecked.contains(file.id) }, set: { _ in model.toggleTidy([file]) }))
                     .labelsHidden().toggleStyle(.checkbox).disabled(model.tidyLock(file) != nil || model.moving)
@@ -385,11 +382,12 @@ struct TidyFileRow: View {
             if let reason = model.tidyLock(file) { Label(reason, systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
             Text(diskText(file.size)).font(.caption.monospacedDigit()).lineLimit(1)
             if model.tidyTab == .duplicates || model.tidyTab == .versions {
+                let action = kept ? "남기지 않기" : model.tidyTab == .duplicates ? "이 파일을 남기기" : "이 버전도 남기기"
                 Button { model.setKept(file, in: group.id) } label: { Image(systemName: kept ? "star.slash" : "star") }
                     .buttonStyle(.plain).disabled(model.moving || (kept && (model.tidyTab == .duplicates || group.keep.count == 1)))
-                    .help(kept ? "남기지 않기" : model.tidyTab == .duplicates ? "이 파일을 남기기" : "이 버전도 남기기")
+                    .help(action).accessibilityLabel(file.name + " " + action)
             }
-            Button { reveal(file.url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain).help("Finder에서 보기")
+            RevealButton(url: file.url)
         }.padding(.vertical, 7).contentShape(Rectangle()).contextMenu {
             Button("열기") { NSWorkspace.shared.open(file.url) }
             Button("Finder에서 보기") { reveal(file.url) }
@@ -456,7 +454,7 @@ struct SortRulesSheet: View {
                         ForEach(Array(rules.enumerated()), id: \.element.id) { n, rule in
                             HStack(spacing: 6) {
                                 Text("\(n + 1)").font(.system(size: 10, weight: .bold).monospacedDigit()).foregroundStyle(.secondary).frame(width: 16, alignment: .trailing)
-                                Toggle("", isOn: Binding(get: { rule.on }, set: { on in if let i = rules.firstIndex(where: { $0.id == rule.id }) { rules[i].on = on } }))
+                                Toggle(rule.name + " 사용", isOn: Binding(get: { rule.on }, set: { on in if let i = rules.firstIndex(where: { $0.id == rule.id }) { rules[i].on = on } }))
                                     .labelsHidden().toggleStyle(.checkbox)
                                 Text(rule.name.isEmpty ? "이름 없는 규칙" : rule.name).lineLimit(1).foregroundStyle(rule.on ? .primary : .secondary)
                                 Spacer(minLength: 2)
@@ -469,12 +467,12 @@ struct SortRulesSheet: View {
                             ForEach(RuleTemplate.allCases, id: \.self) { t in
                                 Button(t.rawValue + "  ·  " + t.help) { add(t) }
                             }
-                        } label: { Image(systemName: "plus") }.menuStyle(.borderlessButton).fixedSize().help("규칙 추가")
-                        Button { duplicate() } label: { Image(systemName: "plus.square.on.square") }.help("선택한 규칙 복제").disabled(index == nil)
+                        } label: { Image(systemName: "plus") }.menuStyle(.borderlessButton).fixedSize().help("규칙 추가").accessibilityLabel("규칙 추가")
+                        Button { duplicate() } label: { Image(systemName: "plus.square.on.square") }.help("선택한 규칙 복제").accessibilityLabel("선택한 규칙 복제").disabled(index == nil)
                         Button { rules.removeAll { $0.id == selection }; selection = rules.first?.id } label: { Image(systemName: "minus") }
-                            .help("선택한 규칙 지우기").disabled(selection == nil)
-                        Button { shift(-1) } label: { Image(systemName: "arrow.up") }.help("우선순위 올리기").disabled(index == 0 || index == nil)
-                        Button { shift(1) } label: { Image(systemName: "arrow.down") }.help("우선순위 내리기").disabled(index == nil || index == rules.count - 1)
+                            .help("선택한 규칙 지우기").accessibilityLabel("선택한 규칙 지우기").disabled(selection == nil)
+                        Button { shift(-1) } label: { Image(systemName: "arrow.up") }.help("우선순위 올리기").accessibilityLabel("우선순위 올리기").disabled(index == 0 || index == nil)
+                        Button { shift(1) } label: { Image(systemName: "arrow.down") }.help("우선순위 내리기").accessibilityLabel("우선순위 내리기").disabled(index == nil || index == rules.count - 1)
                     }
                     Text("드래그해 우선순위를 변경하세요.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.frame(width: 230)
@@ -528,12 +526,12 @@ struct SortRulesSheet: View {
         guard rule.on else { return nil }
         let name = rule.name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return "규칙 이름을 적으세요" }
-        if rule.conditions.isEmpty { return "'\(name)'에 조건이 없어요" }
+        if rule.conditions.isEmpty { return "'\(name)'에 조건이 없습니다" }
         if rule.segments.isEmpty && rule.destination == nil { return "'\(name)'에 폴더 단계를 하나 이상 넣으세요" }
         if rule.segments.contains(where: { $0.kind == .text && $0.text.split(separator: "/").contains { FolderSegment.clean(String($0)) == nil } || ($0.kind == .text && $0.text.isEmpty) }) {
             return "'\(name)'의 폴더 이름을 확인하세요"
         }
-        if rule.usesWord && !rule.conditions.contains(where: { [.name, .source, .tag].contains($0.field) && $0.op.needsValue && $0.op != .lacks && $0.op != .isNot && !$0.words.isEmpty }) {
+        if rule.usesWord && !rule.conditions.contains(where: \.givesWord) {
             return "'\(name)': '조건에 맞은 단어'를 쓰려면 이름·받은 곳·태그 조건에 단어를 적으세요"
         }
         return nil
@@ -565,7 +563,7 @@ struct RuleEditor: View {
                 }
                 HStack(spacing: 6) {
                     Text("다음 조건을")
-                    Picker("", selection: $rule.matchAll) { Text("모두").tag(true); Text("하나라도").tag(false) }.labelsHidden().fixedSize()
+                    Picker("조건을 만족하는 방식", selection: $rule.matchAll) { Text("모두").tag(true); Text("하나라도").tag(false) }.labelsHidden().fixedSize()
                     Text("만족하는 파일을")
                 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -579,14 +577,14 @@ struct RuleEditor: View {
                 HStack(spacing: 8) {
                     Picker("옮길 곳", selection: Binding(get: { rule.destination == nil }, set: { inside in
                         if inside { rule.destination = nil }
-                        else if let url = model.chooseTidyFolder(prompt: "이 폴더로 옮기기") { rule.destination = url.path }
+                        else { chooseDestination() }
                     })) {
                         Text("분류할 폴더 안").tag(true)
                         Text("다른 폴더 안").tag(false)
                     }.fixedSize()
                     if let chosen = rule.destination {
                         Text(shortPath(URL(fileURLWithPath: chosen))).font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                        Button("바꾸기") { if let url = model.chooseTidyFolder(prompt: "이 폴더로 옮기기") { rule.destination = url.path } }
+                        Button("바꾸기", action: chooseDestination)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
@@ -618,15 +616,18 @@ struct RuleEditor: View {
                     }
                     if previews.count > 8 { Text("외 \(previews.count - 8)개").font(.caption).foregroundStyle(.secondary) }
                 }
-            }.padding(.trailing, 6)
+            }.padding(.trailing, 6).padding(.vertical, 2)
         }
     }
 }
 
 extension RuleEditor {
+    private func chooseDestination() {
+        if let url = model.chooseTidyFolder(prompt: "이 폴더로 옮기기", from: model.sortRoots) { rule.destination = url.path }
+    }
     /// What the folders look like, with sample values: "다운로드 › 거래처 › 문서 › 2026년 12월".
     var shape: String {
-        let word = rule.conditions.lazy.filter { [.name, .source, .tag].contains($0.field) }.compactMap(\.rawWords.first).first ?? "등록한 단어"
+        let word = rule.conditions.first(where: \.givesWord)?.rawWords.first ?? "등록한 단어"
         let base = rule.destination.map { folderName(URL(fileURLWithPath: $0)) } ?? (model.sortRoots.first.map(folderName) ?? "분류할 폴더")
         let parts = rule.segments.map { s -> String in
             switch s.kind {
@@ -650,7 +651,7 @@ struct ConditionRow: View {
     let remove: () -> Void
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
-            Picker("", selection: Binding(get: { condition.field }, set: { field in
+            Picker("확인할 항목", selection: Binding(get: { condition.field }, set: { field in
                 guard field != condition.field else { return }
                 condition.field = field
                 condition.op = field.ops[0]
@@ -664,19 +665,19 @@ struct ConditionRow: View {
                 if condition.op.needsValue {
                     switch condition.field {
                     case .kind:
-                        Picker("", selection: $condition.text) { ForEach(FileKind.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) } }.labelsHidden().frame(width: 110)
+                        Picker("파일 종류", selection: $condition.text) { ForEach(FileKind.allCases, id: \.self) { Text($0.rawValue).tag($0.rawValue) } }.labelsHidden().frame(width: 110)
                     case .size, .age, .created, .added:
-                        TextField("", value: $condition.number, format: .number).textFieldStyle(.roundedBorder).frame(width: 70)
-                        Text(condition.field.unit ?? "")
+                        TextField(condition.field.rawValue, value: $condition.number, format: .number).textFieldStyle(.roundedBorder).frame(width: 70)
+                        Text(condition.field.unit ?? "").padding(.top, 4)
                     case .nameDate: EmptyView()
                     default:
                         WordsField(text: $condition.text, hint: condition.field.hint, source: source, files: samples.count, suggest: suggest)
                     }
                 }
-                Picker("", selection: $condition.op) { ForEach(condition.field.ops, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
+                Picker("비교 방법", selection: $condition.op) { ForEach(condition.field.ops, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
             }
             Spacer(minLength: 0)
-            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("조건 지우기").padding(.top, 3)
+            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("조건 지우기").accessibilityLabel("조건 지우기").padding(.top, 3)
         }
     }
     private var source: String {
@@ -756,9 +757,10 @@ struct WordChip: View {
 struct WordsField: View {
     @Binding var text: String
     let hint: String
-    let source: String
-    let files: Int
-    let suggest: () -> [WordCount]
+    var source = ""
+    var files = 0
+    /// Words to pick from, if there are files to take them from.
+    var suggest: (() -> [WordCount])?
     @HouseState private var draft = ""
     /// The list before the word being typed. What is typed is already in `text`, so saving never loses it.
     @HouseState private var base: String?
@@ -786,15 +788,17 @@ struct WordsField: View {
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(focused ? Ink.accent.opacity(0.6) : Color.primary.opacity(0.15)))
             .contentShape(Rectangle()).onTapGesture { focused = true }
-            Button { picking = true } label: { Image(systemName: "list.bullet.rectangle") }.buttonStyle(.borderless).padding(.top, 3)
-                .help(source + "에서 고르기")
-                .popover(isPresented: $picking, arrowEdge: .bottom) {
-                    SuggestionPicker(source: source, files: files, chosen: Set(RuleCondition(.name, .contains, text).words), suggest: suggest,
-                                     toggle: { w, on in set(on ? RuleCondition.adding(w, to: base ?? text) : RuleCondition.removing(w, from: base ?? text)) },
-                                     addAll: { list in set(RuleCondition.adding(list.joined(separator: ","), to: base ?? text)) })
-                }
+            if let suggest {
+                Button { picking = true } label: { Image(systemName: "list.bullet.rectangle") }.buttonStyle(.borderless).padding(.top, 3)
+                    .help(source + "에서 고르기").accessibilityLabel(source + "에서 고르기")
+                    .popover(isPresented: $picking, arrowEdge: .bottom) {
+                        SuggestionPicker(source: source, files: files, chosen: Set(RuleCondition(.name, .contains, text).words), suggest: suggest,
+                                         toggle: { w, on in set(on ? RuleCondition.adding(w, to: base ?? text) : RuleCondition.removing(w, from: base ?? text)) },
+                                         addAll: { list in set(RuleCondition.adding(list.joined(separator: ","), to: base ?? text)) })
+                    }
+            }
             Button { pasting = true } label: { Image(systemName: "doc.on.clipboard") }.buttonStyle(.borderless).padding(.top, 3)
-                .help("여러 단어 한꺼번에 넣기")
+                .help("여러 단어 한꺼번에 넣기").accessibilityLabel("여러 단어 한꺼번에 넣기")
                 .popover(isPresented: $pasting, arrowEdge: .bottom) {
                     PasteWords { set(RuleCondition.adding($0, to: base ?? text)); pasting = false }
                 }
@@ -892,27 +896,27 @@ struct SegmentRow: View {
         HStack(spacing: 6) {
             Image(systemName: level == 1 ? "folder" : "arrow.turn.down.right").foregroundStyle(.secondary).frame(width: 16)
                 .padding(.leading, CGFloat(min(level - 1, 3)) * 10)
-            Picker("", selection: $segment.kind) { ForEach(SegmentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 130)
+            Picker("폴더 \(level)단계", selection: $segment.kind) { ForEach(SegmentKind.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().frame(width: 130)
             switch segment.kind {
             case .text:
                 TextField("폴더 이름", text: $segment.text).textFieldStyle(.roundedBorder).frame(minWidth: 140)
             case .namePart:
-                Picker("", selection: $segment.separator) {
+                Picker("나누는 문자", selection: $segment.separator) {
                     ForEach(FolderSegment.separators, id: \.self) { Text($0 == "공백" ? "공백" : "\"" + $0 + "\"").tag($0) }
                 }.labelsHidden().fixedSize()
-                Text("로 나눈")
-                Picker("", selection: $segment.position) {
+                Text(segment.separator == "공백" ? "으로 나눈" : "로 나눈")
+                Picker("쓸 부분", selection: $segment.position) {
                     Text("첫째").tag(1); Text("둘째").tag(2); Text("셋째").tag(3); Text("마지막").tag(0)
                 }.labelsHidden().fixedSize()
                 Text("부분")
             case .date:
-                Picker("", selection: $segment.dateSource) { ForEach(DateSource.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
-                Picker("", selection: $segment.dateStyle) { ForEach(DateStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
+                Picker("날짜 기준", selection: $segment.dateSource) { ForEach(DateSource.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
+                Picker("날짜 형식", selection: $segment.dateStyle) { ForEach(DateStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.labelsHidden().fixedSize()
             default:
                 Text(segment.kind.help).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("단계 지우기")
+            Button(action: remove) { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("단계 지우기").accessibilityLabel("단계 지우기")
         }
     }
 }

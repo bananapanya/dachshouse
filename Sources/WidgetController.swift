@@ -7,6 +7,10 @@ private struct WidgetDrag: NSViewRepresentable {
     final class Handle: NSView {
         var open: ((CGPoint) -> Void)?
         override var isFlipped: Bool { true }
+        // Only a press belongs to this view. Otherwise it would hide the charts below from the pointer.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            NSApp.currentEvent?.type == .leftMouseDown ? super.hitTest(point) : nil
+        }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 { open?(convert(event.locationInWindow, from: nil)) }
@@ -95,7 +99,7 @@ private struct WidgetSurface: View {
     private var frameNames = [String: String]()
     private var visible = Set<String>()
     private var observers = Set<AnyCancellable>()
-    private var status = false
+    private var statusDisk = false
 
     func connect(_ model: HouseModel, _ memory: MemoryMonitor, _ battery: BatteryMonitor,
                  _ network: NetworkMonitor, open: @escaping (Page) -> Void) {
@@ -111,18 +115,20 @@ private struct WidgetSurface: View {
             }.removeDuplicates().sink { active in
                 DachsStride.shared.display(statusKey, visible: active)
             }.store(in: &observers)
-        // The mood icon and values gathered into the integrated item need the same readings as their own items.
+        // Values gathered into the integrated item need the same readings as their own items. The mood icon, shown
+        // only without them, needs CPU, memory and disk.
         model.$menuOptions.combineLatest(model.$showDashboard)
             .map { options, shown -> [Bool] in
-                let parts = shown ? options.parts : []
-                return [shown && options[.dashboard] == .mood, !parts.isEmpty, parts.contains(.network)]
+                guard shown else { return [false, false, false] }
+                let parts = options.parts, mood = parts.isEmpty && options[.dashboard] == .mood
+                return [mood || parts.contains(.cpu) || parts.contains(.memory), mood || parts.contains(.disk), parts.contains(.network)]
             }.removeDuplicates().receive(on: RunLoop.main)
-            .sink { [weak self] flags in
+            .sink { [weak self] needs in
                 guard let self else { return }
-                status = flags[0] || flags[1]
-                memory.statusSampling = status
-                model.statusDiskVisible = status || !visible.isEmpty
-                network.display(.status, visible: flags[2])
+                memory.statusSampling = needs[0]
+                statusDisk = needs[1]
+                model.statusDiskVisible = statusDisk || !visible.isEmpty
+                network.display(.status, visible: needs[2])
             }.store(in: &observers)
         model.$widgetBoard.map(\.items).removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.sync(model, memory, battery, network, open: open) }.store(in: &observers)
@@ -163,7 +169,7 @@ private struct WidgetSurface: View {
             }
             memory.display(.widget, visible: live)
             network.display(.widget, visible: model.widgetBoard.needsNetwork(visible: state.visible))
-            model.statusDiskVisible = !state.visible.isEmpty || state.status
+            model.statusDiskVisible = !state.visible.isEmpty || state.statusDisk
         }
 
         for item in items where item.options.enabled {
@@ -179,6 +185,7 @@ private struct WidgetSurface: View {
                 window.title = "닥스 위젯"
                 window.isReleasedWhenClosed = false
                 window.hidesOnDeactivate = false
+                window.canHide = false // Hiding the app puts its window away, not what the user keeps on the desktop.
                 window.isOpaque = false
                 window.backgroundColor = .clear
                 window.hasShadow = true
@@ -193,7 +200,11 @@ private struct WidgetSurface: View {
                 let view = NSHostingView(rootView: root)
                 view.sizingOptions = []
                 window.contentView = view
+                // Restoring by name moves the frame to the screen the panel was created on, so take back its own place.
+                let saved = WidgetBoard.savedFrame(UserDefaults.standard.string(forKey: "NSWindow Frame " + item.frameName),
+                                                   screens: NSScreen.screens.map(\.frame))
                 window.setFrameAutosaveName(item.frameName)
+                if let saved { window.setFrame(saved, display: true) }
                 if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) {
                     window.setFrame(rect, display: true)
                 }
@@ -202,7 +213,8 @@ private struct WidgetSurface: View {
             if window.frame.size != size {
                 let old = window.frame
                 let new = NSRect(x: old.maxX - size.width, y: old.maxY - size.height, width: size.width, height: size.height)
-                window.setFrame(window.constrainFrameRect(new, to: window.screen ?? NSScreen.main), display: true)
+                let area = (window.screen ?? NSScreen.main)?.visibleFrame
+                window.setFrame(area.map { WidgetBoard.keep(new, inside: $0) } ?? new, display: true)
             }
             if !window.isVisible { window.orderFrontRegardless() }
         }

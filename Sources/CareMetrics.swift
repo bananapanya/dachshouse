@@ -57,7 +57,10 @@ struct SpaceForecast {
 
 // Only daily aggregates are kept beyond the monitors' rolling day.
 struct CareDay: Codable, Identifiable, Equatable {
-    let date: Date
+    /// Midnight in the current time zone.
+    private(set) var date: Date
+    /// The calendar day, such as 20261222. Midnight is another moment after a change of time zone.
+    private(set) var day: Int?
     var pressure: MemoryPressure?
     var thermal: Int?
     var loss: Int?
@@ -67,6 +70,20 @@ struct CareDay: Codable, Identifiable, Equatable {
     var rate: Double? {
         guard let loss, batterySeconds >= 1800 else { return nil }
         return Double(loss) * 3600 / batterySeconds
+    }
+
+    init(date: Date) {
+        self.date = date
+        day = Self.day(of: date)
+    }
+    private static func day(of date: Date) -> Int {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return parts.year! * 10000 + parts.month! * 100 + parts.day!
+    }
+    mutating func align() {
+        guard let day else { day = Self.day(of: date); return }
+        let parts = DateComponents(year: day / 10000, month: day / 100 % 100, day: day % 100)
+        if let local = Calendar.current.date(from: parts) { date = Calendar.current.startOfDay(for: local) }
     }
 }
 
@@ -80,15 +97,19 @@ struct CareWeek: Codable {
     }
 
     mutating func trim(_ now: Date) {
-        let valid = Set(Self.dates(at: now))
-        days.removeAll { !valid.contains($0.date) }
+        for i in days.indices { days[i].align() }
+        // Flying west can make today yesterday again. Keep the day that has already started.
+        guard let oldest = Self.dates(at: now).last, let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now))
+        else { return }
+        days.removeAll { $0.date < oldest || $0.date > tomorrow }
     }
 
     mutating func observe(date: Date, pressure: MemoryPressure? = nil, thermal: ProcessInfo.ThermalState? = nil,
                           battery: (BatteryPoint, BatteryPoint)? = nil) -> Bool {
+        for i in days.indices { days[i].align() }
         let day = Calendar.current.startOfDay(for: date)
-        guard day >= (days.last?.date ?? .distantPast) else { return false }
-        var row = days.last.flatMap { $0.date == day ? $0 : nil } ?? CareDay(date: day)
+        let index = days.firstIndex { $0.date == day }
+        var row = index.map { days[$0] } ?? CareDay(date: day)
         if let pressure, pressure != .unknown, pressure.rawValue > (row.pressure?.rawValue ?? 0) { row.pressure = pressure }
         if let thermal { row.thermal = max(thermal.rawValue, row.thermal ?? 0) }
         if let (a,b) = battery, a.date >= day, b.date == date, a.date < b.date, a.connection(until: b) == false,
@@ -97,9 +118,8 @@ struct CareWeek: Codable {
             row.batterySeconds += b.date.timeIntervalSince(a.date)
             row.lastBattery = b.date
         }
-        if days.last == row || row == CareDay(date: day) { return false }
-        if days.last?.date == day { days.removeLast() }
-        days.append(row)
+        if row == index.map({ days[$0] }) ?? CareDay(date: day) { return false }
+        if let index { days[index] = row } else { days.append(row); days.sort { $0.date < $1.date } }
         trim(date)
         return true
     }

@@ -105,6 +105,8 @@ extension Layout {
                       NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
         func vendor(_ id: String) -> String { id.lowercased().split(separator: ".").prefix(2).joined(separator: ".") }
         let vendors = Set(ids.map(vendor))
+        // A background service keeps data under its own ID without any app. Only that ID: a helper often outlives its app.
+        let services = Set(serviceNames().map { $0.lowercased() })
         let library = home.appendingPathComponent("Library")
         func children(_ sub: String) -> [URL] {
             (try? fm.contentsOfDirectory(at: library.appendingPathComponent(sub), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
@@ -130,6 +132,7 @@ extension Layout {
                 guard name.range(of: reverseDNS, options: .regularExpression) != nil,
                       !["com.apple.", "org.swift.", "org.llvm."].contains(where: key.hasPrefix),
                       !ids.contains(where: { key == $0 || key.hasPrefix($0 + ".") || $0.hasPrefix(key + ".") }),
+                      !services.contains(where: { key == $0 || key.hasPrefix($0 + ".") }),
                       // Outside caches and logs this is real data, so any sibling app from the same vendor rules it out.
                       sub == "Caches" || sub == "Logs" || !vendors.contains(vendor(name)),
                       NSWorkspace.shared.urlForApplication(withBundleIdentifier: name) == nil else { continue }

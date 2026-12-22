@@ -68,7 +68,7 @@ struct MemoryTrend: View {
                 }.padding(16).panelStyle()
                 if let sample = monitor.reading {
                     VStack(alignment: .leading, spacing: 12) {
-                        Label("메모리 세부 정보", systemImage: "info.circle").font(.headline)
+                        Text("메모리 세부 정보").font(.headline)
                         HStack(spacing: 22) {
                             VStack(spacing: 9) {
                                 LabeledContent("비어 있는 RAM", value: memoryText(sample.free))
@@ -100,9 +100,9 @@ struct MemoryTrend: View {
         let minGap = seconds > 300 ? 650.0 : Double(monitor.interval) * 3
         return VStack(spacing: 8) {
             HStack {
-                Text(selected.date.formatted(.dateTime.hour().minute().second())).foregroundStyle(.secondary)
+                Text(clock(selected.date)).foregroundStyle(.secondary)
                 Text(memoryText(series.value(selected))).font(.headline)
-                Circle().fill(selected.pressure.color).frame(width: 8)
+                Circle().fill(selected.pressure.color).frame(width: 8, height: 8)
                 Text("압력 " + selected.pressure.label)
                 Spacer()
                 Text("최대 " + memoryText(peak))
@@ -118,25 +118,30 @@ struct MemoryTrend: View {
                 plot(points, selected: selected, now: now, span: span, maximum: maximum, minGap: minGap)
             }.frame(height: 92)
             HStack {
-                Text(points[0].date.formatted(.dateTime.hour().minute().second()))
+                Text(clock(points[0].date))
                 Spacer()
                 ForEach([MemoryPressure.normal, .warning, .critical], id: \.self) { pressure in
-                    Circle().fill(pressure.color).frame(width: 7)
+                    Circle().fill(pressure.color).frame(width: 7, height: 7)
                     Text(pressure.label)
                 }
                 Spacer()
-                Text(now.formatted(.dateTime.hour().minute().second()))
+                Text(clock(now))
             }.font(.caption).foregroundStyle(.secondary)
             // A short pressure spike can be narrower than one pixel on the day chart.
             if let worst = points.max(by: { $0.pressure.rawValue < $1.pressure.rawValue }),
                worst.pressure == .warning || worst.pressure == .critical {
                 HStack {
                     Circle().fill(worst.pressure.color).frame(width: 8, height: 8)
-                    Text("최고 압력 \(worst.pressure.label)  ·  \(worst.date.formatted(.dateTime.hour().minute().second()))")
+                    Text("최고 압력 \(worst.pressure.label)  ·  \(clock(worst.date))")
                     Spacer()
                 }.font(.caption.monospacedDigit())
             }
         }
+    }
+
+    /// The day chart starts yesterday, so it needs the date and not the seconds.
+    private func clock(_ date: Date) -> String {
+        seconds > 3600 ? dayTime(date) : date.formatted(.dateTime.hour().minute().second())
     }
 
     private func plot(_ points: [MemoryPoint], selected: MemoryPoint, now: Date, span: Double, maximum: Int64, minGap: Double) -> some View {

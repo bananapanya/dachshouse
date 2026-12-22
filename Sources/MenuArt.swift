@@ -68,6 +68,14 @@ enum MenuArt {
         return image
     }
 
+    /// A status item keeps only the picture's own description. SwiftUI's accessibility label does not reach it.
+    static func named(_ image: NSImage, _ name: String) -> NSImage {
+        // Drawings are cached and shared, so the name goes on a copy.
+        guard let copy = image.copy() as? NSImage else { return image }
+        copy.accessibilityDescription = name
+        return copy
+    }
+
     static func symbol(_ name: String) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
     }

@@ -42,13 +42,15 @@ struct Usage: Codable, Equatable {
         partial = r.incomplete != 0
         newest = r.newest
     }
-    var text: String { diskText(bytes) + (partial ? "+" : "") }
+    var text: String { Self.text(bytes, partial: partial) }
+    /// Nothing measured in a folder that could not be read is not zero.
+    static func text(_ bytes: Int64, partial: Bool) -> String { bytes == 0 && partial ? "확인 불가" : diskText(bytes) + (partial ? "+" : "") }
 
     static func totalText(_ values: [Usage?]) -> String {
         let known = values.compactMap { $0 }
         guard values.isEmpty || !known.isEmpty else { return "—" }
         let partial = known.count != values.count || known.contains(where: \.partial)
-        return diskText(known.reduce(0) { $0 + $1.bytes }) + (partial ? "+" : "")
+        return text(known.reduce(0) { $0 + $1.bytes }, partial: partial)
     }
 }
 func physical(_ url: URL) -> Bool {

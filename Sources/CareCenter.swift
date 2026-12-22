@@ -60,7 +60,9 @@ enum CareSection: String, CaseIterable {
             NSWorkspace.shared.notificationCenter.publisher(for: name).receive(on: RunLoop.main).sink { [weak self] note in
                 guard let url = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
                 self?.driveLog.note(url, mounted: name == NSWorkspace.didMountNotification)
+                guard self?.drives != nil else { return }
                 self?.drives = nil
+                self?.errors[.drives] = Self.drivesChanged
             }.store(in: &observers)
         }
     }
@@ -104,7 +106,7 @@ enum CareSection: String, CaseIterable {
         spaceRequest = token
         warning = next
         let content = UNMutableNotificationContent()
-        content.title = "여유 공간이 \(warning.percent)% 이하예요"
+        content.title = "여유 공간이 \(warning.percent)% 이하"
         content.body = diskText(point.free) + " 남음 · 커진 폴더와 휴지통을 확인하세요."
         let request = UNNotificationRequest(identifier: "disk-low", content: content, trigger: nil)
         return Task {
@@ -117,7 +119,7 @@ enum CareSection: String, CaseIterable {
             } catch {
                 guard spaceRequest == token else { return }
                 saveWarning(SpaceWarning(percent: next.percent))
-                errors[.storage] = "공간 알림을 보내지 못했어요. 알림 권한을 확인하세요."
+                errors[.storage] = "알림 전송 실패 · 시스템 설정에서 알림 권한을 확인하세요."
             }
         }
     }
@@ -141,6 +143,7 @@ enum CareSection: String, CaseIterable {
         }
     }
 
+    private static let drivesChanged = "디스크 연결이 변경됐습니다. 다시 확인하세요."
     func checkDrives() {
         guard begin(.drives) else { return }
         let revision = driveLog.revision
@@ -149,7 +152,7 @@ enum CareSection: String, CaseIterable {
             let found = await Task.detached { DriveStatus.list() }.value
             guard driveLog.update(found, ifUnchangedSince: revision) else {
                 drives = nil
-                errors[.drives] = "디스크 연결이 변경됐습니다. 다시 확인하세요."
+                errors[.drives] = Self.drivesChanged
                 return
             }
             drives = found

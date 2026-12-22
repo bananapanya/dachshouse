@@ -170,6 +170,7 @@ import Foundation
                 process(105, 104, 5), process(106, 107, 10), process(107, 106, 10), process(108, 104, 1)]
     let groups = MemoryGroup.group(rows, apps: [app(101), app(104, "example.other"), app(777)])
     try expect(groups.count == 2 && groups[0].bytes == 3072 && groups[1].bytes == 2048, "Count helpers once, stop at nested apps, older children, cycles and missing roots")
+    try expect(groups[0].members.count == 3 && groups[0].childNames == ["Helper"], "Name helpers that share a name once")
     let first = groups[0]
     var usage = AppCPU()
     func active(_ ticks: UInt64, start: UInt64 = 1) -> MemoryGroup {
@@ -187,6 +188,7 @@ import Foundation
     usage.pause()
     usage.observe([active(3_000_000_000, start: 2)], at: now.addingTimeInterval(3), instant: 3_000_000_001)
     try expect(usage.current.isEmpty, "No CPU rate across an idle interval")
+    try checkChildCPU(app: app(101), other: app(400, "example.other"), now: now)
     func large(_ mb: Int64, start: UInt64 = 1) -> MemoryGroup {
         let root = process(101, 1, start)
         return MemoryGroup(app: app(101), root: root, members: [root], bytes: mb << 20)
@@ -231,4 +233,60 @@ import Foundation
 
     try expect(MemoryReading.read()?.total == Int64(ProcessInfo.processInfo.physicalMemory), "Read the actual Mach counters")
     try expect(MemoryProcess.read(getpid())?.id.pid == getpid(), "Read this process without any privileges")
+}
+
+/// Builds run hundreds of short processes. Their time counts once, whether they were seen running or only show up when collected.
+func checkChildCPU(app: MemoryApp, other: MemoryApp, now: Date) throws {
+    let second: UInt64 = 1_000_000_000
+    // Own and collected time in tenths of a second.
+    func row(_ pid: Int32, _ parent: Int32, _ start: UInt64, _ own: UInt64, _ children: UInt64 = 0, above: pid_t? = nil) -> MemoryProcess {
+        MemoryProcess(id: .init(pid: pid, start: start), parent: parent, name: "p\(pid)", bytes: 1, peak: 1, resident: 1,
+                      cpuTicks: own * second / 10, childTicks: children * second / 10, above: above)
+    }
+    /// Reads once a second and returns the last value, in tenths of a core.
+    func measure(_ readings: [[MemoryProcess]], waiting: [Set<pid_t>] = []) -> [Int?] {
+        var cpu = AppCPU()
+        return readings.enumerated().map { i, rows in
+            let groups = MemoryGroup.group(rows, apps: [app, other])
+            cpu.observe(groups, at: now.addingTimeInterval(Double(i)), instant: UInt64(i + 1) * second,
+                        uncollected: { waiting.indices.contains(i) && waiting[i].contains($0.pid) })
+            return groups.first { $0.app == app }.flatMap { cpu.current[$0.id] }.map { Int(($0 * 10).rounded()) }
+        }
+    }
+    try expect(measure([[row(101, 1, 1, 0)], [row(101, 1, 1, 1, 9)], [row(101, 1, 1, 2, 19)]]) == [nil, 10, 11],
+               "Count children that start and finish between two readings")
+    try expect(measure([[row(101, 1, 1, 0)], [row(101, 1, 1, 0), row(102, 101, second + 5, 8, 1)]]) == [nil, 9],
+               "Count a new child from its start")
+    try expect(measure([[row(101, 1, 1, 0)], [row(101, 1, 1, 0), row(102, 101, 5, 500)], [row(101, 1, 1, 0), row(102, 101, 5, 507)]]) == [nil, 0, 7],
+               "A child that was running before it was listed does not add its past")
+    let seen = [row(101, 1, 1, 0), row(102, 101, 2, 500), row(103, 102, 3, 300)]
+    try expect(measure([seen, [row(101, 1, 1, 0, 806)], [row(101, 1, 1, 1, 806)]]) == [nil, 6, 1],
+               "A finished branch hands its time up; only the part not counted before is new")
+    try expect(measure([seen, [row(101, 1, 1, 0), row(102, 101, 2, 502, 304)]]) == [nil, 6], "The parent that is still running collects its own child")
+    try expect(measure([seen, [row(101, 1, 1, 2)], [row(101, 1, 1, 3)], [row(101, 1, 1, 4, 801)]], waiting: [[], [102], [102], []]) == [nil, 2, 1, 2],
+               "A result collected later does not arrive as a burst")
+    try expect(measure([seen, [row(101, 1, 1, 0), row(104, 101, second + 1, 4)]]) == [nil, 4], "A child nobody collected does not hide other work")
+    try expect(measure([[row(101, 1, 1, 0)], [row(101, 1, 1, 1, 9000)], [row(101, 1, 1, 2, 9003)]]) == [nil, 1, 4],
+               "Time from a long command under another account is not one second of work")
+    let nested = [row(101, 1, 1, 0), row(102, 101, 2, 0), row(400, 102, 3, 500), row(401, 400, 4, 200)]
+    try expect(measure([nested, [row(101, 1, 1, 0), row(102, 101, 2, 0, 702)]]) == [nil, 2], "Quitting an app started from another app does not count its life there")
+
+    // Terminal (101) > login (root, 55) > shell (102) > tool (103)
+    let terminal = MemoryProcess.linked([row(101, 1, 1, 0), row(102, 55, 2, 30), row(103, 102, 3, 50), row(120, 1, 9, 0), row(121, 77, 9, 0)],
+                                        parent: { [55: 101, 77: 1][$0] })
+    try expect(terminal.map(\.above) == [nil, 101, nil, nil, 1] && terminal[1].parent == 55, "Look past a root process without changing the real parent")
+    try expect(MemoryGroup.group(terminal, apps: [app]).first?.members.count == 3, "Commands run in Terminal belong to Terminal")
+    try expect(measure([terminal, [row(101, 1, 1, 1, 83)]]) == [nil, 4], "Closing a Terminal tab does not report the shell's whole life")
+    try expect(MemoryProcess.parent(of: getpid()) == getppid() && MemoryProcess.parent(of: 1) == 0, "Read parents, including those of root processes")
+
+    let before = MemoryProcess.read(getpid())
+    _ = try runCommand(URL(fileURLWithPath: "/bin/sh"), ["-c", "i=0; while [ $i -lt 40000 ]; do i=$((i+1)); done"])
+    guard let before, let after = MemoryProcess.read(getpid()) else { throw HouseError("Cannot read this process") }
+    try expect(after.childTicks > before.childTicks, "macOS adds a finished child's time to the process that collects it")
+    var child: pid_t = 0
+    try expect(posix_spawn(&child, "/usr/bin/true", nil, nil, [strdup("true"), nil], nil) == 0, "Start a child")
+    for _ in 0..<200 where !MemoryProcess.isUncollected(.init(pid: child, start: 0)) { usleep(10_000) }
+    try expect(MemoryProcess.isUncollected(.init(pid: child, start: 0)) && MemoryProcess.read(child) == nil, "Recognise a finished child that is still waiting")
+    waitpid(child, nil, 0)
+    try expect(!MemoryProcess.isUncollected(.init(pid: child, start: 0)), "A collected child is gone")
 }

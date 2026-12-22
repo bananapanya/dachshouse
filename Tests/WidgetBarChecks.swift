@@ -29,6 +29,12 @@ import Foundation
         try expect(gap.slots[gap.index(at: 0.5)!] == nil && gap.index(at: 0) == 0 &&
                    gap.index(at: 1) == gap.slots.count - 1 && gap.index(at: .nan) == nil,
                    "Hovering in a gap does not select a measurement across the interruption")
+        // One minute at 2 seconds, then one at 5: fewer readings than columns, but no interruption.
+        let quick = stride(from: 0, through: 60, by: 2).map { Point(time($0), 0.3) }
+        let slow = stride(from: 65, through: 120, by: 5).map { Point(time($0), 0.6) }
+        let mixed = bars(.cpu, quick + slow)
+        try expect(mixed.slots.allSatisfy { $0 != nil } && mixed.slots[mixed.slots.count - 2]?.value == 0.6 &&
+                   mixed.slots[1]?.value == 0.3, "Slower measuring does not look like missing records")
         try expect(bars(.battery, []).index(at: 0) == nil && bars(.memory, [dense[0]]).slots.count == 1,
                    "Missing and single readings do not generate extra bars")
     }

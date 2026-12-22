@@ -42,11 +42,28 @@ import AppKit
     let launch = AppFocus(first)
     try expect(launch.matches(first) && !launch.matches(second) && !launch.matches(later), "Never substitute a different copy or a new process for an open row")
     try expect(launch.otherPaths(apps: [app], running: [first, second]) == [copy.path], "Distinguish a second running copy")
+    let alias = base.appendingPathComponent("Apps/Linked.app")
+    try fm.createSymbolicLink(at: alias, withDestinationURL: app.url)
+    let linked = AppFocus(name: "Linked", bundle: bundle, url: alias)
+    layout.registeredCopies = { _ in [app.url] }
+    let direct = layout.measureApp(linked, otherPaths: linked.otherPaths(apps: [app], running: [first]), source: app.source)
+    try expect(linked.matches(first) && !linked.matches(second) && direct?.body.bytes == Usage(app.url).bytes && direct?.shared == false,
+               "An app installed as a link is the app it leads to, not another copy")
+    layout.registeredCopies = { _ in [app.url, copy] }
+
+    func open(_ url: URL, _ dock: Bool = true) -> AppFocus.Launch { .init(bundle: bundle, path: AppFocus.path(url), inDock: dock) }
+    let reasons = [focus.refusal([open(app.url, false)], protected: false), focus.refusal([open(app.url)], protected: true),
+                   focus.refusal([open(copy)], protected: false), focus.refusal([], protected: false), focus.refusal([open(app.url)], protected: false)]
+    try expect(Set(reasons).count == 5 && reasons[0].contains("메뉴 막대") && reasons[1].contains("보호") && reasons[2].contains(shortPath(copy)),
+               "Say why an app cannot be quit here: menu bar only, protected, another copy, or already gone")
+
     let link = base.appendingPathComponent("Library/Caches/" + bundle + ".ShipIt")
     try fm.createSymbolicLink(at: link, withDestinationURL: copy)
     let partial = layout.measureApp(launch, otherPaths: [], source: app.source)
     try expect(partial?.incomplete == true && partial?.caches.count == 2 && partial?.cacheText.hasSuffix("+") == true,
                "Do not follow a cache link or report a complete total")
+    try expect(Usage.text(0, partial: true) == "확인 불가" && Usage.text(0, partial: false) == diskText(0) && Usage.text(5000, partial: true) == diskText(5000) + "+",
+               "Nothing read from an unreadable folder is not zero")
     try file(path + "/Contents/Info.plist", Data())
     try expect(layout.measureApp(launch, otherPaths: [], source: app.source) == nil, "Do not attribute a replacement bundle to the old app")
 }
@@ -109,6 +126,8 @@ import AppKit
                 try expect((readout.text != nil) == (visible && glyph != .gaugeValue) &&
                            (readout.image != nil) == (glyph != .none || !visible),
                            "Menu readout for \(metric) / \(glyph) with value visibility \(visible)")
+                try expect(readout.picture.map { $0.accessibilityDescription == readout.name && $0.size.height > 0 } ?? true,
+                           "\(metric) / \(glyph) has a name in the menu bar")
                 let layout = model.menuOptions.layout(metric, valueVisible: visible)
                 try expect(layout == (glyph == .none && visible ? .value : visible || glyph == .gaugeValue ? .both : .icon),
                            "Describe \(metric) / \(glyph) as icon, value or both")
@@ -125,8 +144,33 @@ import AppKit
         let readout = MenuReadout(.dashboard, model: model, memory: monitor, battery: battery, network: network)
         try expect(readout.image != nil && readout.text == nil, "Draw integrated values as one item in \(style)")
     }
+    model.disk = VolumePoint(date: Date(), total: 100, free: 36)
+    let shared = DachsRunner.image(age: .adult, color: false, frame: 0)
+    try expect(MenuReadout(.disk, model: model, memory: monitor, battery: battery, network: network).name == "저장 공간 64%" &&
+               MenuReadout(.dashboard, model: model, memory: monitor, battery: battery, network: network).name == "CPU, 네트워크" &&
+               MenuArt.named(shared, "CPU 12%").isTemplate == shared.isTemplate && shared.accessibilityDescription != "CPU 12%",
+               "Read each value with its name and leave shared drawings alone")
     let reopened = HouseModel(preferences: preferences).menuOptions
     try expect(reopened.parts == [.cpu, .network] && reopened.partStyle == .labels, "Restore integrated values")
     model.menuOptions.parts = []
     try expect(model.menuOptions.settings["parts"] == nil, "An empty integrated item returns to its icon")
+    func gather(_ metrics: [MenuMetric], hidingItems: Bool = true) {
+        MenuVisibility.gather(metrics, hidingItems: hidingItems, model: model, memory: monitor, battery: battery, network: network)
+    }
+    func split() { MenuVisibility.split(model: model, memory: monitor, battery: battery, network: network) }
+    model.dashboardInserted = false
+    model.diskMenuInserted = false
+    monitor.cpuMenuInserted = true
+    gather([.network], hidingItems: false)
+    try expect(model.dashboardInserted && model.menuOptions.parts == [.network], "Adding a value shows the integrated item")
+    gather([.cpu])
+    try expect(model.menuOptions.parts == [.cpu, .network] && !monitor.cpuMenuInserted,
+               "Gathering the separate items keeps the values that were already there")
+    split()
+    try expect(model.menuOptions.parts.isEmpty && !model.dashboardInserted && monitor.cpuMenuInserted &&
+               network.menuInserted && !model.diskMenuInserted, "Splitting hides an integrated item that only held values")
+    model.dashboardInserted = true
+    gather([.cpu])
+    split()
+    try expect(model.dashboardInserted && monitor.cpuMenuInserted, "Splitting keeps an integrated item that was on before")
 }

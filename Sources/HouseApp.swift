@@ -14,29 +14,14 @@ struct HouseApp: App {
     @Environment(\.openWindow) private var openWindow
     init() { Updates.shared.start() }
     var body: some Scene {
+        let _ = start()
         Window("DachsHouse", id: "house") {
             Content(model: model).frame(minWidth: 940, minHeight: 590)
                 .environment(\.dachsAge, model.menuOptions.age)
                 .environmentObject(battery)
                 .environmentObject(memory)
                 .environmentObject(network)
-                .onAppear {
-                    delegate.model = model
-                    delegate.battery = battery
-                    delegate.memory = memory
-                    delegate.network = network
-                    model.start(memory: memory, battery: battery)
-                    battery.start()
-                    memory.start()
-                    network.start()
-                    delegate.openPage = { [model, openWindow] page in
-                        if model.page != page { model.switchPage(page) }
-                        openWindow(id: "house")
-                        NSApp.activate()
-                    }
-                    widget.connect(model, memory, battery, network) { [weak owner = delegate] page in owner?.openPage?(page) }
-                    DispatchQueue.main.async { Relocation.offer() }
-                }
+                .onAppear { DispatchQueue.main.async { Relocation.offer() } }
                 .environment(\.locale, Locale(identifier: "ko_KR"))
         }.defaultSize(width: 1100, height: 700)
         .commands {
@@ -57,6 +42,29 @@ struct HouseApp: App {
         status(.network, inserted: $network.menuInserted)
     }
 
+    /// Runs with the first body, not with the window: macOS can reopen the app without one, for example at login,
+    /// and the menu bar, widgets, alerts and scheduled sorting would wait until the user opened it.
+    private func start() {
+        guard delegate.model == nil else { return }
+        delegate.model = model
+        delegate.battery = battery
+        delegate.memory = memory
+        delegate.network = network
+        // The scenes are still being built here, and starting publishes changes.
+        DispatchQueue.main.async { [delegate, model, battery, memory, network, widget, openWindow] in
+            model.start(memory: memory, battery: battery)
+            battery.start()
+            memory.start()
+            network.start()
+            delegate.openPage = { page in
+                if model.page != page { model.switchPage(page) }
+                openWindow(id: "house")
+                NSApp.activate()
+            }
+            widget.connect(model, memory, battery, network) { [weak delegate] page in delegate?.openPage?(page) }
+        }
+    }
+
     private func status(_ metric: MenuMetric, inserted: Binding<Bool>) -> some Scene {
         MenuBarExtra(isInserted: inserted) {
             StatusPopup(metric: metric, model: model)
@@ -67,7 +75,7 @@ struct HouseApp: App {
         } label: {
             let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
             if inserted.wrappedValue && model.menuOptions[metric].runs && (metric != .dashboard || model.menuOptions.parts.isEmpty) {
-                RunnerLabel(metric: metric, age: model.menuOptions.age, color: model.menuOptions[metric] == .sprint,
+                RunnerLabel(name: output.name, age: model.menuOptions.age, color: model.menuOptions[metric] == .sprint,
                             value: output.text, pet: output.pet)
             } else {
                 output.label
@@ -77,16 +85,15 @@ struct HouseApp: App {
 }
 
 private struct RunnerLabel: View {
-    let metric: MenuMetric
+    let name: String
     let age: DachsAge
     let color: Bool
     let value: String?
     let pet: MenuPet?
     @ObservedObject private var stride = DachsStride.shared
     var body: some View {
-        Image(nsImage: DachsRunner.image(age: age, color: color, frame: stride.frame, pet: pet))
+        Image(nsImage: MenuArt.named(DachsRunner.image(age: age, color: color, frame: stride.frame, pet: pet), name))
             .renderingMode(color ? .original : .template)
-            .accessibilityLabel(metric.title + " · 달리는 " + (pet?.name ?? "닥스"))
         if let value { Text(value).monospacedDigit() }
     }
 }

@@ -209,7 +209,7 @@ struct ToolsPanel: View {
                         Spacer()
                         Text("메모리 " + memoryText(tool.memory))
                         Spacer()
-                        Text("디스크 " + (measured.isEmpty ? "—" : diskText(measured.reduce(0) { $0 + $1.bytes }) + (partial ? "+" : "")))
+                        Text("디스크 " + (measured.isEmpty ? "—" : Usage.text(measured.reduce(0) { $0 + $1.bytes }, partial: partial)))
                     }.font(.callout).monospacedDigit()
                 }
             }

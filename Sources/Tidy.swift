@@ -100,20 +100,25 @@ final class FileContext {
     }
 }
 
+/// Tried in this order. Six digits alone are YYMMDD first: "200512" is 12 May 2020, and "191105" is no month of 1911.
 private let nameDatePatterns = [
-    #"(?<!\d)((?:19|20)\d{2})[-_. ]?(0[1-9]|1[0-2])(?:[-_. ]?(0[1-9]|[12]\d|3[01]))?(?!\d)"#,
+    #"(?<!\d)((?:19|20)?\d{2})년 ?(1[0-2]|0?[1-9])월(?: ?([12]\d|3[01]|0?[1-9])일)?"#,
+    #"(?<!\d)((?:19|20)\d{2})[-_.] ?(1[0-2]|0?[1-9])[-_.] ?([12]\d|3[01]|0?[1-9])(?!\d)"#,
+    #"(?<!\d)(?!\d{6}(?!\d))((?:19|20)\d{2})[-_. ]?(0[1-9]|1[0-2])(?:[-_. ]?(0[1-9]|[12]\d|3[01]))?(?!\d)"#,
     #"(?<!\d)(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)"#,
+    #"(?<!\d)((?:19|20)\d{2})(0[1-9]|1[0-2])(?!\d)"#,
 ].map { try! NSRegularExpression(pattern: $0) }
-/// "견적서_20261208.pdf", "회의록 2026-12.docx", "보고서 261208.hwp". The first date found wins.
+/// "견적서_20261208.pdf", "회의록 2026-12.docx", "보고서 261208.hwp", "급여 2026년 12월.pdf". The first date found wins.
 func dateInName(_ name: String) -> Date? {
     let stem = (name.precomposedStringWithCanonicalMapping as NSString).deletingPathExtension
     let range = NSRange(stem.startIndex..., in: stem)
-    for (i, pattern) in nameDatePatterns.enumerated() {
+    let calendar = Calendar(identifier: .gregorian)
+    for pattern in nameDatePatterns {
         guard let m = pattern.firstMatch(in: stem, range: range) else { continue }
-        func group(_ n: Int) -> Int? { Range(m.range(at: n), in: stem).flatMap { Int(stem[$0]) } }
+        func group(_ n: Int) -> Int? { n < m.numberOfRanges ? Range(m.range(at: n), in: stem).flatMap { Int(stem[$0]) } : nil }
         guard var year = group(1), let month = group(2) else { continue }
-        if i == 1 { year += 2000 }
-        let parts = DateComponents(calendar: Calendar(identifier: .gregorian), year: year, month: month, day: group(3) ?? 1, hour: 12)
+        if year < 100 { year += 2000 + year > calendar.component(.year, from: Date()) + 10 ? 1900 : 2000 }
+        let parts = DateComponents(calendar: calendar, year: year, month: month, day: group(3) ?? 1, hour: 12)
         if parts.isValidDate, let date = parts.date { return date }
     }
     return nil
@@ -153,10 +158,10 @@ enum RuleField: String, CaseIterable, Codable {
     }
     var help: String {
         switch self {
-        case .added: return "다운로드 폴더라면 내려받은 날부터 센 날수예요."
-        case .nameDate: return "'견적서_20261208', '회의록 2026-12'처럼 이름에 날짜가 있는지 봐요."
-        case .source: return "Safari·Chrome·메일이 파일에 남긴 내려받은 주소를 봐요."
-        case .any: return "다른 규칙에 걸리지 않은 파일을 모두 골라요. 목록 아래쪽에 두세요."
+        case .added: return "다운로드 폴더라면 내려받은 날부터 센 날수입니다."
+        case .nameDate: return "'견적서_20261208', '회의록 2026-12', '급여 2026년 12월'처럼 이름에 날짜가 있는지 확인합니다."
+        case .source: return "Safari·Chrome·메일이 파일에 남긴 내려받은 주소를 확인합니다."
+        case .any: return "다른 규칙에 걸리지 않은 파일을 모두 고릅니다. 목록 아래쪽에 두세요."
         default: return ""
         }
     }
@@ -184,6 +189,8 @@ struct RuleCondition: Codable, Identifiable, Equatable {
             .map { $0.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping }.filter { !$0.isEmpty }
     }
     var words: [String] { rawWords.map { $0.lowercased() } }
+    /// Whether a match tells which of the words was found, for a folder named after it.
+    var givesWord: Bool { [.name, .source, .tag].contains(field) && op.needsValue && op != .lacks && op != .isNot && !words.isEmpty }
     /// Adds words to a list, splitting pasted text on commas, lines, tabs and semicolons and dropping repeats.
     static func adding(_ new: String, to text: String) -> String {
         var seen = Set<String>(), out = [String]()
@@ -462,10 +469,10 @@ enum RuleTemplate: String, CaseIterable {
     case business = "거래처·프로젝트별", prefix = "이름 앞부분으로", site = "받은 사이트별", date = "받은 달별", blank = "빈 규칙"
     var help: String {
         switch self {
-        case .business: return "이름에 등록한 단어(거래처·프로젝트명)마다 폴더를 만들어요"
+        case .business: return "이름에 등록한 단어(거래처·프로젝트명)마다 폴더를 만듭니다"
         case .prefix: return "'거래처_견적서.pdf'는 '거래처' 폴더로"
         case .site: return "내려받은 사이트 이름의 폴더로"
-        case .date: return "받은 달 폴더로. 맨 아래에 넣어요"
+        case .date: return "받은 달 폴더로. 목록 맨 아래에 추가합니다"
         case .blank: return "조건과 폴더를 직접 고르기"
         }
     }
@@ -524,7 +531,8 @@ struct TidySettings: Codable, Equatable {
     /// Whether an automatic run is due. It needs a folder and waits for the chosen interval.
     func autoDue(_ now: Date = Date()) -> Bool {
         guard autoSort > 0, !sortTargets.isEmpty else { return false }
-        return lastAuto.map { now.timeIntervalSince($0) >= Double(autoSort) * 3600 - 300 } ?? true
+        guard let elapsed = lastAuto.map(now.timeIntervalSince) else { return true }
+        return elapsed < 0 || elapsed >= Double(autoSort) * 3600 - 300 // A clock that was ahead must not hold it up.
     }
     var backupNameValid: Bool { safeComponent(backupName) }
     var versions: VersionMatcher { VersionMatcher(words: versionWords) }
@@ -642,7 +650,7 @@ struct TidyLog: Codable {
         catch { return Self(readError: error.localizedDescription) }
     }
     func write(to url: URL = storage) throws {
-        guard readError == nil else { throw HouseError("기존 기록을 읽지 못해 원본을 그대로 두었어요.") }
+        guard readError == nil else { throw HouseError("기존 기록을 읽지 못해 원본을 그대로 두었습니다.") }
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
@@ -656,10 +664,10 @@ struct TidyLog: Codable {
         var restored = [TidyMove](), failed = [String]()
         for m in moves.reversed() {
             let at = URL(fileURLWithPath: m.to), back = URL(fileURLWithPath: m.from)
-            guard let s = Stamp(m.to), s.regular, m.matches(s), physical(at) else { failed.append(shortPath(at) + "  ·  옮긴 뒤 바뀌었거나 사라졌어요"); continue }
+            guard let s = Stamp(m.to), s.regular, m.matches(s), physical(at) else { failed.append(shortPath(at) + "  ·  옮긴 뒤 바뀌었거나 사라졌습니다"); continue }
             let parent = back.deletingLastPathComponent()
-            guard physical(parent), Stamp(parent.path)?.directory == true else { failed.append(shortPath(back) + "  ·  원래 폴더가 없거나 링크로 바뀌었어요"); continue }
-            guard Stamp(m.from) == nil else { failed.append(shortPath(back) + "  ·  원래 자리에 같은 이름이 생겼어요"); continue }
+            guard physical(parent), Stamp(parent.path)?.directory == true else { failed.append(shortPath(back) + "  ·  원래 폴더가 없거나 링크로 바뀌었습니다"); continue }
+            guard Stamp(m.from) == nil else { failed.append(shortPath(back) + "  ·  원래 자리에 같은 이름이 생겼습니다"); continue }
             do { try rename(at, back); restored.append(m) } catch { failed.append(shortPath(at) + "  ·  " + error.localizedDescription) }
         }
         return (restored, failed)
@@ -670,7 +678,7 @@ struct TidyLog: Codable {
 func renameExclusive(_ from: URL, _ to: URL) throws {
     guard renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) == 0 else {
         let code = errno
-        throw HouseError(code == EXDEV ? "다른 디스크로는 옮기지 않아요" : String(cString: strerror(code)))
+        throw HouseError(code == EXDEV ? "다른 디스크로는 옮기지 않습니다" : String(cString: strerror(code)))
     }
 }
 
@@ -720,25 +728,25 @@ extension Layout {
     }
     /// Where a path sits, without touching the disk: inside home but not hidden or protected, or on an external disk.
     private func placeRefusal(_ path: String) -> String? {
-        if path == home.path { return "홈 폴더 전체는 고를 수 없어요. 그 안의 폴더를 고르세요" }
+        if path == home.path { return "홈 폴더 전체는 고를 수 없습니다. 그 안의 폴더를 고르세요" }
         if path.hasPrefix(home.path + "/") {
-            if path.dropFirst(home.path.count + 1).split(separator: "/").contains(where: { $0.hasPrefix(".") }) { return "숨김 폴더는 고를 수 없어요" }
-            return isProtected(path) ? "앱과 라이브러리가 쓰는 폴더예요" : nil
+            if path.dropFirst(home.path.count + 1).split(separator: "/").contains(where: { $0.hasPrefix(".") }) { return "숨김 폴더는 고를 수 없습니다" }
+            return isProtected(path) ? "앱과 라이브러리가 쓰는 폴더입니다" : nil
         }
         if path.hasPrefix("/Volumes/") && path.split(separator: "/").count >= 2 {
-            return path.split(separator: "/").dropFirst(2).contains(where: { $0.hasPrefix(".") }) ? "숨김 폴더는 고를 수 없어요" : nil
+            return path.split(separator: "/").dropFirst(2).contains(where: { $0.hasPrefix(".") }) ? "숨김 폴더는 고를 수 없습니다" : nil
         }
-        return "홈 폴더 안이나 외장 디스크의 폴더만 고를 수 있어요"
+        return "홈 폴더 안이나 외장 디스크의 폴더만 고를 수 있습니다"
     }
     /// Why a folder cannot be tidied, or nil when it can.
     func tidyRefusal(_ url: URL) -> String? {
         var dir = url.standardizedFileURL
         if let reason = placeRefusal(dir.path) { return reason }
-        guard Stamp(dir.path)?.directory == true else { return "폴더를 찾을 수 없어요" }
-        guard physical(url) else { return "링크로 된 폴더는 고를 수 없어요" }
+        guard Stamp(dir.path)?.directory == true else { return "폴더를 찾을 수 없습니다" }
+        guard physical(url) else { return "링크로 된 폴더는 고를 수 없습니다" }
         // A folder selected directly must have the same exclusions as one reached by traversal.
         while dir.path != home.path && dir.path != "/Volumes" && dir.path != "/" {
-            if isManagedFolder(dir) { return "앱 패키지나 개발 프로젝트 안은 정리하지 않아요" }
+            if isManagedFolder(dir) { return "앱 패키지나 개발 프로젝트 안은 정리하지 않습니다" }
             dir.deleteLastPathComponent()
         }
         return nil
@@ -748,21 +756,29 @@ extension Layout {
     static func canMoveSafely(in folder: URL) -> Bool {
         (try? URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.volumeSupportsExclusiveRenamingKey]))?.volumeSupportsExclusiveRenaming != false
     }
-    static let unsafeVolume = "이 디스크 형식(ExFAT·FAT)에서는 같은 이름의 파일을 덮어쓸 수 있어 옮기지 않아요"
+    static let unsafeVolume = "이 디스크 형식(ExFAT·FAT)에서는 같은 이름의 파일을 덮어쓸 수 있어 옮기지 않습니다"
+    static let otherVolume = "다른 디스크로는 옮기지 않습니다"
+    /// Why nothing in `source` could be moved into a folder. A move is a rename, which stays within one disk.
+    static func moveRefusal(into folder: URL, from source: [URL]) -> String? {
+        guard canMoveSafely(in: folder) else { return unsafeVolume }
+        let disks = Set(source.compactMap { Stamp($0.path)?.device })
+        guard let disk = Stamp(folder.path)?.device, !disks.isEmpty, !disks.contains(disk) else { return nil }
+        return otherVolume + ". 정리할 파일과 같은 디스크의 폴더를 고르세요."
+    }
 
     private func prepareDestination(_ dir: URL) throws {
         if let reason = placeRefusal(dir.path) { throw HouseError(reason) }
         // Validate the existing parent before creating anything below it, even for a nested rule.
         var parent = dir, missing = [URL]()
         while Stamp(parent.path) == nil {
-            guard errno == ENOENT, parent.path != "/" else { throw HouseError("옮길 폴더를 확인할 수 없어요") }
+            guard errno == ENOENT, parent.path != "/" else { throw HouseError("옮길 폴더를 확인할 수 없습니다") }
             missing.append(parent)
             parent.deleteLastPathComponent()
         }
         if let reason = tidyRefusal(parent) { throw HouseError(reason) }
         for folder in missing.reversed() {
             try fm.createDirectory(at: folder, withIntermediateDirectories: false)
-            guard physical(folder), !isManagedFolder(folder) else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
+            guard physical(folder), !isManagedFolder(folder) else { throw HouseError("옮길 폴더를 쓸 수 없습니다") }
         }
     }
 
@@ -948,7 +964,7 @@ extension Layout {
             func fail(_ reason: String) { report.failed.append(shortPath(f.url) + "  ·  " + reason) }
             guard allowed.contains(where: { f.id.hasPrefix($0 + "/") }), tidyRefusal(f.folder) == nil, physical(f.url),
                   let now = Stamp(f.id), now == f.stamp, now.regular else {
-                fail("검사 후 바뀌었거나 정리할 폴더에서 빠졌어요. 다시 검사하세요"); continue
+                fail("검사 후 바뀌었거나 정리할 폴더에서 빠졌습니다. 다시 검사하세요"); continue
             }
             if f.recent { fail("방금 바뀐 파일"); continue }
             if open.contains(f.id) { fail("앱이 열어 둔 파일"); continue }
@@ -958,50 +974,50 @@ extension Layout {
                 var info = stat()
                 guard lstat(f.id, &info) == 0, Stamp(info: info) == f.stamp, info.st_nlink == 1, info.st_flags & 0x4000_0000 == 0,
                       Int64(info.st_blocks) * 512 >= minimum else {
-                    fail("검사 후 크기가 바뀌었어요. 다시 검사하세요"); continue
+                    fail("검사 후 크기가 바뀌었습니다. 다시 검사하세요"); continue
                 }
             case .duplicate(let keeper, let digest):
-                guard !selected.contains(keeper.stamp) else { fail("남길 파일도 함께 골랐어요"); continue }
+                guard !selected.contains(keeper.stamp) else { fail("남길 파일도 함께 골랐습니다"); continue }
                 let key = keeper.id + "\n" + digest
                 let kept = verifiedKeepers[key] ?? (Stamp(keeper.id) == keeper.stamp && physical(keeper.url) && contentDigest(keeper) == digest)
                 verifiedKeepers[key] = kept
-                guard kept else { fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼어요"); continue }
-                guard keeper.id != f.id, contentDigest(f) == digest else { fail("내용이 남길 파일과 달라요"); continue }
+                guard kept else { fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼습니다"); continue }
+                guard keeper.id != f.id, contentDigest(f) == digest else { fail("내용이 남길 파일과 다릅니다"); continue }
                 // Only the digest is cached. The keeper can disappear while another copy is being read.
                 guard Stamp(keeper.id) == keeper.stamp, physical(keeper.url) else {
-                    fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼어요"); continue
+                    fail("남길 파일이 바뀌었거나 사라져서 이 사본도 남겼습니다"); continue
                 }
             case .version(let keeper, let key):
                 guard !selected.contains(keeper.stamp), keeper.id != f.id, Stamp(keeper.id) == keeper.stamp, keeper.folder.path == f.folder.path,
                       matcher.name(f.name)?.key == key, matcher.name(keeper.name)?.key == key else {
-                    fail("남길 버전이 바뀌었거나 사라져서 남겼어요"); continue
+                    fail("남길 버전이 바뀌었거나 사라져서 남겼습니다"); continue
                 }
                 destination = backupFolder(for: f, s)
                 guard s.versionAction == .trash || destination != nil else {
-                    fail("백업 위치를 확인할 수 없어요"); continue
+                    fail("백업 위치를 확인할 수 없습니다"); continue
                 }
             case .sort(let folder):
                 guard sortRoots.contains(f.folder.path), let now = Self.sortDestination(f, s), now.folder.path == folder.standardizedFileURL.path else {
-                    fail("분류 규칙이 바뀌었어요. 다시 검사하세요"); continue
+                    fail("분류 규칙이 바뀌었습니다. 다시 검사하세요"); continue
                 }
                 destination = now.folder
             }
             switch item.action {
             case .trash:
-                guard destination == nil, physical(f.url), Stamp(f.id) == now else { fail("정리 방법이나 파일이 바뀌었어요. 다시 검토하세요"); continue }
+                guard destination == nil, physical(f.url), Stamp(f.id) == now else { fail("정리 방법이나 파일이 바뀌었습니다. 다시 검토하세요"); continue }
                 do { try trash(f.url); report.trashed.append(f.id) } catch { fail(error.localizedDescription) }
             case .move(let folder):
                 guard let destination, destination.standardizedFileURL.path == folder.standardizedFileURL.path else {
-                    fail("옮길 위치가 바뀌었어요. 다시 검토하세요"); continue
+                    fail("옮길 위치가 바뀌었습니다. 다시 검토하세요"); continue
                 }
                 do {
                     let dir = destination.standardizedFileURL
                     guard Self.canMoveSafely(in: f.folder) else { throw HouseError(Self.unsafeVolume) }
                     try prepareDestination(dir)
-                    guard let d = Stamp(dir.path), d.directory else { throw HouseError("옮길 폴더를 쓸 수 없어요") }
-                    guard d.device == f.stamp.device else { throw HouseError("다른 디스크로는 옮기지 않아요") }
+                    guard let d = Stamp(dir.path), d.directory else { throw HouseError("옮길 폴더를 쓸 수 없습니다") }
+                    guard d.device == f.stamp.device else { throw HouseError(Self.otherVolume) }
                     let target = Self.freeName(in: dir, for: f.name)
-                    guard physical(f.url), Stamp(f.id) == now else { throw HouseError("검사 후 파일이 바뀌었어요") }
+                    guard physical(f.url), Stamp(f.id) == now else { throw HouseError("검사 후 파일이 바뀌었습니다") }
                     try rename(f.url, target)
                     report.moved.append(TidyMove(from: f.id, to: target.path, device: now.device, inode: now.inode, seconds: now.seconds, nanos: now.nanos))
                 } catch { fail(error.localizedDescription) }
@@ -1010,14 +1026,17 @@ extension Layout {
         return report
     }
     /// One automatic sorting run: every file the rules place, untouched for an hour, is moved. Nothing goes to the Trash.
-    func autoSort(_ s: TidySettings, rename: (URL, URL) throws -> Void = renameExclusive) -> TidyReport {
+    /// A copied or unpacked file keeps its old date, so the time it arrived in the folder counts as well.
+    func autoSort(_ s: TidySettings, arrived: (TidyFile) -> Date? = { FileContext($0).added },
+                  rename: (URL, URL) throws -> Void = renameExclusive) -> TidyReport {
         let roots = s.sortTargets.map { URL(fileURLWithPath: $0) }.filter { tidyRefusal($0) == nil }
-        guard !roots.isEmpty else { return TidyReport(failed: ["자동 분류할 폴더를 찾을 수 없어요"]) }
+        guard !roots.isEmpty else { return TidyReport(failed: ["자동 분류할 폴더를 찾을 수 없습니다"]) }
         let settled = Date().addingTimeInterval(-3600)
         let items = tidyGroups(.sort, roots: roots, settings: s).flatMap { g in
-            g.files.filter { $0.modified < settled }.map { TidyItem(file: $0, check: .sort(destination: g.destination!), action: .move(g.destination!)) }
+            g.files.filter { $0.modified < settled && (arrived($0) ?? .distantPast) < settled }
+                .map { TidyItem(file: $0, check: .sort(destination: g.destination!), action: .move(g.destination!)) }
         }
-        return applyTidy(items, settings: s, roots: roots, trash: { _ in throw HouseError("자동 분류는 휴지통을 쓰지 않아요") }, rename: rename)
+        return applyTidy(items, settings: s, roots: roots, trash: { _ in throw HouseError("자동 분류는 휴지통을 쓰지 않습니다") }, rename: rename)
     }
     /// "사진.jpg", then "사진 2.jpg", "사진 3.jpg": an existing name is never replaced.
     static func freeName(in dir: URL, for name: String) -> URL {

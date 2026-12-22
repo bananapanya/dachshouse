@@ -176,7 +176,7 @@ struct BatteryUsagePanel: View {
                         interval(window.start.date, window.end.date, window.start.level, window.end.level)
                         if let typical = usage.typical {
                             let delta = (window.rate * 10).rounded() - (typical * 10).rounded()
-                            let change = delta == 0 ? "비슷해요" : rate(abs(delta) / 10) + "%p/시간 " + (delta > 0 ? "빠름" : "느림")
+                            let change = delta == 0 ? "비슷함" : rate(abs(delta) / 10) + "%p/시간 " + (delta > 0 ? "빠름" : "느림")
                             Text("앞선 \(usage.comparisonCount)개 구간 중앙값 \(rate(typical))%p/시간 대비 " + change)
                                 .foregroundStyle(.secondary)
                         } else {
@@ -282,7 +282,7 @@ private struct BatteryTrend: View {
         }.font(.caption).foregroundStyle(.secondary).cardStyle()
     }
     private func key(_ text: String, color: Color) -> some View {
-        HStack(spacing: 5) { Circle().fill(color).frame(width: 7); Text(text) }
+        HStack(spacing: 5) { Circle().fill(color).frame(width: 7, height: 7); Text(text) }
     }
 }
 
@@ -310,7 +310,7 @@ struct BatteryMenu: View {
                 HStack {
                     Text("충전 한도").font(.headline)
                     Spacer()
-                    Link("시스템 설정", destination: batterySettings).font(.callout)
+                    QuietLink(title: "시스템 설정", destination: batterySettings)
                 }
                 LimitControls()
             } else {

@@ -97,8 +97,9 @@ private struct AppTrafficList: View {
             HStack(alignment: .firstTextBaseline) {
                 SectionTitle(title: "앱별 전송량")
                 if let since = network.apps.since {
-                    Text(since.formatted(.dateTime.hour().minute()) + "부터").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(dayTime(since) + "부터").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }
+                if network.apps.failed && !rows.isEmpty { Text("최근 측정 실패").font(.callout).foregroundStyle(Ink.clay) }
                 Spacer()
                 if !rows.isEmpty { Button("다시 세기") { network.resetApps() }.buttonStyle(.plain).foregroundStyle(Ink.accent) }
             }

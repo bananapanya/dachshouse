@@ -52,6 +52,9 @@ import AppKit
     var transfer = TransferHistory()
     let first = ["en0": TransferCounters(down: 300, up: 800)]
     let second = ["en0": TransferCounters(down: 800, up: 840)]
+    func fastest(_ gigabits: UInt64) -> TimeInterval { TransferCounters.longestInterval(["en0": .init(down: 0, up: 0, speed: gigabits * 1_000_000_000), "en1": .init(down: 0, up: 0)]) }
+    try expect(fastest(0) == .infinity && fastest(1) >= 5 && fastest(5) == 2 && fastest(10) == 1 && fastest(40) == 1,
+               "Read fast links often enough that 32-bit counters stay unambiguous")
     transfer.observe(first, time: 10, date: at(-10))
     try expect(transfer.rate == nil, "Wait for a second snapshot")
     transfer.observe(second, time: 12, date: at(-8))
@@ -192,12 +195,21 @@ import AppKit
                "An unknown registry format never establishes a baseline")
     try expect(entries.count == 2 && entries.contains { $0.owner == "Owner" && $0.state == .enabled && $0.isRunning(["/Apps/Owner Helper.app"]) } &&
                entries.contains { $0.state == .blocked }, "Respect account scope, parent matches and blocked registration")
+    let kinds = ["curated legacy agent (0x90008)", "managed agent (0x20008)", "global login item (0x40004)", "managed app (0x20002)",
+                 "legacy daemon (0x10010)", "developer (0x20)", "quicklook (0x800)"]
+    let mixed = LoginEntry.parse("Records for UID 123 : active\n" + kinds.map { "UUID: x\nType: \($0)\nIdentifier: \($0)\n" }.joined(), uid: 123)
+    try expect(Set(mixed?.map(\.name) ?? []) == Set(kinds.prefix(4)), "Read agents and login items with any prefix; leave out daemons and plug-ins")
     var snapshot = LoginSnapshot()
-    snapshot.update(local: [], registered: [entries[0]])
-    try expect(snapshot.additions.isEmpty, "No false additions on first scan")
-    snapshot.update(local: [], registered: nil)
-    snapshot.update(local: [], registered: entries)
+    snapshot.update(local: [])
+    try expect(snapshot.partial && snapshot.date == nil, "Without the registered items there is no time to show")
+    snapshot.update(local: [], read: [entries[0]])
+    try expect(snapshot.additions.isEmpty && !snapshot.partial, "No false additions on first scan")
+    snapshot.update(local: [], read: nil)
+    snapshot.update(local: [], read: entries, at: now)
     try expect(snapshot.additions == [entries[1].id], "A failed registry query does not erase the previous baseline")
+    snapshot.update(local: [], at: now.addingTimeInterval(60))
+    try expect(snapshot.additions == [entries[1].id] && snapshot.date == now && snapshot.rows.count == 2,
+               "Reading only the agents again keeps the marks and the time of the registered items")
     let requests = SleepRequest.parsed([55: [["AssertType": "PreventUserIdleSystemSleep", "AssertLevel": 255],
                                               ["AssertType": "UserIsActive", "AssertLevel": 255],
                                               ["AssertType": "PreventSystemSleep", "AssertLevel": 0]]])

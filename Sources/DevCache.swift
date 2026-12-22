@@ -24,7 +24,10 @@ extension Layout {
         ToolCache(path: "Library/Caches/electron", title: "Electron 다운로드", group: "Electron"), ToolCache(path: "Library/Caches/electron-builder", title: "electron-builder", group: "Electron"),
         ToolCache(path: "Library/Caches/ms-playwright", title: "Playwright 브라우저", kind: .deps),
         ToolCache(path: ".cache/puppeteer", title: "Puppeteer 브라우저", kind: .deps),
-        ToolCache(path: ".cache/huggingface", title: "Hugging Face 모델", kind: .deps),
+        // The folder above these also holds the login token, settings and datasets the user recorded.
+        ToolCache(path: ".cache/huggingface/hub", title: "Hugging Face 모델", kind: .deps, group: "Hugging Face"),
+        ToolCache(path: ".cache/huggingface/datasets", title: "Hugging Face 데이터셋", kind: .deps, group: "Hugging Face"),
+        ToolCache(path: ".cache/huggingface/xet", title: "Hugging Face 전송 캐시", kind: .deps, group: "Hugging Face"),
     ]
 
     /// Folders are matched by what a build tool writes in or beside them. A name alone ("build", "dist") is never enough.
@@ -32,7 +35,8 @@ extension Layout {
         let rules = Self.toolCaches.map {
             Rule(url: home.appendingPathComponent($0.path), title: $0.title, owner: "개발 도구", kind: $0.kind, origin: .dev, group: $0.group ?? $0.title)
         }
-        let derived = home.appendingPathComponent("Library/Developer/Xcode/DerivedData")
+        let library = home.appendingPathComponent("Library")
+        let derived = library.appendingPathComponent("Developer/Xcode/DerivedData")
         var found = [Rule]()
         if physical(derived) {
             for entry in (try? fm.contentsOfDirectory(at: derived, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? [] {
@@ -79,6 +83,8 @@ extension Layout {
                     // Release archives and bundles are deliverables; agents keep worktrees in hidden folders.
                     if ["app", "xcarchive", "framework", "xcodeproj", "xcworkspace"].contains(url.pathExtension) { continue }
                     if name.hasPrefix("."), ![".build", ".venv", ".worktrees", ".claude", ".codex"].contains(name) { continue }
+                    // Extensions that apps keep there look like projects once the home folder is added as one.
+                    if url.path == library.path { continue }
                     walk(url, depth + 1)
                 }
             }

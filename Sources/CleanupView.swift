@@ -51,7 +51,7 @@ struct AppsView: View {
             HStack {
                 PageTitle(title: Page.apps.rawValue)
                 Spacer()
-                AddFolderButton(title: "검색 폴더 추가", disabled: model.moving) { model.pickFolder(appRoot: true) }
+                AddFolderButton(title: "검색 폴더 추가", disabled: model.moving, added: model.appFolders, remove: model.removeAppFolder) { model.pickFolder(appRoot: true) }
                 RefreshButton(busy: model.inventoryBusy, disabled: model.moving) { model.discover() }
             }.padding(.horizontal, 24).padding(.top, 22)
             Picker("설치 상태", selection: $scope) {
@@ -76,7 +76,7 @@ struct AppsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ListSearch(placeholder: "앱 이름 또는 번들 ID", text: $query)
                     HStack {
-                        Picker("", selection: $status) { ForEach(["전체","실행 중","관리 가능"], id: \.self) { Text($0) } }
+                        Picker("상태", selection: $status) { ForEach(["전체","실행 중","관리 가능"], id: \.self) { Text($0) } }
                             .labelsHidden().fixedSize()
                         Spacer()
                         Button { sortSize.toggle() } label: { Label(sortSize ? "용량순" : "이름순", systemImage: "arrow.up.arrow.down") }
@@ -150,7 +150,7 @@ struct AppsView: View {
                                 HStack {
                                     Text("정리하려면 이 앱을 먼저 종료하세요.").font(.caption).foregroundStyle(Ink.clay)
                                     Spacer()
-                                    AppQuitButton(app: app)
+                                    AppQuitButton(app: app).id(app.id)
                                 }
                             }
                             RowsPanel(model: model, mode: .apps)
@@ -159,7 +159,7 @@ struct AppsView: View {
                 } else { EmptyBlock(icon: "app", title: "앱을 선택하세요", message: "다른 위치의 앱은 검색 폴더를 추가하세요.") }
             }.panelStyle().padding(.horizontal, 24).padding(.bottom, 18)
         }
-        .onChange(of: filtered.map(\.id)) { _, ids in
+        .onChange(of: filtered.map(\.id), initial: true) { _, ids in
             if let first = ids.first {
                 if !ids.contains(model.appID ?? "") { model.selectApp(first) }
             } else if model.appID != nil {
@@ -248,7 +248,8 @@ struct CleanupPage: View {
                 PageTitle(title: model.page.rawValue, subtitle: subtitle)
                 Spacer()
                 if model.page == .dev {
-                    AddFolderButton(title: "프로젝트 폴더 추가", disabled: model.moving || model.loading) { model.pickFolder(projectRoot: true) }
+                    AddFolderButton(title: "프로젝트 폴더 추가", disabled: model.moving || model.loading,
+                                    added: model.projectFolders, remove: model.removeProjectFolder) { model.pickFolder(projectRoot: true) }
                 }
                 if !permissions, let date = model.scannedAt[model.page] { Text("검사 " + dayTime(date)).font(.caption).foregroundStyle(.secondary) }
                 RefreshButton(title: initial ? "검사 시작" : "다시 검사", busy: permissions ? model.permissionsBusy : model.loading,
@@ -316,9 +317,9 @@ struct CandidateRow: View {
             Spacer(minLength: 4)
             if let reason = model.lockReason(row) { Label(reason, systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
             Text(row.size.text).font(.caption.monospacedDigit()).lineLimit(1)
-            Button { reveal(row.url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain).help("위치 보기")
+            RevealButton(url: row.url)
         }.padding(.vertical, 8).contentShape(Rectangle()).contextMenu {
-            Button("파일 위치 보기") { reveal(row.url) }
+            Button("Finder에서 보기") { reveal(row.url) }
             Button("폴더 열기") { showFolder(row.url) }
         }
     }
@@ -330,7 +331,7 @@ struct GroupHeader: View {
     let open: Bool
     let toggleOpen: () -> Void
     var body: some View {
-        let usable = group.items.filter(model.eligible)
+        let free = group.items.filter { model.lockReason($0) == nil }, usable = model.moving ? [] : free
         let count = group.items.filter { model.checked.contains($0.id) }.count
         HStack(spacing: 9) {
             Button { model.toggleSet(usable) } label: {
@@ -355,11 +356,11 @@ struct GroupHeader: View {
                             .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 4)
-                    if usable.count < group.items.count {
-                        Label("\(group.items.count - usable.count)개 잠김", systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                    if free.count < group.items.count {
+                        Label("\(group.items.count - free.count)개 잠김", systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary).fixedSize()
                     }
                     Text("\(group.items.count)개").font(.caption).foregroundStyle(.secondary).fixedSize()
-                    Text(diskText(group.bytes) + (group.partial ? "+" : "")).font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    Text(Usage.text(group.bytes, partial: group.partial)).font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .frame(minWidth: 78, alignment: .trailing)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(open ? "접기" : "파일 목록 펼치기")

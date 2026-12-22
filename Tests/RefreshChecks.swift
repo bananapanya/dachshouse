@@ -26,7 +26,7 @@ import SwiftUI
     let old = TrashItem(url: url("Old.txt"), usage: Usage(url("Old.txt")), added: nil)
     for stays in [true, false] {
         let model = house(), scans = TrashScans(first: .ready([old]), later: .ready([]))
-        model.scanTrash = { scans.read() }
+        model.scanTrash = { _ in scans.read() }
         model.page = .trash
         model.refreshTrash()
         try await settle("The first read starts") { scans.count == 1 }
@@ -43,6 +43,49 @@ import SwiftUI
             try expect(model.trash.items.isEmpty, "Opening the page shows the Trash as it is now")
         }
     }
+
+    // Other apps use the Trash too, so it is read on every visit and once more before it is emptied.
+    // Nothing here calls emptyTrash(): it asks Finder to erase the real one.
+    let visitor = house(), reads = TrashScans(first: .ready([old]), later: .ready([]))
+    visitor.scanTrash = { _ in reads.read() }
+    visitor.trash = .ready([old])
+    visitor.switchPage(.trash)
+    try await settle("Coming back to the page reads it") { reads.count == 1 }
+    try expect(visitor.trash.items.count == 1 && !visitor.canEmptyTrash, "The earlier list stays while it is read again, but cannot be emptied yet")
+    reads.release()
+    try await settle("Reading ends") { !visitor.trashBusy }
+    try expect(visitor.canEmptyTrash, "A Trash with files in it can be emptied")
+    visitor.askToEmptyTrash()
+    try expect(visitor.confirmEmpty && !visitor.canEmptyTrash, "Erasing waits until the sheet lists what is there now")
+    try await settle("The sheet is up to date") { !visitor.trashBusy }
+    try expect(reads.count == 2 && visitor.trash.items.isEmpty && !visitor.canEmptyTrash, "Emptied somewhere else meanwhile, there is nothing left to confirm")
+    visitor.trash = .denied
+    try expect(visitor.canEmptyTrash, "A Trash that cannot be listed can still be emptied")
+    visitor.moving = true
+    try expect(!visitor.canEmptyTrash, "Not while files are moving")
+
+    // A row chosen before its app was opened leaves the selection, because its checkbox is locked now
+    if let opened = Layout.runningBundleIDs.first, let stamp = Stamp(url("Old.txt").path) {
+        let model = house()
+        func row(_ name: String, _ owner: String) -> Candidate {
+            Candidate(url: url(name), title: name, owner: "", kind: .data, stamp: stamp, size: old.usage, origin: .leftover, ownerID: owner, group: name)
+        }
+        model.candidates = [row("Open", opened), row("Closed", "org.dachshouse.not-running")]
+        model.checked = Set(model.candidates.map(\.id))
+        model.refreshRunning()
+        try expect(model.checked == [url("Closed").path], "Rows of an app that is running now are no longer selected")
+    }
+
+    // Folders added to a search can be taken out again
+    prefs.set([url("Projects").path], forKey: "projectFolders")
+    prefs.set([url("MoreApps").path], forKey: "appFolders")
+    let folders = house()
+    try expect(folders.layout.projectRoots.map(\.path).contains(url("Projects").path) && folders.layout.appRoots.map(\.path).contains(url("MoreApps").path), "Added folders are searched")
+    folders.removeProjectFolder(url("Projects").path)
+    folders.removeAppFolder(url("MoreApps").path)
+    try expect(!folders.layout.projectRoots.map(\.path).contains(url("Projects").path) && folders.projectFolders.isEmpty && folders.appFolders.isEmpty
+               && !folders.loading, "A folder that was taken out is not searched, and taking it out starts no build scan")
+    try await settle("The app list ends") { !folders.inventoryBusy }
 
     // Refreshing the app list keeps what was selected
     func install(_ name: String) throws -> String {

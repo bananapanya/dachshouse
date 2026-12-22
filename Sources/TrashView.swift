@@ -9,7 +9,7 @@ struct TrashView: View {
                 PageTitle(title: Page.trash.rawValue)
                 Spacer()
                 Button { NSWorkspace.shared.open(TrashBin.home) } label: { Label("Finder에서 열기", systemImage: "folder") }.buttonStyle(ActionStyle())
-                RefreshButton(busy: model.trashBusy, disabled: model.emptying) { model.refreshTrash() }
+                RefreshButton(busy: model.trashBusy, disabled: model.emptying) { model.refreshTrash(remeasure: true) }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -17,18 +17,13 @@ struct TrashView: View {
                         .font(.system(size: 22, weight: .semibold)).monospacedDigit()
                     Spacer()
                     if model.emptying { ProgressView().controlSize(.small); Text("비우는 중…").font(.caption).foregroundStyle(.secondary) }
-                    Button { model.confirmEmpty = true } label: { Label("휴지통 비우기", systemImage: "trash.slash") }
-                        .buttonStyle(ActionStyle(primary: true)).disabled(!canEmpty)
+                    Button { model.askToEmptyTrash() } label: { Label("휴지통 비우기", systemImage: "trash.slash") }
+                        .buttonStyle(ActionStyle(primary: true)).disabled(!model.canEmptyTrash)
                 }
                 Divider()
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.padding(14).panelStyle()
         }.padding(24)
-    }
-    private var canEmpty: Bool {
-        if model.moving || model.trashBusy || model.emptying { return false }
-        if case .ready(let items) = model.trash { return !items.isEmpty }
-        return true
     }
     @ViewBuilder private var content: some View {
         switch model.trash {
@@ -51,7 +46,7 @@ struct TrashView: View {
                             }
                             Spacer(minLength: 4)
                             Text(item.usage.text).font(.system(size: 13, weight: .semibold).monospacedDigit())
-                            Button { reveal(item.url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain).help("Finder에서 보기")
+                            RevealButton(url: item.url)
                         }.padding(.vertical, 8)
                         Divider()
                     }
@@ -64,13 +59,15 @@ struct EmptyTrashSheet: View {
     @ObservedObject var model: HouseModel
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageTitle(title: "휴지통을 비울까요?", subtitle: model.trash.summary ?? "휴지통 내용 확인 불가")
+            PageTitle(title: "휴지통을 비울까요?", subtitle: model.trashBusy ? "휴지통 확인 중…" : model.trash.summary ?? "휴지통 내용 확인 불가")
             Label("완전히 삭제되어 되돌릴 수 없습니다.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(Ink.clay)
             BackupLine(center: model.care)
             Text("휴지통의 모든 파일을 삭제합니다. 연결된 외장 디스크와 iCloud Drive의 휴지통도 비워질 수 있습니다.")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            if model.trash.items.isEmpty {
-                Text("삭제 전에 Finder에서 내용을 확인하세요.").font(.callout).foregroundStyle(.secondary)
+            if model.trashBusy {
+                ProgressView().controlSize(.small)
+            } else if model.trash.items.isEmpty {
+                Text(model.trash.summary == nil ? "삭제 전에 Finder에서 내용을 확인하세요." : "휴지통이 비어 있습니다.").font(.callout).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(model.trash.items.prefix(5)) { item in
@@ -84,7 +81,7 @@ struct EmptyTrashSheet: View {
                 Button("Finder에서 열기") { NSWorkspace.shared.open(TrashBin.home) }
                 Spacer()
                 Button("취소") { model.confirmEmpty = false }.keyboardShortcut(.defaultAction) // Return must never erase.
-                Button("완전히 삭제", role: .destructive) { model.emptyTrash() }
+                Button("완전히 삭제", role: .destructive) { model.emptyTrash() }.disabled(!model.canEmptyTrash)
             }
         }.padding(22).frame(width: 520, height: 400)
     }

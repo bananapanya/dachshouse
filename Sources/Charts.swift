@@ -12,7 +12,7 @@ struct TrendLine: View {
     var dots = false
 
     static func cpu(_ samples: [AppCPU.Point], interval: Int) -> Self {
-        Self(points: samples.map { ($0.date, $0.fraction) }, color: Ink.colors[2], duration: 300,
+        Self(points: samples.map { ($0.date, $0.fraction) }, color: Ink.cpu, duration: 300,
              gap: Double(interval) * 2.5, breaks: Set(samples.filter(\.startsSegment).map(\.date)))
     }
 

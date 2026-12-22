@@ -89,16 +89,24 @@ struct AddFolderButton: View {
     var disabled = false
     /// Known folders to offer first. ⌘O always opens the folder picker.
     var suggested: [(name: String, add: () -> Void)] = []
+    /// Paths added earlier, which can be taken out here.
+    var added: [String] = []
+    var remove: (String) -> Void = { _ in }
     let action: () -> Void
     var body: some View {
         Group {
-            if suggested.isEmpty {
+            if suggested.isEmpty && added.isEmpty {
                 Button(action: action) { Label(title, systemImage: "folder.badge.plus") }
             } else {
                 Menu {
                     ForEach(suggested, id: \.name) { Button($0.name, action: $0.add) }
-                    Divider()
-                    Button("다른 폴더…", action: action)
+                    if !suggested.isEmpty { Divider() }
+                    Button(suggested.isEmpty ? "폴더 선택…" : "다른 폴더…", action: action)
+                    if !added.isEmpty {
+                        Menu("추가한 폴더 빼기") {
+                            ForEach(added, id: \.self) { path in Button(shortPath(URL(fileURLWithPath: path))) { remove(path) } }
+                        }
+                    }
                 } label: { Label(title, systemImage: "folder.badge.plus") }
                     .menuStyle(.button).menuIndicator(.hidden).fixedSize()
             }

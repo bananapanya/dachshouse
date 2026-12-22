@@ -31,17 +31,42 @@ enum WindowClosePolicy: String, CaseIterable {
     weak var memory: MemoryMonitor?
     weak var network: NetworkMonitor?
     private var pendingPage: Page?
+    private var quitting = false
     var openPage: ((Page) -> Void)? {
         didSet {
-            guard let openPage, let page = pendingPage else { return }
-            if page == .care { model?.care.section = .storage }
+            guard openPage != nil, let page = pendingPage else { return }
             pendingPage = nil
-            openPage(page)
+            show(page)
         }
+    }
+    /// Only alerts open pages this way, so each page has one tab that explains the alert.
+    private func show(_ page: Page) {
+        if page == .care { model?.care.section = .storage }
+        if page == .diagnosis { model?.diagnosisTab = .tracking }
+        openPage?(page)
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// Quits once nothing is being moved. Not with .terminateLater: AppKit then waits inside the call that asked, and when
+    /// that came from the main queue, as from an updater, the move could never report that it has ended.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.mustFinish else { return .terminateNow }
+        guard !quitting else { return .terminateCancel }
+        quitting = true
+        Task {
+            var checks = 0
+            while model.mustFinish {
+                if checks == 10 { model.notice = Notice(title: "파일을 옮기는 중", detail: "모두 옮긴 뒤 앱을 종료합니다.") }
+                checks += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            quitting = false
+            sender.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        }
+        return .terminateCancel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -65,13 +90,11 @@ enum WindowClosePolicy: String, CaseIterable {
         switch identifier {
         case "memory": page = .memory
         case "growth": page = .diagnosis
-        case "disk-low":
-            model?.care.section = .storage
-            page = .care
+        case "disk-low": page = .care
         case "battery-low", "battery-high": page = .battery
         default: return
         }
         // A cold start can deliver the response before the SwiftUI window exists.
-        if let openPage { openPage(page) } else { pendingPage = page }
+        if openPage == nil { pendingPage = page } else { show(page) }
     }
 }

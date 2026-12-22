@@ -38,7 +38,7 @@ struct TrafficSnapshot {
 
     /// `-n` skips host name lookups. Without it nettop queries DNS and takes five seconds.
     static func read() -> Self? {
-        CareProbe.run("/usr/bin/nettop", ["-n", "-x", "-L", "1", "-t", "external", "-J", "bytes_in,bytes_out"], timeout: 4)
+        CareProbe.run("/usr/bin/nettop", ["-n", "-x", "-L", "1", "-t", "external", "-J", "bytes_in,bytes_out"], timeout: 4, env: utf8Environment)
             .map { parse(String(decoding: $0, as: UTF8.self)) }
     }
 }
@@ -55,13 +55,10 @@ struct TrafficOwner: Hashable {
         var current = pid, visited = Set<pid_t>()
         while current > 1, visited.insert(current).inserted {
             if let app = apps[current] { return app }
-            var info = proc_bsdshortinfo()
-            let size = Int32(MemoryLayout.size(ofValue: info))
-            guard proc_pidinfo(current, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { break }
-            current = pid_t(info.pbsi_ppid)
+            guard let parent = MemoryProcess.parent(of: current) else { break }
+            current = parent
         }
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let full = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? (String(cString: buffer) as NSString).lastPathComponent : name
+        let full = MemoryProcess.path(of: pid).map { ($0 as NSString).lastPathComponent } ?? name
         return Self(id: "process:" + full, name: full, url: nil)
     }
 

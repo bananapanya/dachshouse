@@ -8,6 +8,7 @@ struct ListeningPort: Identifiable {
         let port: Int
         let command: String
         var exposed: Bool // Reachable from other devices, not only from this Mac.
+        var host = "localhost" // Where a browser on this Mac reaches it.
     }
     let socket: Socket
     let process: MemoryProcess.ID
@@ -15,6 +16,7 @@ struct ListeningPort: Identifiable {
     let folder: String?
     var id: String { "\(socket.pid):\(socket.port)" }
     var port: Int { socket.port }
+    var address: String { "http://\(socket.host):\(port)" }
     var name: String { path.map { ($0 as NSString).lastPathComponent } ?? socket.command }
     /// Apps quit through the memory page, which checks unsaved work. macOS restarts its own services.
     var stoppable: Bool { Self.stoppable(path) }
@@ -41,9 +43,15 @@ struct ListeningPort: Identifiable {
                 guard let pid, let colon = value.lastIndex(of: ":"), let port = Int(value[value.index(after: colon)...]), port > 0 else { continue }
                 let host = value[..<colon]
                 let exposed = !(host.hasPrefix("127.") || host == "[::1]" || host == "localhost")
+                // A server on one network address does not answer on localhost.
+                let single = host != "127.0.0.1" && host.contains(".") && host.allSatisfy { $0 == "." || $0.isNumber }
                 let key = "\(pid):\(port)"
-                if found[key] == nil { found[key] = Socket(pid: pid, port: port, command: command, exposed: exposed) }
-                else if exposed { found[key]?.exposed = true }
+                if found[key] == nil {
+                    found[key] = Socket(pid: pid, port: port, command: command, exposed: exposed, host: single ? String(host) : "localhost")
+                } else {
+                    if exposed { found[key]?.exposed = true }
+                    if !single { found[key]?.host = "localhost" }
+                }
             default: continue
             }
         }
@@ -72,14 +80,10 @@ struct ListeningPort: Identifiable {
     static func list() -> [Self]? {
         sockets()?.compactMap { socket in
             guard let process = MemoryProcess.read(socket.pid) else { return nil } // Gone since lsof ran.
-            return Self(socket: socket, process: process.id, path: path(of: socket.pid), folder: folder(of: socket.pid))
+            return Self(socket: socket, process: process.id, path: MemoryProcess.path(of: socket.pid), folder: folder(of: socket.pid))
         }
     }
 
-    private static func path(of pid: pid_t) -> String? {
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
-    }
     /// The folder a server was started in tells two "node" rows apart.
     private static func folder(of pid: pid_t) -> String? {
         var info = proc_vnodepathinfo()

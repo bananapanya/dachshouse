@@ -6,6 +6,12 @@ extension HouseModel {
         ActivityRow.timeline(memory: memory.history.day, power: battery.points, disk: history.points, events: events,
                              reports: reports?.reports ?? [], now: now, scope: scope)
     }
+
+    /// Selects the tab with this entry, not the one that was open last.
+    func selectTab(for row: ActivityRow) {
+        if row.category == .sleep { backgroundTab = .sleep }
+        if row.destination == .diagnosis { diagnosisTab = row.category == .report ? .reports : .records }
+    }
 }
 
 struct ActivityView: View {
@@ -40,15 +46,14 @@ struct ActivityView: View {
                 }
                 if rows.isEmpty {
                     EmptyBlock(icon: "clock", title: "최근 \(hours)시간 기록 없음",
-                               message: category == .report ? "macOS가 남긴 오류 보고서가 없습니다." : "DachsHouse가 실행되는 동안의 변화만 기록합니다.", pose: .listen)
+                               message: category == .report ? ReportList.note(model.reports) : "DachsHouse가 실행되는 동안의 변화만 기록합니다.", pose: .listen)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).panelStyle()
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(rows) { row in
                                 Button {
-                                    if row.category == .sleep { model.backgroundTab = .sleep }
-                                    if row.destination == .diagnosis { model.diagnosisTab = row.category == .report ? .reports : .records }
+                                    model.selectTab(for: row)
                                     model.switchPage(row.destination)
                                 } label: {
                                     HStack(spacing: 15) {
@@ -132,14 +137,15 @@ struct DashboardMenu: View {
             }
             if let row = model.timeline(memory, battery, scope: .latest).first {
                 Button {
-                    if row.category == .sleep { model.backgroundTab = .sleep }
+                    model.selectTab(for: row)
                     open(row.destination)
                 } label: {
                     HStack {
                         Image(systemName: row.category.symbol)
                         Text(row.title).lineLimit(1)
                         Spacer()
-                        Text(row.date.formatted(.dateTime.hour().minute())).font(.caption).foregroundStyle(.secondary)
+                        Text((Calendar.current.isDateInToday(row.date) ? "" : "어제 ") + row.date.formatted(.dateTime.hour().minute()))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize()
                         Image(systemName: "chevron.right").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)

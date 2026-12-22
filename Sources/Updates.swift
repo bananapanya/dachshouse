@@ -9,8 +9,10 @@ import Sparkle
     static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
     /// The version of a published update this copy has not installed.
     @Published private(set) var available: String?
-    /// True once a check finished without finding a newer version.
+    /// True once a check found that no newer version is published.
     @Published private(set) var upToDate = false
+    /// A newer version that is published but not offered: the user skipped it, or this Mac cannot run it.
+    @Published private(set) var passedOver: String?
     /// Why the last check failed, if it did.
     @Published private(set) var failure: String?
     #if canImport(Sparkle)
@@ -26,7 +28,7 @@ import Sparkle
     func start() {
         controller.startUpdater()
         // Shows the title bar badge on launch instead of after the next daily check. Reads the feed only.
-        controller.updater.checkForUpdateInformation()
+        if automaticChecks { controller.updater.checkForUpdateInformation() }
     }
     func check() { controller.checkForUpdates(nil) }
     #else
@@ -45,14 +47,20 @@ extension Updates: SPUUpdaterDelegate {
         let version = item.displayVersionString
         Task { @MainActor in
             self.available = version
+            self.passedOver = nil
             self.upToDate = false
             self.failure = nil
         }
     }
-    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+    nonisolated func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        let info = (error as NSError).userInfo
+        let reason = (info[SPUNoUpdateFoundReasonKey] as? NSNumber)?.int32Value
+        let latest = [SPUNoUpdateFoundReason.onLatestVersion, .onNewerThanLatestVersion].contains { $0.rawValue == reason }
+        let newest = (info[SPULatestAppcastItemFoundKey] as? SUAppcastItem)?.displayVersionString
         Task { @MainActor in
             self.available = nil
-            self.upToDate = true
+            self.passedOver = latest ? nil : newest
+            self.upToDate = latest
             self.failure = nil
         }
     }
@@ -143,14 +151,14 @@ struct UpdateSettings: View {
             }.disabled(!updates.canUpdate)
             Text(status).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             if !updates.canUpdate {
-                Text("개발용 빌드는 업데이트를 확인하지 않아요.").font(.callout).foregroundStyle(.secondary)
+                Text("개발용 빌드는 업데이트를 확인하지 않습니다.").font(.callout).foregroundStyle(.secondary)
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panelStyle()
     }
 
     private var status: String {
         let current = "현재 버전 " + Updates.version
-        if let version = updates.available { return current + " · 새 버전 " + version }
+        if let version = updates.available ?? updates.passedOver { return current + " · 새 버전 " + version }
         if let failure = updates.failure { return current + " · 확인 실패: " + failure }
         if updates.upToDate { return current + " · 최신 버전" }
         return current

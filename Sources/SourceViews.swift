@@ -115,11 +115,11 @@ struct PlacementInfo: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !model.outsideOwners.isEmpty {
-                Text("설정과 데이터를 공유하는 다른 사본이 있습니다." + model.outsideOwners.map(shortPath).joined(separator: ", "))
+                Text("설정과 데이터를 공유하는 다른 사본이 있습니다: " + model.outsideOwners.map(shortPath).joined(separator: ", "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
             }
             if !admin.isEmpty {
-                Text("관리자 권한으로 설치된 구성 요소 \(admin.count)개는 이 앱에서 지우지 않아요: " + admin.map(\.path).joined(separator: ", "))
+                Text("관리자 권한으로 설치된 구성 요소 \(admin.count)개는 이 앱에서 지우지 않습니다: " + admin.map(\.path).joined(separator: ", "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(3).textSelection(.enabled)
             }
         }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Ink.active.opacity(0.4), in: RoundedRectangle(cornerRadius: 9))

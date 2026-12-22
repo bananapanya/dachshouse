@@ -76,7 +76,7 @@ enum PermissionStore {
 struct PermissionReset {
     var execute: (String) throws -> Void
     static let live = PermissionReset { id in
-        guard let arguments = arguments(id) else { throw HouseError("번들 ID 형식을 확인할 수 없어요: " + id) }
+        guard let arguments = arguments(id) else { throw HouseError("번들 ID 형식을 확인할 수 없습니다: " + id) }
         let result = try runCommand(URL(fileURLWithPath: "/usr/bin/tccutil"), arguments)
         guard result.code == 0 else {
             throw HouseError(String(decoding: result.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -90,8 +90,8 @@ struct PermissionReset {
     }
     /// tccutil accepts only IDs that macOS can match to an app, so lend a removed app an empty one for a moment.
     static func withStandIn(_ id: String, reset: PermissionReset = .live) throws {
-        guard arguments(id) != nil else { throw HouseError("번들 ID 형식을 확인할 수 없어요: " + id) }
-        guard !isInstalled(id) else { throw HouseError("앱이 다시 설치되어 권한을 남겼어요.") }
+        guard arguments(id) != nil else { throw HouseError("번들 ID 형식을 확인할 수 없습니다: " + id) }
+        guard !isInstalled(id) else { throw HouseError("앱이 다시 설치되어 권한을 남겼습니다.") }
         // macOS did not match a stand-in in the temporary folder, so keep it under the home folder.
         let work = DiskHistory.storage.deletingLastPathComponent().appendingPathComponent("StandIn-" + UUID().uuidString)
         defer { try? fm.removeItem(at: work) }
@@ -103,7 +103,7 @@ struct PermissionReset {
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: binary)
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
         let status = LSRegisterURL(app as CFURL, true)
-        guard status == noErr else { throw HouseError("macOS가 권한 초기화를 준비하지 못했어요. (\(status))") }
+        guard status == noErr else { throw HouseError("macOS가 권한 초기화를 준비하지 못했습니다. (\(status))") }
         var attempt = 0
         while true {
             attempt += 1
@@ -143,7 +143,7 @@ extension Layout {
             catch PermissionStore.Failure.unreadable(let reason) { return .failed(reason) }
             catch { return .failed(error.localizedDescription) }
         }
-        if missing == permissionStores.count { return .failed("macOS의 권한 기록을 찾지 못했어요.") }
+        if missing == permissionStores.count { return .failed("macOS의 권한 기록을 찾지 못했습니다.") }
 
         let ids = Set((apps.flatMap { [$0.bundle] + $0.embedded } + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
                        + serviceNames()).map { $0.lowercased() })
@@ -171,8 +171,8 @@ extension Layout {
         }
         return .ready(list.sorted { $0.client.localizedStandardCompare($1.client) == .orderedAscending }, partial: missing > 0)
     }
-    /// Background services and system extensions hold permissions without an app of the same ID.
-    private func serviceNames() -> [String] {
+    /// Background services and system extensions hold permissions and data without an app of the same ID.
+    func serviceNames() -> [String] {
         func names(_ url: URL) -> [String] { (try? fm.contentsOfDirectory(atPath: url.path)) ?? [] }
         let library = URL(fileURLWithPath: "/Library")
         var all = launchAgents().filter { fm.fileExists(atPath: $0.program) }.map(\.label)
@@ -190,7 +190,7 @@ extension Layout {
         var tried = [String](), problems = [String: String]()
         for client in clients {
             guard before.contains(where: { $0.client == client && !$0.isPath }) else {
-                report.failed.append(client + "  ·  검사 후 바뀌어 남겼어요. 다시 검사하세요"); continue
+                report.failed.append(client + "  ·  검사 후 바뀌어 남겼습니다. 다시 검사하세요"); continue
             }
             tried.append(client)
             do { try clear(client) } catch { problems[client] = error.localizedDescription }
@@ -202,24 +202,24 @@ extension Layout {
             for row in rows where !row.isPath { remaining.insert(row.client.lowercased()) }
         }
         guard case .ready = report.state, stores.isEmpty else {
-            report.failed += tried.map { $0 + "  ·  지워졌는지 확인하지 못했어요" }
+            report.failed += tried.map { $0 + "  ·  지워졌는지 확인하지 못했습니다" }
             return report
         }
         for client in tried {
             if remaining.contains(client.lowercased()) {
-                report.failed.append(client + "  ·  " + (problems[client] ?? "macOS가 지우지 않았어요. 시스템 설정에서 직접 지우세요"))
+                report.failed.append(client + "  ·  " + (problems[client] ?? "macOS가 지우지 않았습니다. 시스템 설정에서 직접 지우세요"))
             } else { report.cleared.append(client) }
         }
         return report
     }
     /// Permissions belong to a bundle ID, so any other copy would lose them too.
     func clearPermissions(of app: MacApp, apps: [MacApp], using reset: PermissionReset) -> String {
-        guard !app.protected, PermissionReset.arguments(app.bundle) != nil else { return app.name + "의 권한은 초기화할 수 없어 남겼어요." }
+        guard !app.protected, PermissionReset.arguments(app.bundle) != nil else { return app.name + "의 권한은 초기화할 수 없어 남겼습니다." }
         let same = apps.filter { $0.bundle.lowercased() == app.bundle.lowercased() }
         guard !same.contains(where: { $0.id != app.id }), unlistedCopies(of: app, known: same).isEmpty else {
-            return "같은 앱의 사본이 있어 " + app.name + "의 권한은 남겼어요."
+            return "같은 앱의 사본이 있어 " + app.name + "의 권한은 남겼습니다."
         }
-        do { try reset.execute(app.bundle); return app.name + "의 권한을 초기화했어요." }
-        catch { return app.name + "의 권한을 초기화하지 못했어요. " + error.localizedDescription }
+        do { try reset.execute(app.bundle); return app.name + "의 권한을 초기화했습니다." }
+        catch { return app.name + "의 권한을 초기화하지 못했습니다. " + error.localizedDescription }
     }
 }

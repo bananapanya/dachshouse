@@ -47,6 +47,23 @@ import AppKit
     restored.widgetBoard.remove(oldID)
     try expect(restored.widgetBoard.items.count == 1 && restored.widget == legacy, "One editable item always remains")
 
+    let screens = [CGRect(x: 0, y: 0, width: 1800, height: 1169), CGRect(x: -1920, y: 0, width: 1920, height: 1080)]
+    let place = CGRect(x: -1840, y: 525, width: 352, height: 176)
+    try expect(WidgetBoard.savedFrame("-1840 525 352 176 -1920 0 1920 1050 ", screens: screens) == place &&
+               WidgetBoard.savedFrame("80 565 352 176 0 0 1800 1130 ", screens: screens)?.minX == 80,
+               "A widget returns to the display it was left on")
+    try expect(WidgetBoard.savedFrame("-1840 525 352 176 -1920 0 1920 1050 ", screens: [screens[0]]) == nil &&
+               WidgetBoard.savedFrame(nil, screens: screens) == nil && WidgetBoard.savedFrame("80 565", screens: screens) == nil &&
+               WidgetBoard.savedFrame("80 565 0 0 0 0 1800 1130 ", screens: screens) == nil,
+               "Do not restore a frame on a display that is gone or from an unreadable value")
+    let area = CGRect(x: 0, y: 0, width: 1800, height: 1130)
+    try expect(WidgetBoard.keep(CGRect(x: -176, y: 565, width: 352, height: 176), inside: area).minX == 0 &&
+               WidgetBoard.keep(CGRect(x: 900, y: -104, width: 352, height: 176), inside: area).minY == 0 &&
+               WidgetBoard.keep(CGRect(x: 1700, y: 1100, width: 352, height: 176), inside: area) ==
+                   CGRect(x: 1448, y: 954, width: 352, height: 176) &&
+               WidgetBoard.keep(CGRect(x: 40, y: 60, width: 352, height: 176), inside: area).origin == CGPoint(x: 40, y: 60),
+               "A widget that grows at the edge of the screen stays on it, and any other keeps its place")
+
     var suggestions = WidgetBoard()
     suggestions.add()
     let dials = suggestions.add()

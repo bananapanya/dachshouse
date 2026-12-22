@@ -57,6 +57,20 @@ struct WidgetBoard: Codable, Equatable {
         items.contains { visible.contains($0.id) && $0.options.enabled && $0.options.needsNetwork }
     }
 
+    /// A frame stored by AppKit ("x y width height" and the screen), unless its middle is on no connected screen.
+    static func savedFrame(_ text: String?, screens: [CGRect]) -> CGRect? {
+        let values = (text ?? "").split(separator: " ").prefix(4).compactMap { Double($0) }
+        guard values.count == 4, values[2] > 0, values[3] > 0 else { return nil }
+        let frame = CGRect(x: values[0], y: values[1], width: values[2], height: values[3])
+        return screens.contains { $0.contains(CGPoint(x: frame.midX, y: frame.midY)) } ? frame : nil
+    }
+
+    // AppKit's own constrainFrameRect leaves borderless windows where they are.
+    static func keep(_ rect: CGRect, inside area: CGRect) -> CGRect {
+        CGRect(x: max(area.minX, min(rect.minX, area.maxX - rect.width)),
+               y: max(area.minY, min(rect.minY, area.maxY - rect.height)), width: rect.width, height: rect.height)
+    }
+
     // Try open corners in reading order before cascading on a full desktop.
     static func place(size: CGSize, in frame: CGRect, occupied: [CGRect]) -> CGRect {
         let margin: CGFloat = 16, gap: CGFloat = 12

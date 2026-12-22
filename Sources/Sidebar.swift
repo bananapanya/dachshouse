@@ -50,8 +50,8 @@ struct Sidebar: View {
                     model.tidyTab = .sort
                     model.switchPage(.tidy)
                 } label: {
-                    Label("자동 분류 켜짐", systemImage: "folder.badge.gearshape").font(.caption)
-                }.help("폴더 자동 분류 설정").padding(.vertical, 4)
+                    Label(model.autoSortIssue == nil ? "자동 분류 켜짐" : "자동 분류 멈춤", systemImage: "folder.badge.gearshape").font(.caption)
+                }.help(model.autoSortIssue ?? "폴더 자동 분류 설정").padding(.vertical, 4)
             }
             Divider()
             HStack {

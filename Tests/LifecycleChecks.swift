@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 @MainActor func checkLifecycle() throws {
     let domain = "DachsHouse.LifecycleChecks"
@@ -45,4 +45,34 @@ import Foundation
     delegate.routeNotification("battery-high")
     delegate.routeNotification("battery-low")
     try expect(opened == [.memory, .battery, .battery], "Queue a cold launch once and route only known alerts")
+    delegate.model = house
+    house.diagnosisTab = .reports
+    delegate.routeNotification("growth")
+    try expect(opened.last == .diagnosis && house.diagnosisTab == .tracking, "A growth alert opens the list of tracked apps")
+
+    // Quitting halfway through a move would lose the record that undoes it
+    let app = NSApplication.shared
+    try expect(delegate.applicationShouldTerminate(app) == .terminateNow, "Nothing is moving, so quitting is immediate")
+    let busy = HouseModel(preferences: preferences)
+    delegate.model = busy
+    busy.moving = true
+    busy.emptying = true
+    try expect(delegate.applicationShouldTerminate(app) == .terminateNow, "Finder goes on emptying the Trash without this app")
+    busy.emptying = false
+    try expect(delegate.applicationShouldTerminate(app) == .terminateCancel, "Quitting waits for files that are being moved")
+
+    // Sorting that is switched on but cannot move anything says so
+    let sorting = HouseModel(preferences: preferences)
+    sorting.tidySettings = TidySettings()
+    try expect(sorting.autoSortIssue == nil, "Sorting that is off has no problem to report")
+    sorting.tidySettings.autoSort = 6
+    try expect(sorting.autoSortIssue != nil, "No folder to sort")
+    sorting.tidySettings.sortTargets = ["/tmp"]
+    try expect(sorting.autoSortIssue == nil, "A folder and the standard rules are enough")
+    for i in sorting.tidySettings.rules.indices { sorting.tidySettings.rules[i].on = false }
+    try expect(sorting.autoSortIssue != nil, "No rule left on")
+    sorting.tidySettings.others = true
+    try expect(sorting.autoSortIssue == nil, "Files without a rule are still moved")
+    sorting.tidyLog = TidyLog.read(from: URL(fileURLWithPath: "/"))
+    try expect(sorting.tidyLog.readError != nil && sorting.autoSortIssue != nil, "Without a readable undo record nothing is sorted")
 }

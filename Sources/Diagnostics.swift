@@ -105,7 +105,7 @@ struct DiagnosticRun {
         }
         let elapsed = sample.date.timeIntervalSince(start.date)
         guard (0...40).contains(elapsed) else {
-            return .init(date: sample.date, title: "진단 중단", detail: "측정이 끊겼어요. 다시 시작해 주세요.", apps: [])
+            return .init(date: sample.date, title: "진단 중단", detail: "측정이 끊겼습니다. 다시 시작하세요.", apps: [])
         }
         // The first reading may have come from a refresh that did not list processes.
         if initial.isEmpty, let groups { for group in groups { initial[group.id] = group.bytes } }
@@ -136,7 +136,7 @@ struct Diagnostics {
     private(set) var run: DiagnosticRun?
     private var lastPressure = MemoryPressure.unknown
     private var lastCapture: Date?
-    private var lastSwap: MemoryPoint?
+    private var swaps = [(date: Date, bytes: Int64)]()
     private var lastGrowthAlert = [MemoryProcess.ID: Date]()
     private var appLoads = [MemoryProcess.ID: LoadStreak]()
 
@@ -164,7 +164,7 @@ struct Diagnostics {
         for id in tracked { traces[id]?.interrupt() }
         pauseApps()
         load = LoadStreak()
-        lastSwap = nil
+        swaps.removeAll()
         run = nil
     }
 
@@ -200,15 +200,15 @@ struct Diagnostics {
             add(.init(date: date, title: "전체 CPU 부하 지속", detail: "1분 이상 연속 측정에서 사용률 85% 이상",
                       apps: top.map { DiagnosticApp($0, change: nil, cpu: cpu[$0.id]) }))
         }
-        // Compare with the start of the ten minutes, not the last sample: frequent samples would hide a steady rise.
+        // Compare with the lowest of the last ten minutes. The last reading alone would hide a steady rise between frequent samples.
         if let to = sample.swap {
-            if let old = lastSwap, let from = old.swap, to >= from, (0...600).contains(date.timeIntervalSince(old.date)) {
-                if to - from >= 512 << 20 {
-                    add(.init(date: date, title: "스왑 빠르게 증가",
-                              detail: dayTime(old.date) + " 이후 " + memoryChangeText(to - from), apps: []))
-                    lastSwap = sample
-                }
-            } else { lastSwap = sample }
+            swaps.removeAll { !(0...600).contains(date.timeIntervalSince($0.date)) }
+            if let low = swaps.reversed().min(by: { $0.bytes < $1.bytes }), to - low.bytes >= 512 << 20 {
+                add(.init(date: date, title: "스왑 빠르게 증가",
+                          detail: dayTime(low.date) + " 이후 " + memoryChangeText(to - low.bytes), apps: []))
+                swaps.removeAll()
+            }
+            swaps.append((date, to))
         }
         if let report = run?.record(sample, groups: groups, cpu: cpu) { add(report); run = nil }
         guard groups != nil else { return [] }
@@ -239,7 +239,7 @@ struct Diagnostics {
             lastGrowthAlert[group.id] = date
             if tracked.contains(group.id) { names.append(group.app.name) }
             add(.init(date: date, title: group.app.name + " 메모리 증가 지속",
-                      detail: "15분 이상 세 구간에서 연속 증가 · 누수 여부는 추가 확인이 필요해요.",
+                      detail: "15분 이상 세 구간에서 연속 증가 · 누수 여부는 추가 확인 필요",
                       apps: [DiagnosticApp(group, change: trace.recentChange, cpu: cpu[group.id])]))
         }
         return names

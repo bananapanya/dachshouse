@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Darwin
 
 // A running row pins one launch. An installed row represents one on-disk copy.
@@ -8,7 +8,9 @@ struct AppFocus: Identifiable {
     let bundle: String
     let url: URL
     let instance: MemoryProcess.ID?
-    var path: String { url.standardizedFileURL.path }
+    /// Safari in /Applications is a link. A running app reports the place the link leads to.
+    var path: String { Self.path(url) }
+    static func path(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
 
     init(_ group: MemoryGroup) {
         name = group.app.name
@@ -32,15 +34,36 @@ struct AppFocus: Identifiable {
     }
 
     func matches(_ group: MemoryGroup) -> Bool {
-        group.app.bundle == bundle && group.app.url.standardizedFileURL.path == path &&
-            (instance == nil || instance == group.id)
+        group.app.bundle == bundle && (instance == nil || instance == group.id) && Self.path(group.app.url) == path
     }
 
     func otherPaths(apps: [MacApp], running: [MemoryGroup]) -> Set<String> {
         let key = bundle.lowercased()
-        let installed = apps.filter { $0.bundleKey == key }.map { $0.url.standardizedFileURL.path }
-        let live = running.filter { $0.app.bundle.lowercased() == key }.map { $0.app.url.standardizedFileURL.path }
+        let installed = apps.filter { $0.bundleKey == key }.map { Self.path($0.url) }
+        let live = running.filter { $0.app.bundle.lowercased() == key }.map { Self.path($0.app.url) }
         return Set(installed + live).subtracting([path])
+    }
+}
+
+extension AppFocus {
+    struct Launch {
+        let bundle, path: String
+        let inDock: Bool // Without a Dock icon it has no row in the memory list.
+    }
+    @MainActor static func launches() -> [Launch] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundle = app.bundleIdentifier, let url = app.bundleURL else { return nil }
+            return Launch(bundle: bundle, path: path(url), inDock: app.activationPolicy == .regular)
+        }
+    }
+    /// Why an app that counts as running cannot be quit from its own page.
+    func refusal(_ launches: [Launch], protected: Bool) -> String {
+        let copies = launches.filter { $0.bundle.lowercased() == bundle.lowercased() }
+        guard let here = copies.first(where: { $0.path == path }) else {
+            return copies.first.map { "다른 위치에 있는 같은 앱이 실행 중입니다. 그 앱을 종료하세요.\n" + shortPath(URL(fileURLWithPath: $0.path)) } ?? "이미 종료된 앱입니다."
+        }
+        if !here.inDock { return "Dock에 나타나지 않는 앱은 여기서 종료할 수 없습니다. 메뉴 막대에 있는 그 앱의 메뉴에서 종료하세요." }
+        return protected ? "종료 보호 중인 앱입니다. 메모리의 앱 관리에서 보호를 해제하세요." : "앱 상태를 확인하지 못했습니다. 잠시 후 다시 시도하세요."
     }
 }
 
@@ -59,14 +82,14 @@ struct AppDiskUsage {
 
     var cacheText: String {
         guard !caches.isEmpty else { return incomplete ? "확인 불가" : "발견 안 됨" }
-        return diskText(caches.reduce(0) { $0 + $1.size.bytes }) + (incomplete ? "+" : "")
+        return Usage.text(caches.reduce(0) { $0 + $1.size.bytes }, partial: incomplete)
     }
 }
 
 extension Layout {
     // This is a read-only measurement, independent of removal eligibility and inventory scans.
     func measureApp(_ focus: AppFocus, otherPaths: Set<String>, source: InstallSource? = nil) -> AppDiskUsage? {
-        let url = focus.url.standardizedFileURL
+        let url = URL(fileURLWithPath: focus.path)
         let info = url.appendingPathComponent("Contents/Info.plist")
         guard safeComponent(focus.bundle), url.pathExtension.lowercased() == "app",
               physical(url), let stamp = Stamp(url.path), stamp.directory,
@@ -78,7 +101,7 @@ extension Layout {
         let body = Usage(url)
         guard !Task.isCancelled else { return nil }
         let shared = !otherPaths.isEmpty || registeredCopies(focus.bundle).contains {
-            $0.standardizedFileURL.path != focus.path && fm.fileExists(atPath: $0.path)
+            AppFocus.path($0) != focus.path && fm.fileExists(atPath: $0.path)
         }
         let library = home.appendingPathComponent("Library")
         let bundle = focus.bundle

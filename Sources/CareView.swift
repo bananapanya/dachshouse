@@ -175,7 +175,7 @@ private struct WarningPanel: View {
             }
             if let point = model.disk, point.valid {
                 Text(diskText(point.free) + " 남음  ·  " + dayTime(point.date)).font(.headline)
-                Meter(fraction: Double(point.free) / Double(point.total), color: Ink.accent)
+                Meter(fraction: Double(point.free) / Double(point.total), color: Ink.disk)
                 if Double(point.free) / Double(point.total) <= Double(target) / 100 {
                     Text("여유 공간 \(target)% 이하").foregroundStyle(Ink.clay)
                 } else if let forecast = SpaceForecast(history: model.history.points, latest: point, threshold: target, now: Date()) {
@@ -211,7 +211,7 @@ private struct DrivePanel: View {
                     Text(drive.writable.map { $0 ? "읽기·쓰기" : "읽기 전용" } ?? "쓰기 미확인")
                 }
                 HStack {
-                    Text("S.M.A.R.T. " + (drive.smart ?? "확인 불가"))
+                    Text("S.M.A.R.T. " + drive.smartText).foregroundStyle(drive.failing ? Ink.clay : .primary)
                     Spacer()
                     if let p = drive.capacity, p.valid {
                         Text(diskText(p.free) + " 여유 / " + diskText(p.total))

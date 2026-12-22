@@ -4,6 +4,14 @@ import Darwin
 
 struct TransferCounters: Equatable {
     let down, up: UInt64
+    /// Bits per second the link is rated for. 0 when nothing is connected.
+    var speed: UInt64 = 0
+
+    /// Time in which no link can pass 2 GB. With longer intervals the 32-bit counters could have started over unnoticed.
+    static func longestInterval(_ links: [String: Self]) -> TimeInterval {
+        let fastest = links.values.map(\.speed).max() ?? 0
+        return fastest > 0 ? max(1, (0.85 * Double(1 << 31) * 8 / Double(fastest)).rounded(.down)) : .infinity
+    }
 
     static func change(_ links: [String: Self], from previous: [String: Self]) -> (down: Double, up: Double)? {
         guard links.count == previous.count else { return nil }
@@ -50,7 +58,7 @@ struct TransferCounters: Equatable {
                 guard if_indextoname(UInt32(info.ifm_index), &name) != nil else { continue }
                 let key = String(cString: name)
                 guard includes(key) else { continue }
-                counters[key] = .init(down: info.ifm_data.ifi_ibytes, up: info.ifm_data.ifi_obytes)
+                counters[key] = .init(down: info.ifm_data.ifi_ibytes, up: info.ifm_data.ifi_obytes, speed: info.ifm_data.ifi_baudrate)
             }
             return counters
         }
@@ -142,6 +150,7 @@ struct TransferHistory {
     private var observers = Set<AnyCancellable>()
     private var sleeping = false
     private var generation = 0
+    private var longestInterval = TimeInterval.infinity
 
     init(preferences: UserDefaults = .standard) {
         self.preferences = preferences
@@ -170,8 +179,8 @@ struct TransferHistory {
 
     var cadence: TimeInterval? {
         guard !sleeping else { return nil }
-        if !visible.isDisjoint(with: [.page, .popup, .dashboard, .quality]) { return 2 }
-        return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview, .status]) ? 5 : nil
+        if !visible.isDisjoint(with: [.page, .popup, .dashboard, .quality]) { return min(2, longestInterval) }
+        return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview, .status]) ? min(5, longestInterval) : nil
     }
 
     func display(_ surface: Surface, visible show: Bool) {
@@ -237,8 +246,11 @@ struct TransferHistory {
             }.value
             guard token == generation else { return }
             let names = counters?.keys.sorted() ?? []
-            if interfaces != names { interfaces = names }
+            if interfaces != names { interfaces = names; longestInterval = .infinity }
             history.observe(counters, time: time, date: date)
+            // Only ever shorter. A wireless link changes its speed all the time and must not restart the timer with every reading.
+            longestInterval = min(longestInterval, TransferCounters.longestInterval(counters ?? [:]))
+            schedule()
         }
     }
 }

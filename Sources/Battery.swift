@@ -109,7 +109,13 @@ struct BatteryReading {
         return nil
     }
     private static func properties() -> [String: Any] {
-        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
+        var found = registry("AppleSmartBattery")
+        // macOS 27 keeps the temperature with the battery pack.
+        if found["Temperature"] == nil { found["Temperature"] = (registry("AppleSmartBatteryPack")["BatteryData"] as? [String: Any])?["Temperature"] }
+        return found
+    }
+    private static func registry(_ name: String) -> [String: Any] {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(name))
         guard service != 0 else { return [:] }
         defer { IOObjectRelease(service) }
         var properties: Unmanaged<CFMutableDictionary>?

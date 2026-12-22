@@ -30,6 +30,7 @@ paths:
 | `MenuItemCard(metric:)` | 상태 화면의 메뉴 막대 설정. 화면마다 따로 만들지 않는다 |
 | `Ink.cpu` · `.memory` · `.disk` · `.battery` · `.download` · `.upload` | 측정값별 색. 카드·요약·팝업·그래프가 같은 색을 쓴다 |
 | `ActionStyle(primary:)` | 버튼. 주 동작만 `primary` |
+| `RevealButton(url:)` | 목록의 Finder에서 보기 버튼 |
 | `PageTitle` | 화면 제목과 한 줄 설명 |
 | `EmptyBlock(pose:)` | 빈 화면 |
 | `SniffingProgress` | 검사 중 |
@@ -41,10 +42,12 @@ paths:
 - 테마 선택은 `preferredColorScheme`과 `NSApp.appearance`에 같이 적용된다. 하나만 바꾸면 메뉴나 선택 창이 다른 테마로 뜬다.
 - 움직이는 그림은 `accessibilityReduceMotion`을 따른다.
 - 최소 창 크기는 940×590.
+- 그림만 있는 버튼에는 이름(`accessibilityLabel`)을 붙인다. 메뉴 막대 항목의 이름은 그림에 직접 넣는다(`MenuArt.named`). SwiftUI의 `accessibilityLabel`은 메뉴 막대 항목까지 전달되지 않는다.
 
 ## 문구
 
 - 할 일과 결과를 쉬운 말로 쓴다. 되돌릴 수 없는 일은 그렇다고 적는다.
+- 문장은 `~합니다`, 안내는 `~하세요`로 쓴다. 오류 메시지도 같다. 제목과 상태는 `검색 결과 없음`처럼 명사로 끝낸다.
 - 못 읽은 값을 0으로 보여 주지 않는다. 일부만 읽었으면 용량 뒤에 `+`를 붙인다(`Usage.text`).
 - 날짜는 `dayTime`, 용량은 `diskText`, 경로는 `shortPath`로 표시한다.
 
@@ -55,6 +58,8 @@ paths:
 - 분류 규칙은 메뉴에서 고른 조건과 평범한 단어·숫자로만 만든다. 사용자에게 정규식이나 패턴 문법을 요구하지 않는다.
 - 단어 목록은 `WordsField`(칩)로 받는다. 하나씩 치지 않아도 되게 분류할 폴더의 파일 이름·사이트·태그에서 자주 나온 단어를 고르거나(`WordSuggestions`), 목록을 통째로 붙여 넣을 수 있다. 치던 단어도 바로 규칙에 들어가서 저장할 때 사라지지 않는다.
 - 되돌릴 수 없는 버튼에 `.defaultAction`을 주지 않는다. 비우기 창에서 Return은 취소다.
+- 저장하지 않은 입력이 있는 시트는 `Content`에 둔다(`editingRules`). 화면에 붙이면 단축키로 화면을 바꿀 때 입력과 함께 닫힌다.
+- 시트 안에서 거절할 때는 `NSAlert`를 쓴다. `Notice`는 그 시트가 닫힐 때까지 보이지 않는다.
 
 ## 화면을 추가할 때
 

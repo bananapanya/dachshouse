@@ -60,7 +60,7 @@ struct MacReport: Identifiable {
     /// `resolve` finds an installed app by bundle ID.
     static func parse(_ file: URL, _ data: Data, resolve: (String) -> URL?) -> Parsed {
         switch file.pathExtension {
-        case "ips": return incident(file, data, resolve)
+        case "ips", "panic": return incident(file, data, resolve)
         case "shutdownStall":
             // The body is a binary sample. Only the file name carries the time.
             let name = file.lastPathComponent
@@ -137,12 +137,15 @@ struct MacReport: Identifiable {
                              coalition: String?, _ resolve: (String) -> URL?) -> Self {
         let owner = Owner(path: path, process: process)
         var report = Self(file: file, kind: kind, date: date, section: owner.section, name: owner.name, component: owner.component)
-        if let path = owner.appPath {
+        if let appPath = owner.appPath {
             // Reports hide user folders ("/Users/USER/*"), so fall back to the bundle ID and require the same app name.
-            let direct = URL(fileURLWithPath: path)
+            let direct = URL(fileURLWithPath: appPath)
             let match = [bundle, coalition].compactMap { $0 }.lazy.compactMap(resolve).first { $0.lastPathComponent == direct.lastPathComponent }
-            report.app = fm.fileExists(atPath: path) ? direct : match
-            report.bundle = report.app.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? ""
+            report.app = fm.fileExists(atPath: appPath) ? direct : match
+            let found = report.app.flatMap(Bundle.init(url:))
+            report.bundle = found?.bundleIdentifier ?? ""
+            // Some apps keep helpers next to their main program.
+            if let main = found?.executableURL?.lastPathComponent, main != (path as NSString).lastPathComponent { report.component = process }
         }
         // Work an app started is counted under that app by macOS, such as a compiler run from an editor.
         if let coalition, coalition != report.bundle, coalition != bundle, let app = resolve(coalition), app != report.app {
@@ -198,6 +201,13 @@ struct ReportList {
     var deniedFolders = 0
     var unreadable = 0
 
+    /// What an empty list of a shorter period may say. Older reports can exist, and some may not be readable.
+    static func note(_ list: Self?) -> String {
+        guard let list else { return "macOS 보고서 확인 중…" }
+        let older = list.reports.isEmpty ? "최근 \(days)일 동안 읽은 오류 보고서가 없습니다." : "이전 오류는 Mac 진단의 오류 기록에서 확인하세요."
+        return older + (list.deniedFolders > 0 || list.unreadable > 0 ? " 읽지 못한 보고서가 있습니다." : "")
+    }
+
     static let folders = [userHome.appendingPathComponent("Library/Logs/DiagnosticReports"),
                           URL(fileURLWithPath: "/Library/Logs/DiagnosticReports")]
 
@@ -213,7 +223,7 @@ struct ReportList {
             let retired = folder.appendingPathComponent("Retired")
             files += ((try? fm.contentsOfDirectory(atPath: retired.path)) ?? []).map(retired.appendingPathComponent)
         }
-        let types: Set = ["ips", "diag", "hang", "spin", "shutdownStall"]
+        let types: Set = ["ips", "panic", "diag", "hang", "spin", "shutdownStall"]
         let oldest = now.addingTimeInterval(-Double(days) * 86400)
         var seen = Set<String>()
         let recent = files.filter { file in

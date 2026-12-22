@@ -216,8 +216,12 @@ struct WidgetEditor: View {
         case .vitals: return "위쪽을 이중 클릭하면 Mac 진단, 아래쪽은 활동 기록이 열립니다."
         case .week: return "최근 7일간 일별 최고 메모리 압력과 발열 단계"
         case .history: return "그래프에 포인터를 올리면 측정 시각과 값이 표시됩니다."
-        case .track: return style.usesDachsMotion && style.movement == .day
-            ? "시간에 따라 자세가 바뀝니다." : "CPU 사용률에 따라 달리기 속도가 바뀝니다."
+        case .track:
+            switch style.usesDachsMotion ? style.movement ?? .run : .run {
+            case .run: return "CPU 사용률에 따라 달리기 속도가 바뀝니다."
+            case .day: return "시간에 따라 자세가 바뀝니다."
+            case .rest, .stretch, .listen: return "CPU 사용률과 관계없이 같은 동작을 반복합니다."
+            }
         case .clock: return "24시간 시계와 선택한 지표"
         case .gauges where style.content == .summary: return "바깥쪽부터 CPU, 메모리, 배터리 순서입니다. 배터리가 없으면 여유 공간을 표시합니다."
         case .gauges where style.content == .network: return "바깥쪽은 다운로드, 안쪽은 업로드 · 최근 2분 최고 속도 기준"

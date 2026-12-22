@@ -41,6 +41,8 @@ import SwiftUI
             await verify(false, "close")
             print("PASS — window visibility, minimize, restore, hide, reopen and close.")
             await checkPanels()
+            await checkDesktop()
+            await checkQuitting()
             checkWidgetSizes()
             exit(0)
         }
@@ -131,5 +133,118 @@ import SwiftUI
         model.widgetBoard.remove(first)
         await check("removing the last visible widget", count: 0, live: false, transfers: false)
         print("PASS — multiple widget panels, live and weekly layouts, network sampling and return to idle.")
+    }
+
+    private static func wait(_ what: String, until done: () -> Bool) async {
+        for _ in 0..<60 {
+            if done() { return }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        print("FAIL — \(what)")
+        exit(1)
+    }
+
+    @MainActor private final class QuitProbe: NSObject, NSApplicationDelegate {
+        let house = HouseDelegate()
+        var replies = [NSApplication.TerminateReply]()
+        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+            replies.append(house.applicationShouldTerminate(sender))
+            return .terminateCancel // The checks go on.
+        }
+    }
+    /// AppKit drops a quit request while a sheet is open, and a notice is open when a move has ended.
+    private static func checkQuitting() async {
+        let name = "DachsHouse.QuitChecks"
+        let prefs = UserDefaults(suiteName: name)!
+        prefs.removePersistentDomain(forName: name)
+        defer { prefs.removePersistentDomain(forName: name) }
+        let model = HouseModel(preferences: prefs)
+        model.page = .trash
+        model.scanTrash = { _ in .ready([]) }
+        let probe = QuitProbe()
+        probe.house.model = model
+        NSApp.delegate = probe
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 940, height: 590), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0.05
+        window.contentView = NSHostingView(rootView: Content(model: model).environmentObject(MemoryMonitor(preferences: prefs))
+            .environmentObject(BatteryMonitor(preferences: prefs)).environmentObject(NetworkMonitor(preferences: prefs)))
+        window.orderFrontRegardless()
+
+        model.moving = true
+        NSApp.terminate(nil)
+        await wait("quitting waits for a move") { probe.replies == [.terminateCancel] }
+        await wait("a slow move is explained") { window.attachedSheet != nil }
+        model.moving = false
+        model.notice = Notice(title: "휴지통으로 3개 이동", detail: "")
+        await wait("the app quits after the move, though a notice is open") { probe.replies == [.terminateCancel, .terminateNow] }
+        model.notice = nil
+        await wait("close the notice") { window.attachedSheet == nil }
+        model.editingRules = true
+        await wait("open the rule editor") { window.attachedSheet != nil }
+        NSApp.terminate(nil)
+        await wait("unsaved rules keep the app open") { probe.replies.count == 2 && window.attachedSheet != nil }
+        window.close()
+        print("PASS — quitting after a move, with a notice and with unsaved rules open.")
+    }
+
+    /// Where a widget stays, what the pointer reaches under its drag view, hiding the app, and gathered menu values.
+    private static func checkDesktop() async {
+        let name = "DachsHouse.DesktopChecks"
+        let prefs = UserDefaults(suiteName: name)!
+        prefs.removePersistentDomain(forName: name)
+        defer { prefs.removePersistentDomain(forName: name) }
+        let model = HouseModel(preferences: prefs)
+        let memory = MemoryMonitor(preferences: prefs), battery = BatteryMonitor(preferences: prefs)
+        let network = NetworkMonitor(preferences: prefs)
+        let controller = WidgetController()
+        controller.connect(model, memory, battery, network) { _ in }
+        defer { withExtendedLifetime(controller) {} }
+
+        func panel() -> NSPanel? {
+            NSApp.windows.compactMap { $0 as? NSPanel }.first { $0.title == "닥스 위젯" && $0.isVisible }
+        }
+
+        for (number, screen) in NSScreen.screens.enumerated() {
+            model.widget = WidgetOptions(enabled: true, floating: true, compact: true, layout: .week)
+            await wait("open a small widget") { panel()?.frame.width == model.widget.width }
+            let area = screen.visibleFrame
+            panel()?.setFrameOrigin(NSPoint(x: area.minX, y: area.minY + 40))
+            guard let place = panel()?.frame else { continue }
+            model.widget.enabled = false
+            await wait("close the widget") { panel() == nil }
+            model.widget.enabled = true
+            await wait("a widget returns to its place on screen \(number + 1), expected \(place)") { panel()?.frame == place }
+            model.widget.compact = false
+            await wait("a widget grows inside screen \(number + 1)") {
+                panel().map { $0.frame.width == model.widget.width && area.contains($0.frame) } == true
+            }
+        }
+        await wait("the pointer reaches the charts under the drag view") {
+            panel()?.contentView.map { $0.hitTest(NSPoint(x: 150, y: $0.bounds.height - 75)) === $0 } == true
+        }
+        model.widget.design = .history
+        await wait("measure for a visible widget") { memory.cadence == 5 }
+        NSApp.hide(nil)
+        try? await Task.sleep(for: .milliseconds(500))
+        await wait("a desktop widget stays when the app is hidden") { NSApp.isHidden && panel() != nil && memory.cadence == 5 }
+        NSApp.unhideWithoutActivation()
+        model.widget.enabled = false
+        await wait("return to idle") { memory.cadence == 300 && !model.statusDiskVisible }
+
+        model.dashboardInserted = true
+        model.menuOptions.parts = [.network]
+        await wait("gathered network value") { network.cadence == 5 && memory.cadence == 300 && !model.statusDiskVisible }
+        model.menuOptions.parts = [.disk]
+        await wait("gathered disk value") { network.cadence == nil && memory.cadence == 300 && model.statusDiskVisible }
+        model.menuOptions.parts = [.cpu]
+        await wait("gathered CPU value") { memory.cadence == 15 && !model.statusDiskVisible }
+        model.menuOptions.parts = []
+        model.menuOptions[.dashboard] = .mood
+        await wait("mood icon") { memory.cadence == 15 && model.statusDiskVisible }
+        model.dashboardInserted = false
+        await wait("no integrated item") { memory.cadence == 300 && !model.statusDiskVisible }
+        print("PASS — widget places on \(NSScreen.screens.count) screen(s), pointer, hiding the app and gathered values.")
     }
 }

@@ -13,7 +13,7 @@ struct SpaceComparisonView: View {
             return ($0.change ?? .min) > ($1.change ?? .min)
         }
         let locations = model.layout.watchLocations
-        let available = locations.filter { location in !rows.contains { $0.id == location.id } }
+        let available = locations.filter { location in !rows.contains { $0.id == location.id } && fm.fileExists(atPath: location.id) }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 SectionTitle(title: "폴더별 용량", count: rows.count)
@@ -73,14 +73,14 @@ struct SpaceComparisonView: View {
                 Button("측정") { model.measure(row.folder.url) }.controlSize(.small)
             }
             if let last = row.folder.last {
-                Text(diskText(last.bytes) + (last.partial ? "+" : "")).font(.headline.monospacedDigit()).frame(minWidth: 84, alignment: .trailing)
+                Text(Usage.text(last.bytes, partial: last.partial)).font(.headline.monospacedDigit()).frame(minWidth: 84, alignment: .trailing)
             }
             Menu {
                 Button("지금 측정") { model.measure(row.folder.url) }
                 Button("Finder에서 열기") { showFolder(row.folder.url) }
                 if let page = location?.page { Button(page.rawValue + " 화면으로 이동") { model.switchPage(page) } }
                 Divider()
-                Button("측정 목록에서 제거") { model.stopWatching(row.id) }
+                Button("목록과 측정 기록에서 제거") { model.stopWatching(row.id) }
             } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel((location?.name ?? row.folder.url.lastPathComponent) + " 메뉴")
             Button { model.openFolder = row.folder.url } label: { Image(systemName: "chevron.right").frame(width: 19) }

@@ -10,7 +10,7 @@ for file in Tests/*.swift; do
     if [[ "$file" != Tests/WindowChecks.swift ]]; then checks+=("$file"); fi
 done
 compile_checks() {
-    swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -whole-module-optimization -Onone \
+    swiftc -swift-version 5 -target "$(uname -m)-apple-macos14.0" -whole-module-optimization -Onone -num-threads "$(sysctl -n hw.ncpu)" \
         -D HOUSE_TESTS -import-objc-header Sources/Bridge.h \
         Sources/*.swift "$@" build/Measure.test.o build/ChargeLimit.test.o
 }

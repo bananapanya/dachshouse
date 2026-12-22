@@ -20,6 +20,7 @@ files="$out/files"
 downloads="https://github.com/bananapanya/dachshouse/releases/download/v$version/"
 mkdir -p build
 
+[ -z "$(git status --porcelain -- Sources Resources Installer build.sh)" ] || fail "커밋하지 않은 변경이 있습니다. 배포본이 태그의 소스와 달라집니다."
 identities="$(security find-identity -v -p codesigning)"
 [[ "$identities" == *"Developer ID Application: "* ]] || fail "키체인에 Developer ID Application 인증서가 없습니다."
 identity="$(sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' <<< "$identities" | sed -n 1p)"
@@ -84,4 +85,5 @@ xcrun stapler staple -q "$dmg"
 spctl --assess --type open --context context:primary-signature "$dmg"
 echo "완료: $files"
 ls -lh "$files"
-echo "공개하려면: gh release create v$version \"$files\"/* --title \"DachsHouse $version\" && gh workflow run releases.yml --repo bananapanya/bananapanya.com"
+# Without a target GitHub tags the default branch. With one it refuses a commit that was never pushed.
+echo "공개하려면: gh release create v$version \"$files\"/* --target $(git rev-parse HEAD) --title \"DachsHouse $version\" && gh workflow run releases.yml --repo bananapanya/bananapanya.com"

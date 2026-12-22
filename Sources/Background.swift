@@ -38,22 +38,19 @@ struct LoginEntry: Identifiable {
         let parents = Set(records.compactMap { $0["Parent Identifier"] })
         var entries = [String: Self]()
         for row in records {
-            guard let type = row["Type"]?.components(separatedBy: " (").first?.lowercased(),
-                  let key = row["Identifier"], !key.isEmpty else { continue }
+            guard let type = kind(row), let key = row["Identifier"], !key.isEmpty else { continue }
             let category: String
-            switch type {
-            case "login item": category = "로그인 항목"
-            case "agent", "legacy agent": category = "백그라운드 에이전트"
-            case "app" where !parents.contains(key): category = "등록 앱"
-            default: continue
-            }
+            if type.hasSuffix("login item") { category = "로그인 항목" }
+            else if type.hasSuffix("agent") { category = "백그라운드 에이전트" }
+            else if type.hasSuffix("app"), !parents.contains(key) { category = "등록 앱" }
+            else { continue }
             let flags = Set((row["Disposition"] ?? "").lowercased().split { !$0.isLetter }.map(String.init))
             let state: State = flags.contains("disallowed") ? .blocked : flags.contains("disabled") ? .disabled :
                 flags.isSuperset(of: ["enabled", "allowed"]) ? .enabled : .unknown
             let file = row["URL"].flatMap(URL.init(string:)).flatMap { $0.isFileURL ? $0.standardizedFileURL.path : nil }
             let program = row["Executable Path"].flatMap { $0.hasPrefix("/") ? $0 : nil }
             let owner = row["Parent Identifier"].flatMap { id in
-                records.first { $0["Identifier"] == id && $0["Type"]?.hasPrefix("app ") == true }?["Name"]
+                records.first { $0["Identifier"] == id && kind($0)?.hasSuffix("app") == true }?["Name"]
             }
             let id = type + "|" + key + "|" + (file ?? "")
             entries[id] = Self(id: id, name: row["Name"] ?? key, category: category, state: state,
@@ -61,6 +58,11 @@ struct LoginEntry: Identifiable {
         }
         // An unrecognised dump must not replace the baseline with an empty set.
         return entries.isEmpty ? nil : Array(entries.values)
+    }
+
+    /// macOS puts words such as "legacy", "managed" or "curated" in front, and combines them.
+    private static func kind(_ record: [String: String]) -> String? {
+        record["Type"]?.components(separatedBy: " (").first?.lowercased()
     }
 
     static func registered() -> [Self]? {
@@ -71,9 +73,9 @@ struct LoginEntry: Identifiable {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
-        // A stalled registry must not block display of the local LaunchAgents.
+        // The administrator password is typed while this runs.
         let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8, execute: timeout)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 120, execute: timeout)
         defer { timeout.cancel() }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
@@ -96,21 +98,22 @@ struct LoginEntry: Identifiable {
 struct LoginSnapshot {
     private(set) var rows = [LoginEntry]()
     private(set) var additions = Set<String>()
-    private(set) var partial = false
+    /// When the registered items were read. nil while only this account's own agents are known.
     private(set) var date: Date?
+    var partial: Bool { registered == nil }
+    private var registered: [LoginEntry]?
     private var baseline: Set<String>?
 
-    mutating func update(local: [LoginEntry], registered: [LoginEntry]?, at date: Date = Date()) {
+    /// Without `read`, only the agents were read again. The registered items keep their time and marks.
+    mutating func update(local: [LoginEntry], read: [LoginEntry]? = nil, at date: Date = Date()) {
+        if let read { registered = read; self.date = date }
         let entries = registered ?? []
         let paths = Set(entries.compactMap(\.path))
         let merged = entries + local.filter { !paths.contains($0.path ?? "") }
         rows = merged.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        partial = registered == nil
-        self.date = date
-        additions.removeAll()
-        guard !partial else { return }
+        guard read != nil else { return }
         let ids = Set(merged.map(\.id))
-        if let baseline { additions = ids.subtracting(baseline) }
+        additions = baseline.map(ids.subtracting) ?? []
         baseline = ids
     }
 }

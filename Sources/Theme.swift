@@ -230,9 +230,18 @@ struct EmptyBlock: View {
     }
 }
 func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+struct RevealButton: View {
+    let url: URL
+    var body: some View {
+        Button { reveal(url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain)
+            .help("Finder에서 보기").accessibilityLabel(url.lastPathComponent + " Finder에서 보기")
+    }
+}
 func showFolder(_ url: URL) {
     let directory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true ? url : url.deletingLastPathComponent()
-    if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "local.dachsniff.Dachsniff") {
+    // Early releases of Dachsniff used the second ID.
+    let sniffers = ["com.bananapanya.dachsniff", "local.dachsniff.Dachsniff"]
+    if let app = sniffers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
         NSWorkspace.shared.open([directory], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     } else { NSWorkspace.shared.open(directory) }
 }

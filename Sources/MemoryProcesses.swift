@@ -13,6 +13,10 @@ struct MemoryProcess: Identifiable {
     let peak: Int64
     let resident: Int64
     var cpuTicks: UInt64 = 0
+    /// CPU time of finished children, added when this process collects their result.
+    var childTicks: UInt64 = 0
+    /// The next listed process above it. Differs from the parent when another account's process sits in between.
+    var above: pid_t?
 
     static func read(_ pid: pid_t) -> Self? {
         var info = proc_bsdinfo()
@@ -29,7 +33,38 @@ struct MemoryProcess: Identifiable {
                     name: name.isEmpty ? "PID \(pid)" : name,
                     bytes: Int64(clamping: usage.ri_phys_footprint), peak: Int64(clamping: usage.ri_lifetime_max_phys_footprint),
                     resident: Int64(clamping: usage.ri_resident_size),
-                    cpuTicks: usage.ri_user_time &+ usage.ri_system_time)
+                    cpuTicks: usage.ri_user_time &+ usage.ri_system_time,
+                    childTicks: usage.ri_child_user_time &+ usage.ri_child_system_time)
+    }
+
+    /// Works for processes of other accounts too.
+    static func parent(of pid: pid_t) -> pid_t? {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size ? pid_t(info.pbsi_ppid) : nil
+    }
+
+    static func path(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+    }
+
+    /// Finished, but the process that started it has not collected its result yet.
+    static func isUncollected(_ id: ID) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout.size(ofValue: info))
+        return proc_pidinfo(id.pid, PROC_PIDTBSDINFO, 1, &info, size) == size && info.pbi_status == UInt32(SZOMB)
+    }
+
+    /// Terminal starts shells through `login`, which belongs to root and is not listed. Without this link they belong to no app.
+    static func linked(_ rows: [Self], parent: (pid_t) -> pid_t? = parent(of:)) -> [Self] {
+        let listed = Set(rows.map(\.id.pid))
+        return rows.map { row in
+            var row = row, above = row.parent, visited = Set<pid_t>()
+            while above > 1, !listed.contains(above), visited.insert(above).inserted, let next = parent(above) { above = next }
+            if above != row.parent { row.above = above }
+            return row
+        }
     }
 
     static func list() -> [Self]? {
@@ -39,7 +74,7 @@ struct MemoryProcess: Identifiable {
         let returned = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
         guard returned > 0 else { return nil }
         let processes = Set(pids.prefix(Int(returned) / MemoryLayout<pid_t>.stride)).compactMap(read)
-        return processes.isEmpty ? nil : processes.sorted { $0.bytes == $1.bytes ? $0.id.pid < $1.id.pid : $0.bytes > $1.bytes }
+        return processes.isEmpty ? nil : linked(processes).sorted { $0.bytes == $1.bytes ? $0.id.pid < $1.id.pid : $0.bytes > $1.bytes }
     }
 }
 
@@ -50,7 +85,13 @@ struct AppCPU {
         let fraction: Double
         let startsSegment: Bool
     }
-    private var previous = [MemoryProcess.ID: (owner: MemoryProcess.ID, ticks: UInt64)]()
+    private struct Count {
+        let id, owner: MemoryProcess.ID
+        let above: pid_t
+        let own: UInt64
+        var children: UInt64
+    }
+    private var previous = [pid_t: Count]()
     private var instant: UInt64?
     private(set) var samples = [MemoryProcess.ID: [Point]]()
     private(set) var current = [MemoryProcess.ID: Double]()
@@ -66,24 +107,25 @@ struct AppCPU {
         current.removeAll()
     }
 
-    mutating func observe(_ groups: [MemoryGroup], at date: Date, instant now: UInt64 = mach_absolute_time()) {
+    /// `now` is taken just before the processes are read, so one that starts during the reading still counts as new next time.
+    mutating func observe(_ groups: [MemoryGroup], at date: Date, instant now: UInt64,
+                          uncollected: (MemoryProcess.ID) -> Bool = MemoryProcess.isUncollected) {
         let elapsed = instant.flatMap { now > $0 ? now - $0 : nil }
         if let elapsed, Double(elapsed) * Self.secondsPerTick < 0.25 { return }
         let valid = elapsed.map { Double($0) * Self.secondsPerTick <= 65 } ?? false
-        var next = [MemoryProcess.ID: (owner: MemoryProcess.ID, ticks: UInt64)]()
+        var next = [pid_t: Count]()
+        for group in groups {
+            for row in group.members {
+                next[row.id.pid] = Count(id: row.id, owner: group.id, above: row.above ?? row.parent, own: row.cpuTicks, children: row.childTicks)
+            }
+        }
+        let counted = settle(&next, uncollected: uncollected)
         var live = [MemoryProcess.ID: [Point]]()
         var measured = [MemoryProcess.ID: Double]()
         for group in groups {
-            var work = 0.0
-            var rootMatched = false
-            for row in group.members {
-                next[row.id] = (group.id, row.cpuTicks)
-                guard let old = previous[row.id], old.owner == group.id, old.ticks <= row.cpuTicks else { continue }
-                work += Double(row.cpuTicks - old.ticks)
-                if row.id == group.id { rootMatched = true }
-            }
             var history = (samples[group.id] ?? []).filter { (0...300).contains(date.timeIntervalSince($0.date)) }
-            if let elapsed, valid, rootMatched {
+            if let elapsed, let instant, valid, let root = previous[group.id.pid], root.id == group.id, root.owner == group.id {
+                let work = group.members.reduce(0.0) { $0 + ticks($1, in: group.id, since: instant, elapsed: elapsed, counted: counted) }
                 let fraction = work / Double(elapsed)
                 measured[group.id] = fraction
                 history.append(.init(date: date, fraction: fraction, startsSegment: current[group.id] == nil))
@@ -94,6 +136,35 @@ struct AppCPU {
         current = measured
         instant = now
         samples = live
+    }
+
+    /// When a process finishes, all of its time moves to the one that collects it. Returns how much of that was already counted.
+    private func settle(_ next: inout [pid_t: Count], uncollected: (MemoryProcess.ID) -> Bool) -> [pid_t: UInt64] {
+        let gone = previous.filter { next[$0.key]?.id != $0.value.id }
+        for row in gone.values where uncollected(row.id) { next[row.id.pid] = row }
+        var counted = [pid_t: UInt64]()
+        for row in gone.values where next[row.id.pid]?.id != row.id {
+            var last = row
+            while let up = gone[last.above], next[last.above]?.id != up.id, up.id.start < last.id.start { last = up }
+            let ticks = row.own + row.children
+            if let up = gone[last.above], next[last.above]?.id == up.id { next[last.above]?.children += ticks }
+            else { counted[last.above, default: 0] += ticks }
+        }
+        return counted
+    }
+
+    private func ticks(_ row: MemoryProcess, in owner: MemoryProcess.ID, since instant: UInt64, elapsed: UInt64,
+                       counted: [pid_t: UInt64]) -> Double {
+        guard let old = previous[row.id.pid], old.id == row.id else {
+            // One that was running before but not listed has time from before the last reading.
+            return row.id.start >= instant ? Double(row.cpuTicks) + Double(row.childTicks) : 0
+        }
+        guard old.owner == owner, row.cpuTicks >= old.own, row.childTicks >= old.children else { return 0 }
+        let own = Double(row.cpuTicks - old.own)
+        let collected = Double(row.childTicks - old.children) - Double(counted[row.id.pid] ?? 0)
+        // More than every core could do since then: a child under another account, such as `sudo`, reported all at once.
+        let possible = Double(elapsed) * Double(ProcessInfo.processInfo.activeProcessorCount)
+        return collected > 0 && collected <= possible ? own + collected : own
     }
 }
 
@@ -125,6 +196,11 @@ struct MemoryGroup: Identifiable {
     let members: [MemoryProcess]
     let bytes: Int64
     var id: MemoryProcess.ID { root.id }
+    /// What runs under the app, largest first. Browsers and editors run dozens of helpers that share a name.
+    var childNames: [String] {
+        var seen = Set<String>()
+        return members.filter { $0.id != id }.map(\.name).filter { seen.insert($0).inserted }
+    }
 
     static func group(_ processes: [MemoryProcess], apps: [MemoryApp]) -> [Self] {
         let byPID = Dictionary(processes.map { ($0.id.pid, $0) }, uniquingKeysWith: { _, new in new })
@@ -135,7 +211,7 @@ struct MemoryGroup: Identifiable {
             var visited = Set<pid_t>()
             // Stop at the nearest GUI app, even if it was launched by another app.
             while !roots.contains(item.id.pid), visited.insert(item.id.pid).inserted,
-                  let parent = byPID[item.parent], parent.id.start <= item.id.start {
+                  let parent = byPID[item.above ?? item.parent], parent.id.start <= item.id.start {
                 item = parent
             }
             if roots.contains(item.id.pid) { families[item.id.pid, default: []].append(process) }

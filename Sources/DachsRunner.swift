@@ -15,7 +15,8 @@ import Combine
     private var interval: TimeInterval?
     private var ticks: CPUTicks?
     private var nextSample: TimeInterval = 0
-    private var sleeping = false
+    private var asleep = false
+    private var switchedOut = false // Another account is using the screen.
     private var surfaces = Set<UUID>()
     private var observers = Set<AnyCancellable>()
 
@@ -30,10 +31,16 @@ import Combine
     private init() {
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
                      NSWorkspace.accessibilityDisplayOptionsDidChangeNotification] {
             center.publisher(for: name).receive(on: RunLoop.main).sink { [weak self] note in
-                if name == NSWorkspace.screensDidSleepNotification { self?.sleeping = true }
-                if name == NSWorkspace.screensDidWakeNotification { self?.sleeping = false }
+                switch name {
+                case NSWorkspace.screensDidSleepNotification: self?.asleep = true
+                case NSWorkspace.screensDidWakeNotification: self?.asleep = false
+                case NSWorkspace.sessionDidResignActiveNotification: self?.switchedOut = true
+                case NSWorkspace.sessionDidBecomeActiveNotification: self?.switchedOut = false
+                default: break
+                }
                 self?.update()
             }.store(in: &observers)
         }
@@ -53,7 +60,7 @@ import Combine
     }
 
     private func update() {
-        if surfaces.isEmpty || sleeping || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
+        if surfaces.isEmpty || asleep || switchedOut || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ||
             ProcessInfo.processInfo.isLowPowerModeEnabled {
             timer?.invalidate()
             timer = nil

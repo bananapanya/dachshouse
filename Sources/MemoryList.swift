@@ -88,7 +88,7 @@ struct MemoryList: View {
                 LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                     Section {
                         if visible.isEmpty {
-                            Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록 조회 실패 · 다시 시도하세요.") : "검색 결과 없음")
+                            Text(monitor.processes == nil ? (monitor.refreshing ? "목록 확인 중…" : "목록 조회 실패 · 다시 시도하세요.") : query.isEmpty ? "조건에 맞는 앱 없음" : "검색 결과 없음")
                                 .foregroundStyle(.secondary).padding(26)
                         }
                         ForEach(visible) { row in
@@ -114,7 +114,7 @@ struct MemoryList: View {
                 Text(showProcesses ? "현재 계정에서 확인 가능한 프로세스" : "하위 프로세스 포함 · 방패 버튼으로 종료 보호")
                 Spacer()
                 if let start = monitor.baseline?.date {
-                    Text(start.formatted(.dateTime.hour().minute().second()) + " 이후 변화").monospacedDigit()
+                    Text(dayTime(start) + " 이후 변화").monospacedDigit()
                         .help("이후 실행한 앱은 첫 측정값 기준")
                 }
                 Button("기준 재설정") { monitor.resetBaseline() }.controlSize(.small).disabled(monitor.processes == nil)
@@ -202,13 +202,13 @@ private struct MemoryDetails: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.name).font(.title2.bold()).lineLimit(1)
-                    Text("PID \(row.id.pid)  ·  상위 PID \(row.process.parent)  ·  " + memoryText(row.bytes)).foregroundStyle(.secondary)
+                    Text("PID " + String(row.id.pid) + "  ·  상위 PID " + String(row.process.parent) + "  ·  " + memoryText(row.bytes)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Text("상세 정보를 열었을 때의 측정값입니다. 상주 메모리는 공유 영역을 포함할 수 있어요.").font(.caption).foregroundStyle(.secondary)
-            ProcessTable(processes: [row.process])
+            Text("상세 정보를 열었을 때의 측정값입니다. 상주 메모리는 공유 영역을 포함할 수 있습니다.").font(.caption).foregroundStyle(.secondary)
+            ProcessTable(processes: [row.process]).padding(.horizontal, 14).panelStyle()
         }.padding(22).frame(width: 630, height: 200)
     }
 }
@@ -216,16 +216,9 @@ private struct MemoryDetails: View {
 struct ProcessTable: View {
     let processes: [MemoryProcess]
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("프로세스"); Spacer()
-                Text("상주 메모리").frame(width: 88, alignment: .trailing)
-                Text("실행 후 최대").frame(width: 88, alignment: .trailing)
-                Text("사용 중").frame(width: 88, alignment: .trailing)
-            }.font(.caption).foregroundStyle(.secondary)
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 12) {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
+                Section {
                     ForEach(processes) { process in
                         HStack {
                             Text(process.name).lineLimit(1).truncationMode(.middle)
@@ -234,8 +227,15 @@ struct ProcessTable: View {
                             Text(memoryText(process.resident)).frame(width: 88, alignment: .trailing)
                             Text(memoryText(process.peak)).frame(width: 88, alignment: .trailing)
                             Text(memoryText(process.bytes)).frame(width: 88, alignment: .trailing)
-                        }.font(.callout.monospacedDigit())
+                        }.font(.callout.monospacedDigit()).padding(.vertical, 6)
                     }
+                } header: {
+                    HStack {
+                        Text("프로세스"); Spacer()
+                        Text("상주 메모리").frame(width: 88, alignment: .trailing)
+                        Text("실행 후 최대").frame(width: 88, alignment: .trailing)
+                        Text("사용 중").frame(width: 88, alignment: .trailing)
+                    }.listHeader()
                 }
             }
         }
@@ -262,7 +262,7 @@ struct MemoryQuitSheet: View {
                         HStack {
                             AppLogo(url: group.app.url, size: 23)
                             Text(group.app.name).lineLimit(1)
-                            Text("PID \(group.id.pid)").foregroundStyle(.secondary).font(.caption)
+                            Text("PID " + String(group.id.pid)).foregroundStyle(.secondary).font(.caption)
                             Spacer()
                             Text(memoryText(group.bytes)).monospacedDigit()
                         }
@@ -285,23 +285,24 @@ struct AppQuitButton: View {
     @EnvironmentObject private var memory: MemoryMonitor
     @HouseState private var waiting = false
     @HouseState private var review: MemoryReview?
-    private var matches: [MemoryGroup] {
-        memory.groups.filter { AppFocus(app).matches($0) && $0.canQuit(protected: memory.protected) }
-    }
     var body: some View {
         Button(waiting ? "실행 확인 중…" : "앱 종료…") {
-            if matches.isEmpty {
-                waiting = true
-                memory.display(.quit, visible: true) // This page shows no usage, so ask for one app list.
-            } else { review = MemoryReview(groups: matches, force: false) }
+            waiting = true
+            memory.display(.quit, visible: true) // This page shows no usage, and the last app list may be from another page.
         }.buttonStyle(ActionStyle()).controlSize(.small).disabled(waiting || memory.quitting)
             .help("PID와 시작 시각을 다시 확인한 뒤 종료를 요청합니다")
             .onChange(of: memory.refreshing) { _, busy in
                 guard waiting, !busy else { return }
                 waiting = false
-                defer { memory.display(.quit, visible: false) }
-                if !matches.isEmpty { review = MemoryReview(groups: matches, force: false) }
-                else { memory.result = Notice(title: "종료할 수 없음", detail: app.name + "은(는) 종료 보호 중이거나 이 위치에서 실행 중이 아닙니다.") }
+                let focus = AppFocus(app), listed = memory.processes != nil
+                let groups = memory.groups.filter { focus.matches($0) && $0.canQuit(protected: memory.protected) }
+                memory.display(.quit, visible: false)
+                if !groups.isEmpty { review = MemoryReview(groups: groups, force: false) }
+                else {
+                    memory.result = Notice(title: "종료할 수 없음", detail: app.name + "\n" +
+                        (listed ? focus.refusal(AppFocus.launches(), protected: memory.protected.contains(app.bundle)) :
+                            "실행 중인 앱 목록을 읽지 못했습니다. 잠시 후 다시 시도하세요."))
+                }
             }
             .onDisappear { memory.display(.quit, visible: false) }
             .sheet(item: $review) { plan in
@@ -310,6 +311,5 @@ struct AppQuitButton: View {
                     memory.quit(plan)
                 }
             }
-            .sheet(item: $memory.result) { note in NoticeSheet(note: note) { memory.result = nil } }
     }
 }

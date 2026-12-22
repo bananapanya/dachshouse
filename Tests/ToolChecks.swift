@@ -50,6 +50,9 @@ import AppKit
     let sockets = ListeningPort.parse("p70\ncnode\nf20\nn127.0.0.1:3000\nf21\nn[::1]:3000\np71\ncpostgres\nn*:5432\nn127.0.0.1:5432\nnbroken\n")
     try expect(sockets.map(\.port) == [3000, 5432] && sockets.map(\.exposed) == [false, true] && sockets.map(\.pid) == [70, 71],
                "One row per process and port, marked when other devices can reach it")
+    let bound = ListeningPort.parse("p80\ncvite\nn192.0.2.7:3000\nn192.0.2.7:4000\nn127.0.0.1:4000\nn[fe80::1]:5000\nn*:6000\n")
+    try expect(sockets.allSatisfy { $0.host == "localhost" } && bound.map(\.host) == ["192.0.2.7", "localhost", "localhost", "localhost"] && bound.allSatisfy(\.exposed),
+               "Open a server on one network address there, because localhost does not answer")
     try expect(ListeningPort.stoppable("/opt/homebrew/bin/node") && ListeningPort.stoppable("/Users/me/bin/server") &&
                ![nil, "node", "/usr/libexec/rapportd", "/System/Library/x", "/Applications/A.app/Contents/MacOS/A"].contains(where: ListeningPort.stoppable),
                "Only command line servers can be stopped here; apps, system services and unknown paths cannot")
@@ -108,6 +111,20 @@ import AppKit
     log = Diagnostics()
     for i in 0...30 { _ = log.observe(swap(i, UInt64(i) * 20), groups: nil, allApps: false, cpu: [:], busy: nil) }
     try expect(log.events.isEmpty, "Slow swap growth over half an hour is not a surge")
+    func surges(_ readings: [(Double, UInt64)]) -> Int {
+        var log = Diagnostics()
+        for (minutes, megabytes) in readings {
+            var value = xsw_usage()
+            value.xsu_used = megabytes << 20
+            _ = log.observe(MemoryPoint(MemoryReading(date: now.addingTimeInterval(minutes * 60), total: 8 << 30, pageSize: 4096,
+                                                     vm: vm_statistics64(), swap: value, pressure: .normal)!), groups: nil, allApps: false, cpu: [:], busy: nil)
+        }
+        return log.events.count
+    }
+    try expect(surges([(0, 0), (5.5, 0), (11, 1024)]) == 1, "Readings a little over five minutes apart still show a surge")
+    let late: [(Double, UInt64)] = (0...56).map { i in (Double(i) / 4, UInt64(max(0, i - 37) * 60)) }
+    try expect(surges(late) == 2, "A surge can begin anywhere in the ten minutes")
+    try expect(surges([(0, 2048), (5, 100), (10, 700)]) == 1 && surges([(0, 0), (11, 1024)]) == 0, "Growth after a drop counts, growth over an unknown gap does not")
 }
 
 /// Large files, and what the file rules rely on: open files, stored spelling and current app versions.

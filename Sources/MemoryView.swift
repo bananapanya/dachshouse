@@ -54,7 +54,6 @@ struct MemoryView: View {
                 monitor.display(new, visible: true)
             }
             .onDisappear { monitor.display(surface, visible: false) }
-            .sheet(item: $monitor.result) { note in NoticeSheet(note: note) { monitor.result = nil } }
     }
 }
 
@@ -66,7 +65,7 @@ private struct MemorySummary: View {
                 HStack {
                     Text("사용 중").font(.headline)
                     Spacer()
-                    Circle().fill(sample.pressure.color).frame(width: 9)
+                    Circle().fill(sample.pressure.color).frame(width: 9, height: 9)
                     Text("메모리 압력 " + sample.pressure.label).font(.headline)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -95,7 +94,7 @@ private struct MemorySummary: View {
     }
     private func key(_ name: String, _ bytes: Int64, _ index: Int, _ help: String) -> some View {
         HStack(spacing: 5) {
-            Circle().fill(Ink.colors[index]).frame(width: 7)
+            Circle().fill(Ink.colors[index]).frame(width: 7, height: 7)
             Text(name + " " + memoryText(bytes))
         }.lineLimit(1).minimumScaleFactor(0.8).help(help)
     }
@@ -181,7 +180,7 @@ struct MemoryMenu: View {
                 HStack {
                     Label("메모리", systemImage: "memorychip").font(.headline)
                     Spacer()
-                    Circle().fill(sample.pressure.color).frame(width: 8)
+                    Circle().fill(sample.pressure.color).frame(width: 8, height: 8)
                     Text("압력 " + sample.pressure.label).font(.callout)
                 }
                 HStack(alignment: .firstTextBaseline) {
@@ -197,7 +196,7 @@ struct MemoryMenu: View {
                     Text("스왑 " + memoryText(sample.swapUsed))
                 }.font(.caption).foregroundStyle(.secondary)
             } else { Text("메모리 확인 중…") }
-            Divider()
+            if !monitor.groups.isEmpty { Divider() }
             ForEach(monitor.groups.prefix(4)) { group in
                 Button {
                     dismiss()

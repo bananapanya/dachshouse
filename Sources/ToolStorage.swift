@@ -7,7 +7,7 @@ struct ToolStorage {
     struct Size: Equatable {
         var bytes: Int64
         var partial = false
-        var text: String { bytes == 0 && partial ? "확인 불가" : diskText(bytes) + (partial ? "+" : "") }
+        var text: String { Usage.text(bytes, partial: partial) }
         static func total(_ values: [Self]) -> Self {
             .init(bytes: values.reduce(0) { $0 + $1.bytes }, partial: values.contains(where: \.partial))
         }

@@ -162,7 +162,13 @@ struct MenuOptions {
         set {
             let unique = MenuMetric.allCases.filter { $0 != .dashboard && newValue.contains($0) }
             settings["parts"] = unique.isEmpty ? nil : unique.map(\.rawValue).joined(separator: ",")
+            if unique.isEmpty { onlyHoldsParts = false }
         }
+    }
+    /// The integrated item was off until values were gathered into it, so splitting them hides it again.
+    var onlyHoldsParts: Bool {
+        get { settings["partsOnly"] != nil }
+        set { settings["partsOnly"] = newValue ? "yes" : nil }
     }
     var partStyle: MenuPartStyle {
         get { settings["partStyle"].flatMap(MenuPartStyle.init(rawValue:)) ?? .icons }

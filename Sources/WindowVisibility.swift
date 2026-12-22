@@ -33,7 +33,7 @@ struct WindowVisibility: NSViewRepresentable {
                 guard let self else { return }
                 self.scheduled = false
                 let showing = self.window.map {
-                    $0.isVisible && !$0.isMiniaturized && !NSApp.isHidden && $0.occlusionState.contains(.visible)
+                    $0.isVisible && !$0.isMiniaturized && !(NSApp.isHidden && $0.canHide) && $0.occlusionState.contains(.visible)
                 } ?? false
                 guard showing != self.visible else { return }
                 self.visible = showing

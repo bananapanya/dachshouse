@@ -37,6 +37,10 @@ struct WidgetBarSamples {
             if let prior = result[index], rank(prior) > rank(sample) { continue }
             result[index] = sample
         }
+        // Slower measuring leaves columns between two readings empty. Only an interruption stays blank.
+        for index in 0..<(count - 1) where result[index] == nil {
+            result[index] = series.nearest(Double(index) / Double(count - 1))
+        }
         result[count - 1] = last
         slots = result
     }
@@ -120,11 +124,11 @@ private struct WidgetColumns: View {
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(sample.map { series.text($0.value) } ?? "—")
-                    .font(p.number(compact ? 23 : 30)).tracking(-0.5).layoutPriority(1)
+                    .font(p.number(compact ? 23 : 30)).tracking(-0.5).lineLimit(1).minimumScaleFactor(0.6)
                     .foregroundStyle(cursor == nil && face.data.warning(face.selected) ? p.alert : p.ink)
                 Spacer(minLength: 0)
                 if let sample {
-                    Text(detail(sample)).font(.system(size: compact ? 11 : 12, weight: .semibold))
+                    Text(detail(sample)).font(.system(size: compact ? 11 : 12, weight: .semibold)).fixedSize()
                         .foregroundStyle(sample.plugged ? p.secondary : p.muted)
                 }
             }

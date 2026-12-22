@@ -127,8 +127,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var diagnosisTab: DiagnosisTab = .records
     @Published private(set) var loginBusy = false
     @Published private(set) var loginRunning = Set<String>()
-    // `sfltool dumpbtm` asks for an administrator password, so it only runs when the user asks for it.
-    private var registeredLogins: [LoginEntry]?
+    // `sfltool dumpbtm` asks for an administrator password, so it only runs when the user asks for it, and the prompt can be cancelled.
+    @Published private(set) var loginFailed = false
     @Published private(set) var sleepRequests: [SleepRequest]?
     @Published private(set) var sleepRequestDate: Date?
     @Published private(set) var ports: [ListeningPort]?
@@ -158,6 +158,10 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var trash = TrashState.unknown
     @Published var trashBusy = false
     @Published var emptying = false
+    private var inTerminal = false
+    /// Files are being moved and quitting would stop halfway, before the undo record is written.
+    /// Finder and Terminal finish their work without this app.
+    var mustFinish: Bool { moving && !emptying && !inTerminal }
     @Published var confirmEmpty = false
     @Published var remainsTab = RemainsTab.files
     @Published var permissions = PermissionState.unknown
@@ -176,6 +180,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var tidyBusy = Set<TidyTab>()
     @Published var tidyChecked = Set<String>()
     @Published var tidyReview: TidyReview?
+    @Published var editingRules = false
     @Published var tidyLog = TidyLog()
     @Published var autoStatus: String?
     private var cache = [Page: [Candidate]]()
@@ -190,13 +195,21 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     private var initialized = false
     // Checks replace these two so that they never read the real home folder or Trash.
     var baseLayout = { Layout() }
-    var scanTrash: @Sendable () -> TrashState = { TrashBin.scan() }
+    var scanTrash: @Sendable ([TrashItem]) -> TrashState = { TrashBin.scan(known: $0) }
     var layout: Layout {
-        let extra = preferences.stringArray(forKey: "appFolders") ?? []
         var l = baseLayout()
-        l.appRoots += extra.map { URL(fileURLWithPath: $0) }
-        l.projectRoots += (preferences.stringArray(forKey: "projectFolders") ?? []).map { URL(fileURLWithPath: $0) }
+        l.appRoots += appFolders.map { URL(fileURLWithPath: $0) }
+        l.projectRoots += projectFolders.map { URL(fileURLWithPath: $0) }
         return l
+    }
+    /// Folders the user added to the places searched for apps and for projects.
+    private(set) var appFolders: [String] {
+        get { preferences.stringArray(forKey: "appFolders") ?? [] }
+        set { objectWillChange.send(); preferences.set(newValue, forKey: "appFolders") }
+    }
+    private(set) var projectFolders: [String] {
+        get { preferences.stringArray(forKey: "projectFolders") ?? [] }
+        set { objectWillChange.send(); preferences.set(newValue, forKey: "projectFolders") }
     }
     var currentApp: MacApp? { apps.first { $0.id == appID } }
     var selected: [Candidate] { candidates.filter { checked.contains($0.id) } }
@@ -327,24 +340,32 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         history.folders.forEach { measure($0.url) }
     }
     func refreshRunning() {
-        running = Layout.runningBundleIDs
-        runningPaths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
+        let bundles = Layout.runningBundleIDs
+        let paths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
+        // Helpers without a window come and go too. Do not redraw for them.
+        guard running != bundles || runningPaths != paths else { return }
+        running = bundles
+        runningPaths = paths
+        // The app of a chosen row may have been opened since. Its checkbox is locked now, so it could not be cleared by hand.
+        if !checked.isEmpty { checked.subtract(candidates.filter { checked.contains($0.id) && lockReason($0) != nil }.map(\.id)) }
+        if !checkedApps.isEmpty { checkedApps.subtract(apps.filter { checkedApps.contains($0.id) && appLock($0) != nil }.map(\.id)) }
     }
     func refreshLogin(readRegistered: Bool = false) {
         guard !loginBusy else { return }
         loginBusy = true
+        loginFailed = false
         let locations = layout
         Task {
             let local = await Task.detached(priority: .utility) { LoginEntry.local(locations) }.value
-            if login.date == nil { login.update(local: local, registered: nil) }
-            if readRegistered, let read = await Task.detached(priority: .utility, operation: { LoginEntry.registered() }).value {
-                registeredLogins = read
+            login.update(local: local)
+            if readRegistered {
+                let read = await Task.detached(priority: .utility) { LoginEntry.registered() }.value
+                loginFailed = read == nil
+                login.update(local: local, read: read)
             }
-            let entries = registeredLogins
             loginRunning = Set(NSWorkspace.shared.runningApplications.flatMap {
                 [$0.bundleURL, $0.executableURL].compactMap { $0?.standardizedFileURL.path }
             })
-            login.update(local: local, registered: entries)
             loginBusy = false
         }
     }
@@ -398,19 +419,23 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         panel.prompt = projectRoot ? "프로젝트 폴더 추가" : appRoot ? "검색 폴더 추가" : "폴더 추가"
         guard panel.runModal() == .OK, let url = panel.url?.resolvingSymlinksInPath().standardizedFileURL else { return false }
         if appRoot {
-            var paths = preferences.stringArray(forKey: "appFolders") ?? []
-            if !layout.appRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
-            preferences.set(paths, forKey: "appFolders")
+            if !layout.appRoots.contains(where: { $0.path == url.path }) { appFolders.append(url.path) }
             discover()
         } else if projectRoot {
-            var paths = preferences.stringArray(forKey: "projectFolders") ?? []
-            if !layout.projectRoots.contains(where: { $0.path == url.path }) { paths.append(url.path) }
-            preferences.set(paths, forKey: "projectFolders")
+            if !layout.projectRoots.contains(where: { $0.path == url.path }) { projectFolders.append(url.path) }
             reloadCandidates()
         } else {
             watchFolder(url)
         }
         return true
+    }
+    func removeAppFolder(_ path: String) {
+        appFolders.removeAll { $0 == path }
+        discover()
+    }
+    func removeProjectFolder(_ path: String) {
+        projectFolders.removeAll { $0 == path }
+        if page == .dev, scannedAt[.dev] != nil { reloadCandidates() }
     }
     func watchFolder(_ url: URL) {
         guard !history.folders.contains(where: { $0.path == url.path }) else { return }
@@ -451,7 +476,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
         reloadCandidates()
         if p == .apps && apps.isEmpty { discover() }
-        if p == .trash, trash.summary == nil { refreshTrash() }
+        if p == .trash { refreshTrash() } // Finder and other apps use the Trash too.
     }
     private func scan(_ p: Page) {
         if page == p { checked.removeAll(); candidates = []; loading = true }
@@ -490,18 +515,32 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         trashScan = UUID() // A scan under way read the Trash before this change.
         if page == .trash { refreshTrash() }
     }
-    func refreshTrash() {
+    /// The list stays while it is read again.
+    func refreshTrash(remeasure: Bool = false) {
         guard !trashBusy else { return }
         trashBusy = true
+        let known = remeasure ? [] : trash.items
         Task {
             let scan = trashScan, read = scanTrash
-            let found = await Task.detached(priority: .userInitiated) { read() }.value
+            let found = await Task.detached(priority: .userInitiated) { read(known) }.value
             trashBusy = false
             if scan == trashScan { trash = found } else if page == .trash { refreshTrash() }
         }
     }
+    /// A Trash that could not be listed may still be emptied; an empty one, or one being read, may not.
+    var canEmptyTrash: Bool {
+        if moving || trashBusy { return false }
+        if case .ready(let items) = trash { return !items.isEmpty }
+        return true
+    }
+    /// Files may have been put in the Trash since it was listed, and erasing cannot be undone.
+    func askToEmptyTrash() {
+        guard canEmptyTrash else { return }
+        confirmEmpty = true
+        refreshTrash()
+    }
     func emptyTrash() {
-        guard !moving else { return }
+        guard canEmptyTrash else { return }
         confirmEmpty = false
         moving = true // Nothing may be moved into the trash while it is being emptied.
         emptying = true
@@ -658,6 +697,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         guard !moving else { return }
         caskReview = nil
         moving = true
+        inTerminal = plan.app.source.cask?.attention == true
         let locations = layout
         Task {
             do {
@@ -667,6 +707,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                 notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.notes + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
             moving = false
+            inTerminal = false
             cache[.remains] = nil
             permissions = .unknown
             staleTrash()
@@ -713,17 +754,21 @@ extension HouseModel {
     func toggleSortRoot(_ url: URL) {
         if let i = tidySettings.sortTargets.firstIndex(of: url.path) { tidySettings.sortTargets.remove(at: i) } else { tidySettings.sortTargets.append(url.path) }
     }
-    /// Asks for a folder and checks that it may be tidied.
-    func chooseTidyFolder(prompt: String, moves: Bool = true) -> URL? {
+    /// Asks for a folder and checks that it may be tidied. `source` holds the files that will be moved into it.
+    func chooseTidyFolder(prompt: String, moves: Bool = true, from source: [URL] = []) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = prompt
         guard panel.runModal() == .OK, let url = panel.url?.standardizedFileURL else { return nil }
-        if let reason = layout.tidyRefusal(url) { notice = Notice(title: "선택할 수 없는 폴더", detail: reason); return nil }
-        if moves, !Layout.canMoveSafely(in: url) { notice = Notice(title: "선택할 수 없는 폴더", detail: Layout.unsafeVolume); return nil }
-        return url
+        guard let reason = layout.tidyRefusal(url) ?? (moves ? Layout.moveRefusal(into: url, from: source) : nil) else { return url }
+        // Not a notice: the rule editor is a sheet, and a notice would stay behind it.
+        let alert = NSAlert()
+        alert.messageText = "선택할 수 없는 폴더"
+        alert.informativeText = reason
+        alert.runModal()
+        return nil
     }
     func addTidyFolder(sort: Bool) {
         guard let url = chooseTidyFolder(prompt: sort ? "분류할 폴더 추가" : "검사할 폴더 추가", moves: sort) else { return }
@@ -897,6 +942,13 @@ extension HouseModel {
             tidyChecked.removeAll()
             notice = Notice(title: "\(result.restored.count)개 복원", detail: detail)
         }
+    }
+    /// Why sorting that is switched on moves nothing. Nil while it can, or while it is off.
+    var autoSortIssue: String? {
+        guard tidySettings.autoSort > 0 else { return nil }
+        if tidyLog.readError != nil { return "되돌리기 기록을 읽지 못함" }
+        if tidySettings.sortTargets.isEmpty { return "분류할 폴더 없음" }
+        return tidySettings.others || tidySettings.rules.contains(where: \.on) ? nil : "켜진 규칙 없음"
     }
     /// Sorting the user scheduled. Checked on launch and with the hourly free-space reading.
     func autoSortIfDue(now: Date = Date()) {

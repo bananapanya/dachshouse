@@ -339,12 +339,14 @@ struct AppMemoryAlerts {
             let shouldList = capture || (forceApps && needsProcesses) || shouldListApps(at: date, since: lastAppWalk)
             var rows: [MemoryProcess]?
             var families = [MemoryGroup]()
+            var instant: UInt64 = 0
             if shouldList {
                 lastAppWalk = date
                 let apps = NSWorkspace.shared.runningApplications.compactMap(MemoryApp.snapshot)
-                (rows, families) = await Task.detached(priority: .utility) {
+                (rows, families, instant) = await Task.detached(priority: .utility) {
+                    let instant = mach_absolute_time()
                     let rows = MemoryProcess.list()
-                    return (rows, rows.map { MemoryGroup.group($0, apps: apps) } ?? [])
+                    return (rows, rows.map { MemoryGroup.group($0, apps: apps) } ?? [], instant)
                 }.value
                 guard wake == sleepGeneration else { return }
             }
@@ -363,7 +365,7 @@ struct AppMemoryAlerts {
                 processes = rows
                 groups = families
                 if rows != nil {
-                    appCPU.observe(groups, at: date)
+                    appCPU.observe(groups, at: date, instant: instant)
                     if baseline == nil { resetBaseline() }
                     else { baseline?.observe(groups, at: date) }
                 } else {
@@ -436,7 +438,7 @@ struct AppMemoryAlerts {
     private func interruptDiagnosis() {
         diagnosisTimeout?.cancel()
         if diagnostics.run != nil {
-            diagnostics.add(.init(date: Date(), title: "진단 중단", detail: "측정이 끊겼어요. 다시 시작해 주세요.", apps: []))
+            diagnostics.add(.init(date: Date(), title: "진단 중단", detail: "측정이 끊겼습니다. 다시 시작하세요.", apps: []))
         }
         diagnostics.interrupt()
         if !needsCPU { resetCPU() }

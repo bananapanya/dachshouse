@@ -30,7 +30,7 @@ struct Overview: View {
                                     Image(systemName: "arrow.up.right").foregroundStyle(Ink.clay)
                                     Text(shortPath(URL(fileURLWithPath: row.0))).lineLimit(1).truncationMode(.middle)
                                     Spacer(); Text(changeText(row.1)).monospacedDigit().foregroundStyle(Ink.clay)
-                                    Button { reveal(URL(fileURLWithPath: row.0)) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.plain)
+                                    RevealButton(url: URL(fileURLWithPath: row.0))
                                 }.padding(12)
                             }
                         }.panelStyle()
@@ -107,6 +107,7 @@ struct FolderBrowser: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Button { path = path.deletingLastPathComponent() } label: { Image(systemName: "chevron.left") }.disabled(path.path == root.path)
+                    .help("상위 폴더").accessibilityLabel("상위 폴더")
                 PageTitle(title: path.lastPathComponent, subtitle: shortPath(path))
                 Spacer()
                 Button("폴더 열기") { showFolder(path) }
@@ -128,19 +129,21 @@ struct FolderBrowser: View {
                 let reference = path.path == root.path ? watch?.before : nil
                 let old = Dictionary(uniqueKeysWithValues: (reference?.rows ?? []).map { ($0.path, $0.usage.bytes) })
                 List(current.rows) { row in
-                    HStack(spacing: 12) {
-                        Image(systemName: row.directory ? "folder" : "doc").foregroundStyle(Ink.accent)
-                        Text(row.url.lastPathComponent).lineLimit(1); Spacer()
-                        if reference?.partial == false && !current.partial {
-                            Text(changeText(row.usage.bytes - (old[row.path] ?? 0))).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(row.usage.text).monospacedDigit().frame(width: 88, alignment: .trailing)
-                        Image(systemName: row.directory ? "chevron.right" : "magnifyingglass").foregroundStyle(.secondary)
-                    }.contentShape(Rectangle()).onTapGesture {
+                    Button {
                         if row.directory { path = row.url } else { reveal(row.url) }
-                    }.padding(.vertical, 3)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: row.directory ? "folder" : "doc").foregroundStyle(Ink.accent)
+                            Text(row.url.lastPathComponent).lineLimit(1); Spacer()
+                            if reference?.partial == false && !current.partial {
+                                Text(changeText(row.usage.bytes - (old[row.path] ?? 0))).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(row.usage.text).monospacedDigit().frame(width: 88, alignment: .trailing)
+                            Image(systemName: row.directory ? "chevron.right" : "magnifyingglass").foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint(row.directory ? "폴더 열기" : "Finder에서 보기").padding(.vertical, 3)
                 }.listStyle(.plain)
-            } else if let problem { EmptyBlock(icon: "folder.badge.questionmark", title: "이 폴더를 읽을 수 없어요", message: problem) }
+            } else if let problem { EmptyBlock(icon: "folder.badge.questionmark", title: "폴더를 읽을 수 없음", message: problem) }
             else { ProgressView("용량 계산 중…").frame(maxWidth: .infinity, maxHeight: .infinity) }
         }.padding(22).frame(minWidth: 620, idealWidth: 730, minHeight: 430, idealHeight: 520)
         .task(id: path) {

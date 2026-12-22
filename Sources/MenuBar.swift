@@ -17,30 +17,32 @@ private enum DachsStatusArt {
     }
 
     private static let cache = NSCache<NSString, NSImage>()
-    static func pose(_ pose: Pose, age: DachsAge) -> Image {
+    static func pose(_ pose: Pose, age: DachsAge) -> NSImage? {
         let key = (age.rawValue + "-" + pose.rawValue) as NSString
-        if let hit = cache.object(forKey: key) { return Image(nsImage: hit) }
+        if let hit = cache.object(forKey: key) { return hit }
         guard let image = DachsArt.image(pose, age: age)?.copy() as? NSImage,
-              image.size.height > 0, image.size.width > 0 else { return Image(systemName: "pawprint.fill") }
+              image.size.height > 0, image.size.width > 0 else { return nil }
         let scale = min(30 / image.size.width, 18 / image.size.height)
         image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
         cache.setObject(image, forKey: key)
-        return Image(nsImage: image)
+        return image
     }
 
-    static let house: Image = {
-        guard let icon = Bundle.main.url(forResource: "DachsHouse", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
-        else { return Image(systemName: "house.fill") }
-        icon.size = NSSize(width: 21, height: 21)
-        return Image(nsImage: icon)
+    static let house: NSImage? = {
+        let icon = Bundle.main.url(forResource: "DachsHouse", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
+        icon?.size = NSSize(width: 21, height: 21)
+        return icon
     }()
 }
 
 struct MenuReadout {
-    let metric: MenuMetric
-    let image: Image?
+    let picture: NSImage?
+    private let inColor: Bool
     let pet: MenuPet?
     let text: String?
+    /// What VoiceOver reads, including values drawn inside the picture or left out of the item.
+    let name: String
+    var image: Image? { picture.map { Image(nsImage: $0).renderingMode(inColor ? .original : .template) } }
 
     /// The 0–1 reading a gauge or ring draws. Disk counts used space so every gauge fills as it gets busier.
     @MainActor static func fraction(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor) -> Double? {
@@ -74,7 +76,11 @@ struct MenuReadout {
     }
 
     @MainActor init(_ metric: MenuMetric, model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor, network: NetworkMonitor) {
-        self.metric = metric
+        func spoken(_ metric: MenuMetric) -> String {
+            let value = Self.value(metric, model: model, memory: memory, battery: battery, network: network)
+            let title = metric == .dashboard ? "DachsHouse, 메모리 압력" : metric.title
+            return value == "—" ? title : title + " " + value
+        }
         let visible = metric == .battery ? battery.showPercentage : model.menuOptions.showsValue(metric)
         let glyph = model.menuOptions.glyph(metric, valueVisible: visible)
         let age = model.menuOptions.age
@@ -82,7 +88,9 @@ struct MenuReadout {
         let parts = metric == .dashboard ? model.menuOptions.parts : []
         if !parts.isEmpty {
             let style = model.menuOptions.partStyle
-            image = Image(nsImage: MenuArt.strip(parts.map { part -> (icon: NSImage?, text: String) in
+            name = parts.map(spoken).joined(separator: ", ")
+            inColor = false
+            picture = MenuArt.named(MenuArt.strip(parts.map { part -> (icon: NSImage?, text: String) in
                 let value = Self.value(part, model: model, memory: memory, battery: battery, network: network)
                 switch style {
                 case .labels:
@@ -93,56 +101,60 @@ struct MenuReadout {
                     if part == .battery { return (Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery), value) }
                     return (MenuArt.symbol(part.symbol), value)
                 }
-            })).renderingMode(.template)
+            }), name)
             text = nil
             return
         }
+        func symbol(_ name: String) -> NSImage? { NSImage(systemSymbolName: name, accessibilityDescription: nil) }
+        var color = false
+        let art: NSImage?
         switch glyph {
         case .standard:
-            if metric == .battery {
-                image = Image(nsImage: Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery))
-                    .renderingMode(.template)
-            } else {
-                image = Image(systemName: metric.symbol)
-            }
+            art = metric == .battery ? Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery)
+                : symbol(metric.symbol)
         case .gauge, .gaugeValue:
-            image = Image(nsImage: Self.gauge(metric, inside: glyph == .gaugeValue, model: model, memory: memory, battery: battery))
-                .renderingMode(.template)
+            art = Self.gauge(metric, inside: glyph == .gaugeValue, model: model, memory: memory, battery: battery)
         case .ring:
-            image = Image(nsImage: MenuArt.ring(Self.fraction(metric, model: model, memory: memory, battery: battery)))
-                .renderingMode(.template)
+            art = MenuArt.ring(Self.fraction(metric, model: model, memory: memory, battery: battery))
         case .dachs:
             let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
-            image = poses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house
+            let drawing = poses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house
+            color = drawing != nil
+            art = drawing ?? symbol("house.fill")
         case .face, .mood, .portrait, .nap:
             let mood = glyph == .mood ? model.mood(memory: memory, battery: battery) : .calm
             if let pet {
-                let color = model.menuOptions.petInColor(metric)
-                image = Image(nsImage: PetArt.image(pet, pose: glyph.petPose(mood: mood), color: color, age: age))
-                    .renderingMode(color ? .original : .template)
+                color = model.menuOptions.petInColor(metric)
+                art = PetArt.image(pet, pose: glyph.petPose(mood: mood), color: color, age: age)
             } else {
                 let pose = glyph == .mood ? mood.pose : (glyph == .portrait ? .peek : .sleep)
-                image = DachsStatusArt.pose(pose, age: age)
+                let drawing = DachsStatusArt.pose(pose, age: age)
+                color = drawing != nil
+                art = drawing ?? symbol("pawprint.fill")
             }
         case .runner, .sprint:
-            image = Image(nsImage: DachsRunner.image(age: age, color: glyph == .sprint, frame: 0, pet: pet))
-                .renderingMode(glyph == .sprint ? .original : .template)
+            color = glyph == .sprint
+            art = DachsRunner.image(age: age, color: color, frame: 0, pet: pet)
         case .heart:
-            image = Image(systemName: "heart.fill")
+            art = symbol("heart.fill")
         case .paw:
-            image = Image(systemName: "pawprint.fill")
+            art = symbol("pawprint.fill")
         case .chart:
             let bars = metric == .cpu ? memory.cpuSamples : model.menuOptions.networkValue.bars(network.history)
-            image = bars.isEmpty ? Image(systemName: metric.symbol) : Image(nsImage: DachsStatusArt.chart(bars))
+            art = bars.isEmpty ? symbol(metric.symbol) : DachsStatusArt.chart(bars)
         case .none:
-            image = nil
+            art = nil
         }
+        let label = spoken(metric)
+        name = label
+        inColor = color
+        picture = art.map { MenuArt.named($0, label) }
         let value = Self.value(metric, model: model, memory: memory, battery: battery, network: network)
         text = visible && glyph != .gaugeValue ? value : nil
     }
 
     @ViewBuilder var label: some View {
-        if let image { image.accessibilityLabel(metric.title + (pet.map { " · " + $0.name } ?? "")) }
+        if let image { image }
         if let text { Text(text).monospacedDigit() }
     }
 }
@@ -364,6 +376,28 @@ struct StatusPopup: View {
         case .battery: return Binding(get: { battery.menuInserted }, set: { battery.menuInserted = $0 })
         }
     }
+
+    /// Adds values to the integrated item, next to the ones it already shows, and switches it on.
+    static func gather(_ metrics: [MenuMetric], hidingItems: Bool, model: HouseModel, memory: MemoryMonitor,
+                       battery: BatteryMonitor, network: NetworkMonitor) {
+        model.menuOptions.parts += metrics
+        if !model.dashboardInserted {
+            model.menuOptions.onlyHoldsParts = true
+            model.dashboardInserted = true
+        }
+        for metric in metrics where hidingItems {
+            binding(metric, model: model, memory: memory, battery: battery, network: network).wrappedValue = false
+        }
+    }
+
+    /// Gives every gathered value its own item again, and hides the integrated item if gathering had switched it on.
+    static func split(model: HouseModel, memory: MemoryMonitor, battery: BatteryMonitor, network: NetworkMonitor) {
+        for metric in model.menuOptions.parts {
+            binding(metric, model: model, memory: memory, battery: battery, network: network).wrappedValue = true
+        }
+        if model.menuOptions.onlyHoldsParts { model.dashboardInserted = false }
+        model.menuOptions.parts = []
+    }
 }
 
 /// How the item looks in the menu bar right now, on a strip that stands in for the bar.
@@ -396,6 +430,9 @@ struct MenuGatherPanel: View {
     private func shown(_ metric: MenuMetric) -> Binding<Bool> {
         MenuVisibility.binding(metric, model: model, memory: memory, battery: battery, network: network)
     }
+    private func gather(_ metrics: [MenuMetric], hidingItems: Bool) {
+        MenuVisibility.gather(metrics, hidingItems: hidingItems, model: model, memory: memory, battery: battery, network: network)
+    }
     var body: some View {
         let parts = model.menuOptions.parts
         VStack(alignment: .leading, spacing: 10) {
@@ -419,8 +456,7 @@ struct MenuGatherPanel: View {
                 ForEach(candidates, id: \.self) { metric in
                     let on = parts.contains(metric)
                     Button {
-                        model.menuOptions.parts = on ? parts.filter { $0 != metric } : parts + [metric]
-                        if !on { model.dashboardInserted = true }
+                        if on { model.menuOptions.parts = parts.filter { $0 != metric } } else { gather([metric], hidingItems: false) }
                     } label: {
                         Label(metric.title, systemImage: on ? "checkmark" : metric.symbol)
                             .font(.caption.weight(.medium)).padding(.horizontal, 8).frame(height: 24)
@@ -447,15 +483,12 @@ struct MenuGatherPanel: View {
             HStack {
                 let separate = candidates.filter { shown($0).wrappedValue }
                 Button("개별 항목을 하나로 모으기") {
-                    model.menuOptions.parts = separate.isEmpty ? [.cpu, .memory] : separate
-                    model.dashboardInserted = true
-                    for metric in separate { shown(metric).wrappedValue = false }
+                    gather(separate.isEmpty ? [.cpu, .memory] : separate, hidingItems: true)
                 }.disabled(separate.isEmpty && !parts.isEmpty)
                     .help("켜져 있는 개별 항목을 숨기고 통합 항목에 값으로 넣습니다")
                 Spacer()
                 Button("다시 나누기") {
-                    for metric in parts { shown(metric).wrappedValue = true }
-                    model.menuOptions.parts = []
+                    MenuVisibility.split(model: model, memory: memory, battery: battery, network: network)
                 }.disabled(parts.isEmpty).help("통합 항목의 값을 각자의 항목으로 되돌립니다")
             }.buttonStyle(ActionStyle()).controlSize(.small)
         }.padding(12).panelStyle()

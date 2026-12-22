@@ -76,21 +76,21 @@ struct PortList: View {
             Spacer(minLength: 8)
             Text(row.socket.exposed ? "다른 기기 가능" : "이 Mac만").font(.callout)
                 .foregroundStyle(row.socket.exposed ? .primary : .secondary).frame(width: 110, alignment: .leading)
-                .help(row.socket.exposed ? "모든 네트워크 연결에서 접속을 받습니다. 방화벽이 막을 수 있습니다." : "이 Mac 안에서만 접속할 수 있습니다.")
+                .help(row.socket.exposed ? "다른 기기에서도 접속할 수 있는 주소입니다. 방화벽이 막을 수 있습니다." : "이 Mac 안에서만 접속할 수 있습니다.")
             HStack(spacing: 8) {
                 if row.stoppable {
                     Button("종료…") { stopping = row }.controlSize(.small).disabled(model.portsBusy)
                 }
                 Menu {
-                    Button("브라우저에서 열기") { NSWorkspace.shared.open(URL(string: "http://localhost:\(row.port)")!) }
+                    Button("브라우저에서 열기") { NSWorkspace.shared.open(URL(string: row.address)!) }
                     Button("주소 복사") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString("http://localhost:\(row.port)", forType: .string)
+                        NSPasteboard.general.setString(row.address, forType: .string)
                     }
                     if let folder = row.folder { Button("실행 위치 열기") { NSWorkspace.shared.open(URL(fileURLWithPath: folder)) } }
                     if let path = row.path { Button("실행 파일 보기") { reveal(URL(fileURLWithPath: path)) } }
                 } label: { Image(systemName: "ellipsis.circle") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .accessibilityLabel("\(row.port)번 포트 메뉴")
+                    .accessibilityLabel(String(row.port) + "번 포트 메뉴")
             }.frame(width: 74, alignment: .trailing)
         }.padding(.horizontal, 16).padding(.vertical, 10)
     }

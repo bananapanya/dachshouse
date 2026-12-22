@@ -55,15 +55,17 @@ struct BackgroundView: View {
                 HStack { ProgressView().controlSize(.small); Text("macOS 로그인 항목 확인 중…") }
             } else if model.login.partial {
                 HStack(spacing: 12) {
-                    Label("사용자 에이전트만 표시 중 · macOS에 등록된 로그인 항목은 읽을 때 관리자 암호가 필요합니다.",
-                          systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                    Label(model.loginFailed ? "등록 항목을 읽지 못했습니다. 관리자 암호 입력을 취소했거나 2분이 지났습니다." :
+                            "사용자 에이전트만 표시 중 · macOS에 등록된 로그인 항목은 읽을 때 관리자 암호가 필요합니다.",
+                          systemImage: model.loginFailed ? "exclamationmark.triangle" : "info.circle").font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("등록 항목 읽기…") { model.refreshLogin(readRegistered: true) }.buttonStyle(ActionStyle(primary: true))
                 }
             } else if let date = model.login.date {
                 HStack {
-                    Text(dayTime(date) + " 확인  ·  직전 전체 목록과 비교").font(.caption).foregroundStyle(.secondary)
+                    Text(dayTime(date) + " 확인  ·  직전 전체 목록과 비교" + (model.loginFailed ? "  ·  다시 읽지 못함" : ""))
+                        .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Button("등록 항목 다시 읽기…") { model.refreshLogin(readRegistered: true) }
                         .buttonStyle(.plain).font(.caption).foregroundStyle(Ink.accent)
@@ -113,14 +115,18 @@ struct BackgroundView: View {
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if groups.isEmpty { Text(memory.refreshing ? "실행 중인 앱 확인 중…" : "조건에 맞는 앱 없음").padding(24) }
+                    if groups.isEmpty {
+                        Text(memory.processes != nil ? (search.isEmpty ? "조건에 맞는 앱 없음" : "검색 결과 없음") :
+                                memory.refreshing ? "실행 중인 앱 확인 중…" : "목록 조회 실패 · 다시 시도하세요.")
+                            .foregroundStyle(.secondary).padding(24)
+                    }
                     ForEach(groups) { group in
                         Button { model.appFocus = AppFocus(group) } label: {
                             HStack(spacing: 12) {
                                 AppLogo(url: group.app.url, size: 31)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(group.app.name + (group.app.hidden ? "  ·  가린 앱" : "")).font(.headline).lineLimit(1)
-                                    Text(group.members.filter { $0.id != group.id }.prefix(3).map(\.name).joined(separator: " · "))
+                                    Text(group.childNames.prefix(3).joined(separator: " · "))
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -163,7 +169,7 @@ struct BackgroundView: View {
                 }.cardStyle()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("최근 24시간 잠자기").font(.headline)
-                    if rests.isEmpty { Text("이번 실행 중 잠자기 기록 없음").foregroundStyle(.secondary) }
+                    if rests.isEmpty { Text("잠자기 기록 없음").foregroundStyle(.secondary) }
                     ForEach(rests, id: \.date) { event in
                         HStack {
                             Text((event.start.map(dayTime) ?? "—") + " → " + dayTime(event.date))

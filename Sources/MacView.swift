@@ -82,7 +82,7 @@ struct MacView: View {
                     tile(.memory, value: memoryText(sample?.used), suffix: "사용 중",
                          fraction: sample.map { Double($0.used) / Double($0.total) }, color: Ink.memory,
                          caption: sample.map { "압력 \($0.pressure.label)  ·  \(memoryText($0.available)) 사용 가능" } ?? (memory.refreshing ? "측정 중…" : "메모리 확인 불가"),
-                         measuredAt: sample?.date, trend: used, period: "1시간",
+                         measuredAt: sample?.date, trend: used,
                          change: change(used) { memoryChangeText(Int64($0)) }, warnsWhenUp: true)
                     let disk = model.disk
                     let free = model.history.points.filter { (disk?.date ?? Date()).timeIntervalSince($0.date) <= 86400 }
@@ -90,7 +90,7 @@ struct MacView: View {
                     tile(.overview, value: disk.map { diskText($0.free) } ?? "—", suffix: "여유",
                          fraction: disk.map { Double($0.free) / Double($0.total) }, color: Ink.disk,
                          caption: disk.map { "전체 \(diskText($0.total))  ·  \(diskText(max(0, $0.total - $0.free))) 사용 중" } ?? "용량 확인 불가",
-                         measuredAt: disk?.date, trend: free, period: "24시간",
+                         measuredAt: disk?.date, trend: free,
                          change: change(free) { changeText(Int64($0)) }, warnsWhenUp: false)
                     if battery.hasBattery && battery.reading == nil {
                         tile(.battery, value: "—", suffix: "잔량", fraction: nil, color: Ink.battery,
@@ -102,7 +102,7 @@ struct MacView: View {
                              fraction: reading.level.map { Double($0) / 100 },
                              color: (reading.level ?? 100) <= 20 ? Ink.clay : Ink.battery,
                              caption: reading.estimate ?? reading.state.rawValue, measuredAt: reading.date,
-                             trend: levels, range: 0...100, period: "6시간",
+                             trend: levels, range: 0...100,
                              change: change(levels) { $0 == 0 ? "변화 없음" : ($0 > 0 ? "+" : "−") + "\(Int(abs($0)))%p" }, warnsWhenUp: nil)
                     }
                 }
@@ -190,11 +190,17 @@ struct MacView: View {
         let delta = last.1 - first.1
         return (text(delta), delta == 0 ? nil : delta > 0)
     }
+    /// The time these points cover. Until enough is recorded, that is less than a card can show.
+    static func span(_ points: [(Date, Double)]) -> String {
+        guard let first = points.first, let last = points.last else { return "" }
+        let minutes = last.0.timeIntervalSince(first.0) / 60
+        return minutes < 55 ? "\(max(1, Int(minutes)))분" : "\(Int((minutes / 60).rounded()))시간"
+    }
     private func tile(_ page: Page, value: String, suffix: String, fraction: Double?, color: Color,
                       caption: String, measuredAt: Date? = nil, trend: [(Date, Double)] = [],
-                      range: ClosedRange<Double>? = nil, period: String = "",
-                      change: (String, Bool?)? = nil, warnsWhenUp: Bool? = true) -> some View {
-        Button { model.switchPage(page) } label: {
+                      range: ClosedRange<Double>? = nil, change: (String, Bool?)? = nil, warnsWhenUp: Bool? = true) -> some View {
+        let period = Self.span(trend)
+        return Button { model.switchPage(page) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text(page.rawValue).font(.headline)
@@ -268,10 +274,10 @@ private struct CPUOverview: View {
                     }
                 }.frame(height: 7).background(.primary.opacity(0.1)).clipShape(Capsule())
                 HStack(spacing: 6) {
-                    Circle().fill(Ink.cpu).frame(width: 7)
+                    Circle().fill(Ink.cpu).frame(width: 7, height: 7)
                     Text("사용자 " + cpuPercent(cpu?.user))
                     Spacer()
-                    Circle().fill(Ink.battery).frame(width: 7)
+                    Circle().fill(Ink.battery).frame(width: 7, height: 7)
                     Text("시스템 " + cpuPercent(cpu?.system))
                 }.font(.caption.monospacedDigit())
             }.frame(minWidth: 190, maxWidth: .infinity)

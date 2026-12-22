@@ -40,7 +40,12 @@ import Foundation
     try crash("fault.ips", "/Users/USER/*/Editor.app/Contents/MacOS/Editor", 3, bundle: "test.editor", simulated: true)
     try crash("old.ips", "/Users/USER/*/Editor.app/Contents/MacOS/Editor", 60 * 24 * 40, bundle: "test.editor")
     try crash("jetsam.ips", "/x", 4, type: "298")
-    try crash("panic.ips", "", 50, type: "210")
+    try crash("panic-full.panic", "", 50, type: "210")
+    let info: NSDictionary = ["CFBundleExecutable": "Editor", "CFBundleIdentifier": "test.editor"]
+    try fm.createDirectory(at: editor.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+    try info.write(to: editor.appendingPathComponent("Contents/Info.plist"))
+    try Data().write(to: editor.appendingPathComponent("Contents/MacOS/Editor"))
+    try crash("backend.ips", "/Users/USER/*/Editor.app/Contents/MacOS/backend", 200, bundle: "test.editor")
     try crash("compiler.ips", "/Applications/Xcode.app/Contents/Developer/usr/bin/compiler", 20, coalition: "test.editor")
     try Data("not a report".utf8).write(to: user.appendingPathComponent("broken.ips"))
     try Data("note".utf8).write(to: user.appendingPathComponent("notes.txt"))
@@ -53,7 +58,7 @@ import Foundation
 
     let list = ReportList.read([user, system, base.appendingPathComponent("Missing")], now: now, resolve: { $0 == "test.editor" ? editor : nil })
     func report(_ file: String) -> MacReport? { list.reports.first { $0.file.lastPathComponent == file } }
-    try expect(list.reports.count == 11 && list.unreadable == 1 && list.deniedFolders == 0,
+    try expect(list.reports.count == 12 && list.unreadable == 1 && list.deniedFolders == 0,
                "Read crashes, resource reports and shutdown delays; count a broken one and treat a missing folder as empty")
     try expect(["fault.ips", "old.ips", "jetsam.ips", "new.diag"].allSatisfy { report($0) == nil },
                "Leave out faults the app survived, reports older than 30 days and unknown types")
@@ -61,6 +66,7 @@ import Foundation
                "Find the installed app behind a hidden user path, including reports already sent to Apple")
     try expect(report("part.ips")?.name == "Editor" && report("part.ips")?.component == "Share" &&
                report("part.ips")?.label != report("a1.ips")?.label, "A stopped extension is not reported as the app quitting")
+    try expect(report("backend.ips")?.component == "backend" && report("a1.ips")?.bundle == "test.editor", "A helper next to the main program is not the app")
     try expect(report("compiler.ips")?.section == .other && report("compiler.ips")?.name == "compiler" && report("compiler.ips")?.launcher == "Editor",
                "A tool inside Xcode is listed as itself, with the app that ran it")
     try expect(report("w.diag")?.kind == .disk && report("w.diag")?.detail == "6분 49초 동안 " + diskText(8_589_940_000) + " 기록" &&
@@ -72,11 +78,11 @@ import Foundation
                Set(list.reports.filter { $0.section == .mac }.map(\.kind)) == [.panic, .shutdown], "Restarts and slow shutdowns belong to the Mac")
 
     let groups = list.groups([.app])
-    try expect(groups.count == 1 && groups[0].reports.count == 4 && groups[0].latest.id == report("a1.ips")?.id &&
+    try expect(groups.count == 1 && groups[0].reports.count == 5 && groups[0].latest.id == report("a1.ips")?.id &&
                groups[0].summary.contains("3회"), "Group an app's reports, newest first")
     // Same second, name and kind would otherwise give the timeline duplicate row IDs.
     let rows = ActivityRow.timeline(memory: [], power: [], disk: [], events: [], reports: list.reports, now: now)
-    try expect(Set(rows.map(\.id)).count == rows.count && rows.filter { $0.title.hasPrefix("Editor") }.count == 3 && rows[0].detail.hasPrefix("2회"),
+    try expect(Set(rows.map(\.id)).count == rows.count && rows.filter { $0.title.hasPrefix("Editor") }.count == 4 && rows[0].detail.hasPrefix("2회"),
                "Join repeated crashes into one row and keep separate ones apart")
     try expect(ActivityRow.timeline(memory: [], power: [], disk: [], events: [], reports: list.reports, now: now, scope: .latest).isEmpty,
                "App names from reports never reach widgets")
@@ -85,6 +91,9 @@ import Foundation
 
     try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: system.path)
     defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: system.path) }
+    let notes = [ReportList.note(nil), ReportList.note(ReportList()), ReportList.note(list), ReportList.note(ReportList(deniedFolders: 1))]
+    try expect(Set(notes).count == 4 && notes[2].contains("이전 오류") && notes[3].contains("읽지 못한"),
+               "An empty hour does not claim that there are no reports at all")
     let limited = ReportList.read([user, system], now: now, resolve: { _ in nil })
     try expect(limited.deniedFolders == 1 && !limited.reports.isEmpty, "Say so when a report folder cannot be read")
 }

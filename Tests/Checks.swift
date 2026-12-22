@@ -59,7 +59,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         _ = l.moveToTrash(body) { _ in }
         try expect(resets.isEmpty, "Permissions stay unless asked")
         let cleared = l.moveToTrash(body, permissions: recorder) { _ in try expect(resets == [appID], "Reset while the app is still in place") }
-        try expect(resets == [appID] && cleared.moved.count == 1 && cleared.notes.first?.contains("초기화했어요") == true, "Reset permissions along with the app")
+        try expect(resets == [appID] && cleared.moved.count == 1 && cleared.notes.first?.contains("초기화했습니다") == true, "Reset permissions along with the app")
         _ = l.moveToTrash(found.filter { $0.kind != .app }, permissions: recorder) { _ in }
         var outdated = body[0]
         outdated.stamp.inode += 1
@@ -194,6 +194,12 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(names.contains { $0.hasPrefix("my-test-") } && !names.contains(appID + ".plist"), "Throwaway test settings")
         try expect(names.contains("net.elsewhere.gone") && !names.contains("org.dachshouse.gone"), "A remaining app of the same vendor protects data")
         try expect(names.contains("GoneVendor") && !names.contains("TinyVendor"), "Large vendor caches")
+        try agent("net.running.syncd", "/bin/ls")
+        try agent("net.orphaned.app.helper", "/bin/ls")
+        for path in ["net.running.syncd/state.db", "net.running.syncd.extra/a", "net.running.other/a", "net.orphaned.app/a"] { try write("Library/Application Support/" + path) }
+        let served = Set(l.leftovers(apps: apps).map { $0.url.lastPathComponent })
+        try expect(!served.contains("net.running.syncd") && !served.contains("net.running.syncd.extra"), "A background service without an app keeps its data")
+        try expect(served.contains("net.running.other") && served.contains("net.orphaned.app"), "A helper left behind does not hide the data of its removed app")
         // One vendor spread over many folders reads as one group
         try write("Library/HTTPStorages/com.gonevendor.helper/a")
         try write("Library/Application Support/com.gonevendor.desk/a")
@@ -210,6 +216,14 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try write("FakeTrash/.DS_Store")
         let bin = TrashBin.scan([url("FakeTrash"), url("NoSuchVolume")])
         try expect(bin.items.map(\.url.lastPathComponent) == ["Big.app", "small"] && bin.summary?.hasPrefix("2개") == true, "Trash lists largest first and ignores unreadable extra volumes")
+        let measured = bin.items.map { TrashItem(url: $0.url, usage: Usage(url("NoSuchFile")), added: $0.added, stamp: $0.stamp) }
+        try expect(TrashBin.scan([url("FakeTrash")], known: measured).bytes == bin.bytes, "A size that could not be read is not kept")
+        let known = bin.items.map { TrashItem(url: $0.url, usage: Usage(url("FakeTrash/small")), added: $0.added, stamp: $0.stamp) }
+        try write("FakeTrash/Later.app/blob", Data(repeating: 1, count: 300_000))
+        try write("FakeTrash/small", Data(repeating: 1, count: 100_000))
+        try fm.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: url("FakeTrash/small").path)
+        let again = TrashBin.scan([url("FakeTrash")], known: known)
+        try expect(again.items.map(\.url.lastPathComponent) == ["Later.app", "small", "Big.app"], "Listing again measures only new and changed items")
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: url("FakeTrash").path)
         let locked = TrashBin.scan([url("FakeTrash")])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url("FakeTrash").path)
@@ -254,6 +268,15 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         var venvRoot = l
         venvRoot.projectRoots = [url("Work/thesis")]
         try expect(venvRoot.devRules().allSatisfy { !$0.url.path.hasPrefix(url("Work/thesis").path) }, "Never offer a project root as a virtual environment")
+        for path in ["Library/Application Support/Host/Extension/package.json", "Library/Application Support/Host/Extension/node_modules/a.js"] { try write(path) }
+        var homeRoot = l
+        homeRoot.projectRoots = [base]
+        let everywhere = homeRoot.devRules().map(\.url.path)
+        try expect(everywhere.contains(url("Work/web/node_modules").path) && !everywhere.contains { $0.hasPrefix(url("Library/Application Support").path) },
+                   "With home as a project folder, extensions other apps installed in Library stay out")
+        for path in ["token", "accelerate/default_config.yaml", "lerobot/me/recorded/a", "hub/models--a/blob", "datasets/a/b", "xet/shard"] { try write(".cache/huggingface/" + path) }
+        let hugging = l.devRules().compactMap { $0.item() }.map(\.url.path).filter { $0.contains("huggingface") }
+        try expect(Set(hugging) == Set(["hub", "datasets", "xet"].map { url(".cache/huggingface/" + $0).path }), "Downloads can go; the Hugging Face login, settings and recordings stay")
         try expect(devRules.filter { $0.url.path.hasPrefix(url(derived).path) }.map(\.title) == ["App"],
                    "Keep archives and exported apps in DerivedData")
         let built = outputs.first { $0.title == "ios/.build/run" }!.item()!
@@ -272,6 +295,10 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(watch.last!.bytes > watch.before!.bytes && watch.last!.rows.count == 2, "Folder growth and previous measurement")
         let loaded = try JSONDecoder().decode(Watched.self, from: JSONEncoder().encode(watch))
         try expect(loaded.before?.bytes == watch.before?.bytes && loaded.last?.bytes == watch.last?.bytes, "Snapshot round trip")
+        try write("Linked/one", Data(repeating: 1, count: 1 << 20))
+        let single = Usage(url("Linked")).bytes
+        for name in ["two", "three"] { try fm.linkItem(at: url("Linked/one"), to: url("Linked/" + name)) }
+        try expect(single >= 1 << 20 && abs(Usage(url("Linked")).bytes - single) < 3, "Several names of one file take up its space once")
         try expect(VolumePoint.read() != nil, "System disk capacity")
         let prefix = url("test-brew")
         var managed = l
@@ -309,7 +336,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             _ = try await managed.removeCask(plan, permissions: recorder) { _ in throw HouseError("중단") }
             throw TestFailure(message: "A failed cask removal was reported as done")
         } catch let error as HouseError {
-            try expect(resets == [appID, appID] && error.message.contains("중단") && error.message.contains("초기화했어요"), "A failed cask removal says permissions were reset")
+            try expect(resets == [appID, appID] && error.message.contains("중단") && error.message.contains("초기화했습니다"), "A failed cask removal says permissions were reset")
         }
         resets = []
         let caskReport = try await managed.removeCask(plan) { cask in
@@ -366,7 +393,8 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         }
         // Moving a downloaded copy into Applications
         func house(_ path: String, build: Int, bundle: String? = nil) throws {
-            let info: [String: String] = ["CFBundleIdentifier": bundle ?? appID, "CFBundleVersion": String(build), "CFBundlePackageType": "APPL"]
+            let info: [String: String] = ["CFBundleIdentifier": bundle ?? appID, "CFBundleVersion": String(build),
+                                          "CFBundleShortVersionString": "0.0.\(build)", "CFBundlePackageType": "APPL"]
             try write(path + "/Contents/Info.plist", try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0))
         }
         try house("Downloads/DachsHouse.app", build: 5)
@@ -375,9 +403,11 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let downloaded = Relocation(running: url("Downloads/DachsHouse.app"), home: base, applications: url("Installed"))
         try expect(downloaded.needed && !downloaded.leavesOriginal && !downloaded.installedIsCurrent, "A newer unpacked copy offers to replace the installed one")
         try expect(!Relocation(running: url("Applications/DachsHouse.app"), home: base, applications: url("Installed")).needed, "An installed copy stays put")
+        try expect(Relocation(running: url("Downloads/DachsHouse 2.app"), home: base, applications: url("Installed")).destination == downloaded.destination,
+                   "A second download replaces the installed app instead of joining it")
         var binned = [String]()
         try downloaded.perform { binned.append($0.path); try fm.moveItem(at: $0, to: url("Binned-" + UUID().uuidString)) }
-        try expect(binned.count == 2 && binned[0].hasSuffix("/previous.app") && binned[0].hasPrefix(url("Installed/.DachsHouse-").path)
+        try expect(binned.count == 2 && binned[0].hasSuffix("/DachsHouse 0.0.4.app") && binned[0].hasPrefix(url("Installed/.DachsHouse-").path)
                    && binned[1] == url("Downloads/DachsHouse.app").path, "The old copy and the unpacked one go to the Trash")
         try expect(Relocation.buildNumber(url("Installed/DachsHouse.app")) == 5, "The new copy is in place")
         let mark = try runCommand(URL(fileURLWithPath: "/usr/bin/xattr"), ["-p", "com.apple.quarantine", url("Installed/DachsHouse.app/Contents/Info.plist").path])
@@ -403,6 +433,13 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(l.tidyRefusal(base) != nil && l.tidyRefusal(url("Library")) != nil && l.tidyRefusal(url(".claude")) != nil, "Home, Library and hidden folders cannot be tidied")
         try fm.createDirectory(at: url("Docs"), withIntermediateDirectories: true)
         try expect(l.tidyRefusal(url("Docs")) == nil, "An ordinary folder can be tidied")
+        // Every Mac has this volume beside the one that holds the home folder.
+        let elsewhere = URL(fileURLWithPath: "/System/Volumes/Preboot")
+        try expect(Layout.moveRefusal(into: url("Docs"), from: [base]) == nil && Layout.moveRefusal(into: url("Docs"), from: [elsewhere, base]) == nil
+                   && Layout.moveRefusal(into: elsewhere, from: []) == nil, "Files can move into a folder on their own disk")
+        try expect(Layout.moveRefusal(into: elsewhere, from: [base])?.hasPrefix(Layout.otherVolume) == true, "A folder on another disk is refused when it is chosen, not file by file later")
+        try expect(RuleCondition(.name, .contains, "가").givesWord && !RuleCondition(.name, .lacks, "가").givesWord && !RuleCondition(.tag, .isNot, "가").givesWord
+                   && !RuleCondition(.ext, .is, "pdf").givesWord && !RuleCondition(.source, .exists).givesWord, "Only a word that was found can name a folder")
         let same = Data(repeating: 42, count: 200_000)
         try aged("Downloads/report.pdf", same)
         try aged("Docs/report.pdf", same)
@@ -544,6 +581,14 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(DateStyle.nested.parts(day) == ["2026", "12"] && DateStyle.quarter.parts(day) == ["2026년 4분기"] && DateStyle.compact.parts(day) == ["202612"], "Date formats")
         try expect(dateInName("보고서 261208.hwp").map { DateStyle.day.parts($0) } == ["2026-12-08"] && dateInName("회의록 2026-03.docx").map { DateStyle.yearMonth.parts($0) } == ["2026-03"], "Dates written in names")
         try expect(dateInName("견적서 1234.pdf") == nil && dateInName("IMG_99999999.jpg") == nil, "Numbers that are not dates")
+        for (name, day) in [("견적서 191105.pdf", "2019-11-05"), ("보고서_200512_최종.hwp", "2020-05-12"), ("회의록 202612.docx", "2026-12-01"), ("홍길동 850315.pdf", "1985-03-15"),
+                            ("급여 2026년 12월.pdf", "2026-12-01"), ("회의록 26년 3월 9일.docx", "2026-03-09"), ("회의록 2026.12.8.docx", "2026-12-08"), ("기록 2026-12 3차.txt", "2026-12-01"),
+                            ("회의록 2026.1.8.docx", "2026-01-08"), ("공문(2026. 1. 8.).hwp", "2026-01-08"), ("사진 2026-1-15 (2).zip", "2026-01-15"),
+                            ("급여 2026년 12월.pdf".decomposedStringWithCanonicalMapping, "2026-12-01")] {
+            try expect(dateInName(name).map { DateStyle.day.parts($0) } == [day], "Date in " + name)
+        }
+        try expect(dateInName("2026년 13월.pdf") == nil && dateInName("3년 5월분.pdf") == nil && dateInName("2026.1 초안.pdf") == nil && dateInName("2026.2.30.pdf") == nil,
+                   "Dates need a real day, month and year")
         try expect(dateInName("보고서 20260229.pdf") == nil && dateInName("보고서 20240229.pdf") != nil,
                    "Invalid calendar dates do not roll over to the next month")
         // Word lists are picked or pasted rather than typed one by one
@@ -602,14 +647,19 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         dueLater.autoSort = 6
         dueLater.lastAuto = Date().addingTimeInterval(-3600)
         try expect(!dueLater.autoDue(), "An automatic run waits for its interval")
-        let autoRun = l.autoSort(auto)
+        dueLater.lastAuto = Date().addingTimeInterval(30 * 86400)
+        try expect(dueLater.autoDue(), "A run recorded while the clock was ahead does not block the next ones")
+        let early = l.autoSort(auto)
+        try expect(early.moved.isEmpty && early.failed.isEmpty && fm.fileExists(atPath: url("Auto/a.pdf").path), "A file with an old date that arrived just now waits an hour")
+        let settled = { (_: TidyFile) -> Date? in nil } // Every fixture arrived just now.
+        let autoRun = l.autoSort(auto, arrived: settled)
         try expect(autoRun.moved.count == 1 && fm.fileExists(atPath: url("Auto/문서/a.pdf").path) && fm.fileExists(atPath: url("Auto/b.pdf").path) && autoRun.trashed.isEmpty,
                    "An automatic run moves settled files only and never uses the Trash")
         try aged("Other/keep.txt")
         try fm.createSymbolicLink(at: url("Auto/Link"), withDestinationURL: url("Other"))
         try aged("Auto/resume.pdf")
         auto.rules = [SortRule(name: "Nested", conditions: [RuleCondition(.any, .is)], folder: "Link/New")]
-        let linked = l.autoSort(auto)
+        let linked = l.autoSort(auto, arrived: settled)
         try expect(linked.moved.isEmpty && !linked.failed.isEmpty && !fm.fileExists(atPath: url("Other/New").path),
                    "No directories are created through a link in the sort destination")
         try aged("Return/sub/item.pdf")
@@ -617,7 +667,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         back.sortTargets = [url("Return/sub").path]
         back.rules = [SortRule(name: "Transfer", conditions: [RuleCondition(.any, .is)], folder: "Stored")]
         back.rules[0].destination = url("Other").path
-        let moved = l.autoSort(back)
+        let moved = l.autoSort(back, arrived: settled)
         try fm.moveItem(at: url("Return"), to: url("ElsewhereReturn"))
         try fm.createSymbolicLink(at: url("Return"), withDestinationURL: url("ElsewhereReturn"))
         let redirected = TidyLog.undo(moved.moved)
