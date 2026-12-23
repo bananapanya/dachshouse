@@ -147,7 +147,7 @@ struct CaskSheet: View {
                 Text("Homebrew가 등록 정보와 패키지 구성 요소를 제거합니다. Cask 제거를 되돌리려면 다시 설치해야 합니다.").font(.callout)
                 if !c.actions.isEmpty { Text("영수증에 등록된 작업  ·  " + c.actions.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary) }
                 if c.attention {
-                    Label("터미널에서 제작사 제거 절차가 실행됩니다. 필요한 경우 터미널에서 관리자 인증을 요청합니다.", systemImage: "terminal")
+                    Label("터미널에서 제작사의 제거 절차를 실행합니다. 관리자 인증이 필요하면 터미널에서 묻습니다.", systemImage: "terminal")
                         .font(.callout).foregroundStyle(Ink.clay)
                 }
                 Divider()

@@ -477,7 +477,7 @@ struct SortRulesSheet: View {
                         Button { shift(-1) } label: { Image(systemName: "arrow.up") }.help("우선순위 올리기").accessibilityLabel("우선순위 올리기").disabled(index == 0 || index == nil)
                         Button { shift(1) } label: { Image(systemName: "arrow.down") }.help("우선순위 내리기").accessibilityLabel("우선순위 내리기").disabled(index == nil || index == rules.count - 1)
                     }
-                    Text("드래그해 우선순위를 변경하세요.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text("끌어서 순서를 바꾸세요.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }.frame(width: 230)
                 Divider().padding(.horizontal, 12)
                 if let i = index {
@@ -849,7 +849,7 @@ struct SuggestionPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(source + "에 자주 나온 단어").font(.headline)
-            Text("파일 \(files)개에서 찾은 단어 · 숫자는 해당 단어를 포함한 파일 수")
+            Text("파일 \(files)개에서 찾은 단어 · 숫자는 그 단어가 들어 있는 파일 수")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("찾기", text: $filter).textFieldStyle(.roundedBorder)
             if let items {
@@ -867,7 +867,7 @@ struct SuggestionPicker: View {
                         }
                     }.padding(.vertical, 2)
                     if matching.count > shown.count {
-                        Text("빈도순 상위 \(shown.count)개 표시 · 나머지 \(matching.count - shown.count)개는 검색 가능").font(.caption).foregroundStyle(.secondary)
+                        Text("자주 나온 순으로 \(shown.count)개 표시 · 나머지 \(matching.count - shown.count)개는 검색으로 찾기").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 let common = items.filter { $0.count >= 2 && !chosen.contains($0.word.lowercased()) }.map(\.word)

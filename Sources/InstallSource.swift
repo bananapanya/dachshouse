@@ -135,7 +135,7 @@ func identifySource(_ url: URL, catalog: CaskCatalog, pkg: (URL)->[String] = ins
     if let subject = signing(url), subject.hasPrefix("Developer ID Application:") {
         return .init(channel: .external, evidence: subject, vendorTool: uninstaller)
     }
-    return .init(channel: .unknown, evidence: "설치 출처를 특정할 근거 부족", vendorTool: uninstaller)
+    return .init(channel: .unknown, evidence: "설치 출처를 알 수 있는 기록 없음", vendorTool: uninstaller)
 }
 
 extension Layout {

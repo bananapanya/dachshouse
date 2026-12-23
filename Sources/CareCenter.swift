@@ -136,7 +136,7 @@ enum CareSection: String, CaseIterable {
         Task {
             if startBackup {
                 let ok = await Task.detached { CareProbe.run("/usr/bin/tmutil", ["startbackup"]) != nil }.value
-                backupMessage = ok ? "백업 시작 요청 완료 · 완료 여부는 ‘백업 확인’에서 확인하세요." : "백업 시작 여부 불명 · Time Machine 설정을 확인하세요."
+                backupMessage = ok ? "백업을 시작하도록 요청했습니다. 끝났는지는 ‘백업 확인’을 눌러 보세요." : "백업이 시작됐는지 확인하지 못했습니다. Time Machine 설정에서 확인하세요."
             }
             backup = await Task.detached { BackupStatus.read() }.value
             busy.remove(.backup)
@@ -220,7 +220,7 @@ enum CareSection: String, CaseIterable {
             do {
                 if value { try SMAppService.mainApp.register() }
                 else { try await SMAppService.mainApp.unregister() }
-            } catch { errors[.startup] = "설정 변경 확인 불가 · 앱 설치 위치와 로그인 항목 설정을 확인하세요." }
+            } catch { errors[.startup] = "설정이 바뀌었는지 확인하지 못했습니다. 앱 설치 위치와 로그인 항목 설정을 확인하세요." }
             readLogin()
             busy.remove(.startup)
         }

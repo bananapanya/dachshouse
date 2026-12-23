@@ -152,7 +152,7 @@ extension Layout {
                 }
                 guard !failedBundle else { fail("앱 본체 이동 실패"); continue }
                 guard let rule = rules[path], item.kind == rule.kind, rule.currentStamp() == item.stamp else {
-                    fail("검사 후 변경되었거나 이동 대상에서 제외됨. 다시 검사하세요"); continue
+                    fail("검사 후 바뀌었거나 옮길 대상에서 빠졌습니다. 다시 검사하세요"); continue
                 }
                 if let reason = rule.inUse { fail(reason); continue }
                 var current = item

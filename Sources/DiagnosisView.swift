@@ -30,7 +30,7 @@ struct DiagnosisView: View {
                              "   ·   발열 " + ProcessInfo.processInfo.thermalState.label +
                              "   ·   스왑 " + memoryText(memory.reading?.swapUsed))
                             .monospacedDigit()
-                        if !log.rising.isEmpty { Text("메모리가 지속적으로 늘어난 앱 \(log.rising.count)개").font(.caption.bold()) }
+                        if !log.rising.isEmpty { Text("메모리가 계속 늘어난 앱 \(log.rising.count)개").font(.caption.bold()) }
                     }
                 }
                 Spacer()
@@ -181,7 +181,7 @@ struct DiagnosisView: View {
                 }
             }
         }
-        Text("최대 2시간 기록 · 약 15분간 3개 구간에서 연속 증가하고 총 256MB 이상, 20% 이상 늘면 표시합니다. 누수 여부는 별도 확인이 필요합니다.")
+        Text("최대 2시간 기록 · 약 15분간 3개 구간에서 연속 증가하고 총 256MB 이상, 20% 이상 늘면 표시합니다. 이것만으로 메모리 누수라고 볼 수는 없습니다.")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 }

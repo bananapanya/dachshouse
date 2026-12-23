@@ -789,7 +789,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         Task {
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try await locations.removeCask(plan, permissions: clearPermissions ? .live : nil) }.value
-                let details = "Cask 제거 완료. 추가로 휴지통에 옮긴 파일 " + String(result.moved.count) + "개."
+                let details = "Cask를 제거했습니다. 함께 휴지통으로 옮긴 파일 " + String(result.moved.count) + "개."
                 record(.init(kind: .uninstall, date: Date(), count: result.moved.count))
                 notice = Notice(title: plan.app.name + " 제거 완료", detail: ([details] + result.notes + result.failed).joined(separator: "\n"), trashed: !result.moved.isEmpty)
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
@@ -959,7 +959,7 @@ extension HouseModel {
                     if s.versionAction == .trash { action = .trash }
                     else if let folder = l.backupFolder(for: f, s) { action = .move(folder) }
                     else {
-                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리가 허용된 폴더 중 정리할 폴더 밖에 있는 곳을 백업 위치로 선택하세요.")
+                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리할 폴더 밖에 있고 정리할 수 있는 폴더를 백업 위치로 고르세요.")
                         return
                     }
                     items.append(TidyItem(file: f, check: .version(keeper: keeper, key: key), action: action))
@@ -1009,7 +1009,7 @@ extension HouseModel {
             record(.init(kind: auto ? .autoSort : .sort, date: Date(), count: report.moved.count))
             tidyLog.add(TidyBatch(date: Date(), auto: auto, moves: report.moved))
             do { try tidyLog.write() }
-            catch { return "되돌리기 기록 저장 실패. 앱을 종료하기 전까지만 되돌릴 수 있습니다.\n" + error.localizedDescription }
+            catch { return "되돌리기 기록을 저장하지 못했습니다. 앱을 종료하기 전까지만 되돌릴 수 있습니다.\n" + error.localizedDescription }
         }
         return nil
     }
@@ -1039,7 +1039,7 @@ extension HouseModel {
                 else { detail += "\n\n이 묶음은 기록에 남겨 두었습니다. 되돌리기를 다시 누르면 그 전에 옮긴 묶음을 복원합니다." }
             }
             do { try tidyLog.write() }
-            catch { detail += "\n\n되돌리기 기록 저장 실패. " + error.localizedDescription }
+            catch { detail += "\n\n되돌리기 기록을 저장하지 못했습니다. " + error.localizedDescription }
             // Paths in the lists are stale now; the files are back where a new scan will find them.
             for stop in tidyStops.values { stop.set() }
             tidyGone.removeAll()

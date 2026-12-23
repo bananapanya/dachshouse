@@ -13,7 +13,7 @@ struct UpdatePanel: View {
             CareAction(title: "앱 업데이트", button: "앱 목록 확인", busy: center.busy.contains(.updates)) {
                 center.checkUpdates(model.layout)
             }
-            CareHint("App Store 조회 시 선택한 앱의 번들 ID와 지역을 Apple에 보냅니다. Homebrew 조회도 네트워크를 사용할 수 있습니다.")
+            CareHint("App Store에서 버전을 조회하면 선택한 앱의 번들 ID와 지역을 Apple에 보냅니다. Homebrew 조회도 네트워크를 쓸 수 있습니다.")
             if let report = center.updates {
                 HStack {
                     ListSearch(placeholder: "앱 검색", text: $search).frame(maxWidth: 190)
@@ -104,7 +104,7 @@ struct StartupPanel: View {
                 Spacer()
                 Button("로그인 항목 설정") { SMAppService.openSystemSettingsLoginItems() }
             }
-            CareHint("DachsHouse 실행 후 코어 1개의 50% 이상을 사용한 시간을 합산합니다. 로그인 항목 등록만으로 실행 원인을 알 수 없습니다.")
+            CareHint("DachsHouse 실행 후 코어 1개의 50% 이상을 사용한 시간을 합산합니다. 로그인 항목에 있어도 그 때문에 실행됐다고 단정할 수는 없습니다.")
             if let session = memory.startup {
                 let label = session.interrupted ? "중단" : session.active ? "측정 중" : "완료"
                 Text("\(label)  ·  \(session.elapsed)초  ·  \(session.samples)회  ·  " + dayTime(session.start)).font(.headline)
@@ -139,7 +139,7 @@ struct QualityPanel: View {
     var body: some View {
         CareCard {
             CareAction(title: "인터넷 품질", button: "측정 시작…", busy: center.busy.contains(.network)) { confirm = true }
-            CareHint("응답 지연과 양방향 속도 측정 시 데이터를 많이 사용합니다.")
+            CareHint("응답 지연과 양방향 속도를 재는 동안 데이터를 많이 씁니다.")
             if let sample = center.quality {
                 HStack {
                     metric("유휴 지연", sample.latency, "ms")

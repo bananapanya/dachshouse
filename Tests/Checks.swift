@@ -146,7 +146,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try fm.moveItem(at: cache.url, to: url("moved-cache"))
         try fm.createSymbolicLink(at: cache.url, withDestinationURL: url("moved-cache"))
         let swapped = l.moveToTrash([cache]) { _ in throw TestFailure(message: "Should not execute") }
-        try expect(swapped.moved.isEmpty && swapped.failed.first?.contains("변경") == true, "Reject a path replaced with a link")
+        try expect(swapped.moved.isEmpty && swapped.failed.first?.contains("검사 후 바뀌었거나") == true, "Reject a path replaced with a link")
         ai = l.aiRules().compactMap { $0.item() }
         try expect(!ai.contains { $0.id == cache.id }, "Do not offer links for removal")
         let orphan = "org.dachshouse.missing-" + a

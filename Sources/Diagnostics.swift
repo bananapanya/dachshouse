@@ -251,7 +251,7 @@ struct Diagnostics {
             lastGrowthAlert[group.id] = date
             if tracked.contains(group.id) { names.append(group.app.name) }
             add(.init(date: date, title: group.app.name + " 메모리 증가 지속",
-                      detail: "15분 이상 세 구간에서 연속 증가 · 누수 여부는 추가 확인 필요",
+                      detail: "15분 이상 세 구간에서 연속 증가 · 메모리 누수인지는 따로 확인 필요",
                       apps: [DiagnosticApp(group, change: trace.recentChange, cpu: cpu[group.id])]))
         }
         return names

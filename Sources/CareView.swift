@@ -153,7 +153,7 @@ private struct BackupPanel: View {
         }.alert("Time Machine 백업을 시작할까요?", isPresented: $confirm) {
             Button("취소", role: .cancel) {}
             Button("백업 요청") { center.checkBackup(startBackup: true) }
-        } message: { Text("설정된 백업 디스크와 네트워크를 사용할 수 있습니다. 완료 여부는 ‘백업 확인’에서 확인하세요.") }
+        } message: { Text("설정된 백업 디스크와 네트워크를 사용할 수 있습니다. 끝났는지는 ‘백업 확인’을 눌러 보세요.") }
     }
 }
 
@@ -182,10 +182,10 @@ private struct WarningPanel: View {
                     Text("하루 약 \(diskText(forecast.dailyLoss)) 감소  ·  \(target)%까지 약 \(forecast.days)일").font(.headline)
                     CareHint(dayTime(forecast.start) + " 이후 감소 추세 기준")
                 } else {
-                    CareHint("도달일 예측에는 최근 7일 중 72시간 이상 이어진 감소 추세가 필요합니다.")
+                    CareHint("최근 7일 중 줄어드는 추세가 72시간 이상 이어져야 도달일을 예상합니다.")
                 }
             } else { CareHint("디스크 용량 확인 불가") }
-            CareHint("앱 실행 중에만 알립니다. 기준보다 2%p 이상 회복되면 다음 알림이 활성화됩니다.")
+            CareHint("앱 실행 중에만 알립니다. 한 번 알린 뒤에는 기준보다 2%p 이상 회복돼야 다시 알립니다.")
         }
         SpaceComparisonView(model: model)
         HStack {

@@ -268,7 +268,7 @@ enum ProjectLink {
     center.paragraphSpacing = 6
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                                                .foregroundColor: NSColor.labelColor, .paragraphStyle: center]
-    let credits = NSMutableAttributedString(string: "Mac 상태 확인 및 파일 정리\n", attributes: base)
+    let credits = NSMutableAttributedString(string: "Mac 상태 확인과 파일 정리\n", attributes: base)
     let links = [("웹사이트", ProjectLink.website), ("GitHub", ProjectLink.repository),
                  ("문의", ProjectLink.issues), ("후원하기", ProjectLink.sponsor)]
     for (index, (title, url)) in links.enumerated() {

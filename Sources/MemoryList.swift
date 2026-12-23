@@ -118,7 +118,7 @@ struct MemoryList: View {
                         .help("이후 실행한 앱은 첫 측정값 기준")
                 }
                 Button("기준 재설정") { monitor.resetBaseline() }.controlSize(.small).disabled(monitor.processes == nil)
-                    .help("현재 사용량을 앱과 프로세스의 새 비교 기준으로 저장")
+                    .help("지금 사용량을 앱과 프로세스의 새 비교 기준으로 삼습니다")
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 38)
         }.panelStyle()
             .onChange(of: showProcesses) { _, _ in
@@ -269,7 +269,7 @@ struct MemoryQuitSheet: View {
                     }
                 }
             }.frame(height: min(185, CGFloat(plan.groups.count) * 34))
-            Text("실제로 확보한 메모리는 표시된 사용량과 다를 수 있습니다.").font(.caption).foregroundStyle(.secondary)
+            Text("실제로 늘어나는 메모리는 표시된 사용량과 다를 수 있습니다.").font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("취소") { dismiss() }.keyboardShortcut(.cancelAction)
