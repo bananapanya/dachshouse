@@ -213,6 +213,15 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(names.contains { $0.hasPrefix("my-test-") } && !names.contains(appID + ".plist"), "Throwaway test settings")
         try expect(names.contains("net.elsewhere.gone") && !names.contains("org.dachshouse.gone"), "A remaining app of the same vendor protects data")
         try expect(names.contains("GoneVendor") && !names.contains("TinyVendor"), "Large vendor caches")
+        // The paths a selection would carry: a listing may spell the folder above differently from the fixture.
+        let goneVendor = l.leftovers(apps: apps).first { $0.url.lastPathComponent == "GoneVendor" }!.url.path
+        let tinyVendor = URL(fileURLWithPath: goneVendor).deletingLastPathComponent().appendingPathComponent("TinyVendor").path
+        let narrowed = l.leftovers(apps: apps, only: [goneVendor, tinyVendor])
+        try expect(narrowed.contains { $0.url.path == goneVendor && $0.measured?.bytes ?? 0 >= 100_000_000 } && !narrowed.contains { $0.url.path == tinyVendor }
+                   && narrowed.contains { $0.url.lastPathComponent == "net.elsewhere.gone" },
+                   "A move measures the selected vendor caches only, still refuses a small one, and knows every other leftover")
+        try expect(!l.leftovers(apps: apps, only: []).contains { $0.url.path == goneVendor }, "A vendor cache that was not selected is not measured for a move")
+        try expect(l.leftovers(apps: apps).first { $0.url.path == goneVendor }?.item()?.size.bytes ?? 0 >= 100_000_000, "The row shows the size the rule already measured")
         try agent("net.running.syncd", "/bin/ls")
         try agent("net.orphaned.app.helper", "/bin/ls")
         for path in ["net.running.syncd/state.db", "net.running.syncd.extra/a", "net.running.other/a", "net.orphaned.app/a"] { try write("Library/Application Support/" + path) }
@@ -284,6 +293,16 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let outputs = devRules.filter { $0.url.path.hasPrefix(url("Work").path) }
         try expect(Set(outputs.map(\.title)) == ["web/node_modules", "rust/target/debug", "ios/.build/run", "kept/.next", "py/.venv"],
                    "Keep tracked folders, repositories, failed Git checks and projects that share a virtual environment's folder")
+        let untracked = url("Work/web/node_modules").path, committed = url("Work/kept/node_modules").path, npm = url(".npm/_cacache").path
+        let selectedOnly = Set(dev.devRules(only: [untracked, committed]).map(\.url.path))
+        try expect(selectedOnly.contains(untracked) && !selectedOnly.contains(committed) && !selectedOnly.contains(url("Work/rust/target/debug").path),
+                   "A move asks about the selected build folders only, and a committed one is still refused")
+        let toolsOnly = Set(dev.devRules(only: [npm]).map(\.url.path))
+        try expect(toolsOnly.contains(npm) && !toolsOnly.contains(untracked) && Set(devRules.map(\.url.path)).isSuperset(of: toolsOnly),
+                   "A tool cache alone needs no walk through the projects")
+        var twice = dev
+        twice.projectRoots += [url("Work/web")]
+        try expect(twice.devRules().filter { $0.url.path == untracked }.count == 1, "Project folders that overlap list a build folder once")
         var venvRoot = l
         venvRoot.projectRoots = [url("Work/thesis")]
         try expect(venvRoot.devRules().allSatisfy { !$0.url.path.hasPrefix(url("Work/thesis").path) }, "Never offer a project root as a virtual environment")
@@ -495,8 +514,24 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try aged("Incoming/big.zip", Data())
         try aged("Incoming/big.zip.part")
         try aged("Incoming/done.zip")
+        try aged("Incoming/disk.iso")
+        try aged("Incoming/disk.iso.aria2")
+        try aged("Incoming/film.mkv.!qB")
+        try aged("Incoming/setup.dmg.fdmdownload")
         try expect(l.tidyFiles([url("Incoming")], recursive: false).map(\.name) == ["done.zip"],
-                   "A download in progress and the empty file that holds its name are left alone")
+                   "A download in progress, whichever app is fetching it, and the file that holds its name are left alone")
+        try aged("Sizes/small.bin", Data(repeating: 1, count: 10))
+        try aged("Sizes/deep/big.bin", Data(repeating: 1, count: 5000))
+        let everyFile = l.tidyFiles([url("Sizes")], recursive: true)
+        let walked = l.tidyFiles([url("Sizes")], recursive: true) { $0.st_size >= 5000 }
+        try expect(everyFile.count == 2 && walked.map(\.name) == ["big.bin"] && walked[0].id == everyFile.first { $0.name == "big.bin" }?.id,
+                   "Dropping files while walking lists the same ones as filtering afterwards")
+        let halted = TidyStop()
+        halted.set()
+        try expect(contentDigest(dupes[0].files[0]) != nil && contentDigest(dupes[0].files[0], stop: halted) == nil
+                   && l.tidyGroups(.duplicates, roots: tidyRoots, settings: tidy, stop: halted).isEmpty
+                   && l.tidyFiles(tidyRoots, recursive: true, stop: halted).isEmpty,
+                   "A scan that was stopped reads nothing more and calls nothing a copy")
         try write("Exclusive/a", Data("a".utf8))
         try write("Exclusive/b", Data("b".utf8))
         try expect((try? renameExclusive(url("Exclusive/a"), url("Exclusive/b"))) == nil && fm.fileExists(atPath: url("Exclusive/a").path)
@@ -514,6 +549,21 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(allCopies.trashed.isEmpty && binnedTidy.isEmpty, "Every copy of a file is never trashed at once")
         let outside = l.applyTidy(dupItems, settings: tidy, roots: [url("Docs")]) { binnedTidy.append($0.path) }
         try expect(outside.trashed.count == 1 && binnedTidy == [url("Docs/sub/report (1).pdf").path], "Only files in the folders still turned on are touched")
+        // Docs is on and Docs/sub, listed on its own, is switched off.
+        let subOff: Set<String> = [url("Docs/sub").path]
+        let aroundSub = l.tidyGroups(.duplicates, roots: tidyRoots, settings: tidy, off: subOff)
+        try expect(aroundSub.count == 1 && Set(aroundSub[0].files.map(\.id)) == [url("Downloads/report.pdf").path, url("Docs/report.pdf").path]
+                   && l.tidyGroups(.large, roots: tidyRoots, settings: { var s = tidy; s.largeMinimum = 1; return s }(), off: subOff)
+                       .allSatisfy { !$0.files[0].id.hasPrefix(url("Docs/sub").path + "/") },
+                   "A folder switched off inside one that is on is not walked into")
+        binnedTidy = []
+        let keptOff = l.applyTidy(dupItems, settings: tidy, roots: tidyRoots, off: subOff) { binnedTidy.append($0.path) }
+        try expect(binnedTidy == [url("Downloads/report.pdf").path] && keptOff.failed.count == 1,
+                   "Its files stay even when a list made earlier still holds them, and the others still move")
+        binnedTidy = []
+        _ = l.applyTidy(dupItems, settings: tidy, roots: [url("Downloads"), url("Docs/sub")], off: [url("Docs").path]) { binnedTidy.append($0.path) }
+        try expect(Set(binnedTidy) == [url("Downloads/report.pdf").path, url("Docs/sub/report (1).pdf").path],
+                   "The nearest listed folder decides: one that is on inside one that is off is still tidied")
         binnedTidy = []
         let disappearing = l.applyTidy(dupItems, settings: tidy, roots: tidyRoots) { _ in
             try fm.moveItem(at: url("Docs/report.pdf"), to: url("shelved.pdf"))
@@ -672,6 +722,27 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let undoBlocked = TidyLog.undo(sortRun.moved.filter { $0.from.hasSuffix("견적서_A사.pdf") })
         let blocked = TidyLog.undo(sortRun.moved.filter { $0.from.hasSuffix("big.mov") }.map { m in TidyMove(from: url("Inbox/blocker.pdf").path, to: m.to, device: m.device, inode: m.inode, seconds: m.seconds, nanos: m.nanos) })
         try expect(undoBlocked.restored.count == 1 && blocked.restored.isEmpty && blocked.failed.first?.contains("같은 이름") == true, "Undo never replaces a file that took the old name")
+        // A file moved twice keeps its first move in the log while the second one cannot be put back
+        try aged("Twice/A/x.pdf")
+        try fm.createDirectory(at: url("Twice/B"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: url("Twice/C"), withIntermediateDirectories: true)
+        func hop(_ from: String, _ to: String) throws -> TidyMove {
+            try renameExclusive(url(from), url(to))
+            guard let s = Stamp(url(to).path) else { throw HouseError("moved file not found") }
+            return TidyMove(from: url(from).path, to: url(to).path, device: s.device, inode: s.inode, seconds: s.seconds, nanos: s.nanos)
+        }
+        let first = try hop("Twice/A/x.pdf", "Twice/B/x.pdf"), second = try hop("Twice/B/x.pdf", "Twice/C/x.pdf")
+        try aged("Twice/B/x.pdf")
+        let stuck = TidyLog.undo([second]), firstTry = TidyLog.undo([first])
+        try expect(stuck.restored.isEmpty && TidyLog.unrestored([second], restored: stuck.restored, movedOn: []).count == 1,
+                   "A move that cannot be put back yet stays in the log")
+        try expect(firstTry.restored.isEmpty && fm.fileExists(atPath: url("Twice/C/x.pdf").path) &&
+                   TidyLog.unrestored([first], restored: firstTry.restored, movedOn: [second.from]).count == 1,
+                   "An earlier move of the same file stays in the log while the later one is still there")
+        try expect(TidyLog.unrestored([first], restored: firstTry.restored, movedOn: []).isEmpty, "A move whose file is gone for good is dropped")
+        try fm.removeItem(at: url("Twice/B/x.pdf"))
+        try expect(TidyLog.undo([second]).restored.count == 1 && TidyLog.undo([first]).restored.count == 1 &&
+                   fm.fileExists(atPath: url("Twice/A/x.pdf").path), "Once the name is free, both moves are put back in turn")
         // Automatic sorting
         try aged("Auto/a.pdf")
         try aged("Auto/b.pdf", at: Date().addingTimeInterval(-1200))
@@ -686,7 +757,9 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(dueLater.autoDue(), "A run recorded while the clock was ahead does not block the next ones")
         let early = l.autoSort(auto)
         try expect(early.moved.isEmpty && early.failed.isEmpty && fm.fileExists(atPath: url("Auto/a.pdf").path), "A file with an old date that arrived just now waits an hour")
-        let settled = { (_: TidyFile) -> Date? in nil } // Every fixture arrived just now.
+        let unknown = l.autoSort(auto, arrived: { _ in nil })
+        try expect(unknown.moved.isEmpty && fm.fileExists(atPath: url("Auto/a.pdf").path), "A file whose arrival time cannot be read may have arrived just now, and waits")
+        let settled = { (_: TidyFile) -> Date? in .distantPast } // Every fixture arrived just now.
         let autoRun = l.autoSort(auto, arrived: settled)
         try expect(autoRun.moved.count == 1 && fm.fileExists(atPath: url("Auto/문서/a.pdf").path) && fm.fileExists(atPath: url("Auto/b.pdf").path) && autoRun.trashed.isEmpty,
                    "An automatic run moves settled files only and never uses the Trash")
@@ -747,7 +820,7 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try await checkMemory()
         try checkLifecycle()
         try checkAppResources(in: url("ResourceTest"))
-        try checkMenuOptions()
+        try await checkMenuOptions()
         try checkActivity()
         try checkAwake()
         try await checkDiagnostics()

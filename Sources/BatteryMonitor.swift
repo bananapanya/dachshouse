@@ -48,7 +48,8 @@ struct BatterySequence {
     @Published private(set) var highAlert: Int
     @Published var showMenu: Bool { didSet { preferences.set(showMenu, forKey: "batteryMenu") } }
     @Published var showPercentage: Bool { didSet { preferences.set(showPercentage, forKey: "batteryPercent") } }
-    private(set) var hasBattery = false
+    /// Published because it decides whether the item is in the menu bar (`HouseScenes`).
+    @Published private(set) var hasBattery = false
     var menuInserted: Bool {
         get { showMenu && hasBattery }
         // MenuBarExtra echoes its visibility when SwiftUI updates the status item.

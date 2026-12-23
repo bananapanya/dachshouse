@@ -8,6 +8,14 @@ import ImageIO
         cache.countLimit = 2
         return cache
     }()
+    /// A decoded sheet is about 6 MB and a baked cell a few KB. Sheets go once the requests that needed them are over.
+    private static var release: DispatchWorkItem?
+    private static func releaseSoon() {
+        release?.cancel()
+        let work = DispatchWorkItem { sheets.removeAllObjects() }
+        release = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
+    }
 
     static func image(_ pet: MenuPet, pose: PetPose, size: NSSize) -> NSImage? {
         let badged = pose == .charge || pose == .alert || pose == .sweat
@@ -23,6 +31,7 @@ import ImageIO
                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             sheets.setObject(image, forKey: name as NSString)
             sheet = image
+            releaseSoon()
         }
         // Bake just the selected cell at Retina resolution. A subimage alone retains its whole sheet.
         let width = Int(size.width * 2), height = Int(size.height * 2)

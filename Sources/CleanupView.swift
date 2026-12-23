@@ -159,7 +159,11 @@ struct AppsView: View {
                 } else { EmptyBlock(icon: "app", title: "앱을 선택하세요", message: "다른 위치의 앱은 검색 폴더를 추가하세요.") }
             }.panelStyle().padding(.horizontal, 24).padding(.bottom, 18)
         }
-        .onChange(of: filtered.map(\.id), initial: true) { _, ids in
+        // Typing a name passes through other apps on the way. Wait for a pause before reading the files of one of them.
+        .task(id: filtered.map(\.id)) {
+            if !query.isEmpty { try? await Task.sleep(for: .milliseconds(350)) }
+            guard !Task.isCancelled else { return }
+            let ids = filtered.map(\.id)
             if let first = ids.first {
                 if !ids.contains(model.appID ?? "") { model.selectApp(first) }
             } else if model.appID != nil {
@@ -378,11 +382,10 @@ struct RowsPanel: View {
     var rows: [Candidate] {
         let cutoff = Date().addingTimeInterval(-Double(age) * 86400)
         return model.candidates.filter { c in
-            let text = c.url.path + c.title + c.owner + c.group
-            return (search.isEmpty || text.localizedCaseInsensitiveContains(search))
-              && (kind == "전체 항목" || c.kind.rawValue == kind)
+            (kind == "전체 항목" || c.kind.rawValue == kind)
               && (owner == "모든 도구" || c.owner.hasPrefix(owner))
               && (age == 0 || c.date < cutoff)
+              && (search.isEmpty || (c.url.path + c.title + c.owner + c.group).localizedCaseInsensitiveContains(search))
         }
     }
     var body: some View {

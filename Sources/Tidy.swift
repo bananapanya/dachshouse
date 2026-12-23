@@ -16,7 +16,12 @@ struct TidyFile: Identifiable {
     var allocated: Int64 = 0  // Space on disk. Virtual disks claim far more than they use.
     var links = 1      // Hard links. Trashing one name of several frees nothing.
     let root: URL
-    var id: String { url.path }
+    let id: String     // The path, kept: lists look every file up by it on each redraw.
+    init(url: URL, stamp: Stamp, size: Int64, dataless: Bool, used: Date? = nil, allocated: Int64 = 0, links: Int = 1, root: URL) {
+        self.url = url; self.stamp = stamp; self.size = size; self.dataless = dataless
+        self.used = used; self.allocated = allocated; self.links = links; self.root = root
+        id = url.path
+    }
     var name: String { url.lastPathComponent }
     var folder: URL { url.deletingLastPathComponent() }
     var modified: Date { Date(timeIntervalSince1970: TimeInterval(stamp.seconds)) }
@@ -171,6 +176,22 @@ enum RuleOp: String, CaseIterable, Codable {
          over = "이상", under = "미만", exists = "있다", missing = "없다"
     var needsValue: Bool { self != .exists && self != .missing }
 }
+/// A word list split once. A rule reads its list for every file it looks at, and a pasted list can hold hundreds of words.
+private final class WordLists: @unchecked Sendable {
+    static let shared = WordLists()
+    private let lock = NSLock()
+    private var lists = [String: (raw: [String], lower: [String])]()
+    func of(_ text: String) -> (raw: [String], lower: [String]) {
+        lock.lock(); defer { lock.unlock() }
+        if let known = lists[text] { return known }
+        let raw = text.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping }.filter { !$0.isEmpty }
+        let made = (raw, raw.map { $0.lowercased() })
+        if lists.count >= 64 { lists.removeAll() } // Each keystroke in a rule is a new list.
+        lists[text] = made
+        return made
+    }
+}
 struct RuleCondition: Codable, Identifiable, Equatable {
     var id = UUID()
     var field: RuleField
@@ -184,11 +205,8 @@ struct RuleCondition: Codable, Identifiable, Equatable {
         self.number = number
     }
     /// The words as typed, composed, for folder names.
-    var rawWords: [String] {
-        text.split(whereSeparator: { $0 == "," || $0 == "\n" })
-            .map { $0.trimmingCharacters(in: .whitespaces).precomposedStringWithCanonicalMapping }.filter { !$0.isEmpty }
-    }
-    var words: [String] { rawWords.map { $0.lowercased() } }
+    var rawWords: [String] { WordLists.shared.of(text).raw }
+    var words: [String] { WordLists.shared.of(text).lower }
     /// Whether a match tells which of the words was found, for a folder named after it.
     var givesWord: Bool { [.name, .source, .tag].contains(field) && op.needsValue && op != .lacks && op != .isNot && !words.isEmpty }
     /// Adds words to a list, splitting pasted text on commas, lines, tabs and semicolons and dropping repeats.
@@ -209,6 +227,7 @@ struct RuleCondition: Codable, Identifiable, Equatable {
         let ext = f.url.pathExtension.lowercased()
         let name = f.name.lowercased().precomposedStringWithCanonicalMapping, stem = (name as NSString).deletingPathExtension
         /// The first of the user's words that `test` accepts, remembered for a folder step.
+        let words = self.words
         func hit(_ test: (String) -> Bool) -> Bool {
             guard let i = words.firstIndex(where: test) else { return false }
             if ctx.word == nil { ctx.word = rawWords[i] }
@@ -672,6 +691,14 @@ struct TidyLog: Codable {
         }
         return (restored, failed)
     }
+    /// What an undo leaves in the log: files still where the move put them, so undo can be tried again once their old
+    /// name is free, and files a later batch moved on from there. Undo steps past a batch that could not be put back,
+    /// so that later move can still be in the log. Dropping this one would lose the file's first place.
+    static func unrestored(_ moves: [TidyMove], restored: [TidyMove], movedOn: Set<String>) -> [TidyMove] {
+        moves.filter { m in
+            !restored.contains { $0.from == m.from && $0.to == m.to } && (Stamp(m.to).map(m.matches) == true || movedOn.contains(m.to))
+        }
+    }
 }
 
 /// rename(2) that refuses to replace an existing name or to cross disks.
@@ -682,8 +709,16 @@ func renameExclusive(_ from: URL, _ to: URL) throws {
     }
 }
 
-/// SHA-256 of the file's bytes, or of its first `limit` bytes. Nil when the path no longer is the scanned file.
-func contentDigest(_ file: TidyFile, limit: Int? = nil) -> String? {
+/// Ends a scan whose result nobody will use. Only scans look at it: a move that has started always finishes.
+final class TidyStop: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    func set() { lock.lock(); stopped = true; lock.unlock() }
+}
+
+/// SHA-256 of the file's bytes, or of its first `limit` bytes. Nil when the path no longer is the scanned file, or the scan was stopped.
+func contentDigest(_ file: TidyFile, limit: Int? = nil, stop: TidyStop? = nil) -> String? {
     // Opening a file iCloud evicted since the scan would start downloading it.
     var before = stat()
     guard lstat(file.url.path, &before) == 0, before.st_flags & 0x4000_0000 == 0 else { return nil }
@@ -700,6 +735,7 @@ func contentDigest(_ file: TidyFile, limit: Int? = nil) -> String? {
     var remaining = limit ?? Int.max
     var buffer = [UInt8](repeating: 0, count: min(1 << 20, max(1, remaining)))
     while remaining > 0 {
+        if stop?.isSet == true { return nil }
         let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, min($0.count, remaining)) }
         if n < 0 { if errno == EINTR { continue }; return nil }
         if n == 0 { break }
@@ -783,28 +819,32 @@ extension Layout {
     }
 
     /// Regular files under the roots. Hidden items, links, packages, repositories and partial downloads are left out.
-    func tidyFiles(_ roots: [URL], recursive: Bool, skipping excluded: Set<String> = [], skippingNames: Set<String> = []) -> [TidyFile] {
+    /// `wanted` drops a file by what `lstat` says before anything is kept for it: a large-file scan lists a handful out of a whole tree.
+    func tidyFiles(_ roots: [URL], recursive: Bool, skipping excluded: Set<String> = [], skippingNames: Set<String> = [],
+                   stop: TidyStop? = nil, wanted: (stat) -> Bool = { _ in true }) -> [TidyFile] {
         var seen = Set<String>(), out = [TidyFile]()
-        let partial: Set<String> = ["download", "crdownload", "part", "partial", "opdownload"]
+        let partial: Set<String> = ["download", "crdownload", "part", "partial", "opdownload", "aria2", "!qb", "fdmdownload"]
         func visit(_ dir: URL, root: URL, depth: Int) {
-            guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isPackageKey], options: [.skipsHiddenFiles]) else { return }
+            guard stop?.isSet != true,
+                  let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isPackageKey], options: [.skipsHiddenFiles]) else { return }
             // Firefox puts an empty file with the final name next to "name.part" until the download ends.
             let arriving = Set(entries.map(\.lastPathComponent).filter { partial.contains(($0 as NSString).pathExtension.lowercased()) }
                 .map { ($0 as NSString).deletingPathExtension })
+            let folder = dir.path == "/" ? "" : dir.path
             for entry in entries {
                 let name = entry.lastPathComponent
                 if arriving.contains(name) { continue }
-                let url = dir.appendingPathComponent(name) // Keep the root's spelling; listing may add /private.
                 guard !name.hasPrefix("."), !name.hasPrefix("~$") else { continue }
+                let path = folder + "/" + name // Keep the root's spelling; listing may add /private.
                 var s = stat()
-                guard lstat(url.path, &s) == 0 else { continue }
+                guard lstat(path, &s) == 0 else { continue }
                 let stamp = Stamp(info: s)
                 if stamp.directory {
-                    guard recursive, depth < 8, !excluded.contains(url.path), !skippingNames.contains(name),
-                          !isProtected(url.path), !isManagedFolder(entry) else { continue }
-                    visit(url, root: root, depth: depth + 1)
-                } else if stamp.regular, !partial.contains(url.pathExtension.lowercased()), seen.insert(url.path).inserted {
-                    out.append(TidyFile(url: url, stamp: stamp, size: Int64(s.st_size), dataless: s.st_flags & 0x4000_0000 != 0,
+                    guard recursive, depth < 8, !excluded.contains(path), !skippingNames.contains(name),
+                          !isProtected(path), !isManagedFolder(entry) else { continue }
+                    visit(dir.appendingPathComponent(name), root: root, depth: depth + 1)
+                } else if stamp.regular, wanted(s), !partial.contains((name as NSString).pathExtension.lowercased()), seen.insert(path).inserted {
+                    out.append(TidyFile(url: dir.appendingPathComponent(name), stamp: stamp, size: Int64(s.st_size), dataless: s.st_flags & 0x4000_0000 != 0,
                                         allocated: Int64(s.st_blocks) * 512, links: Int(s.st_nlink), root: root))
                 }
             }
@@ -816,16 +856,18 @@ extension Layout {
     // MARK: Duplicates
 
     /// Byte-identical files. Hard-linked files are left out, and iCloud placeholders are never read.
-    static func duplicateSets(_ files: [TidyFile], minimum: Int64) -> [(digest: String, files: [TidyFile])] {
+    static func duplicateSets(_ files: [TidyFile], minimum: Int64, stop: TidyStop? = nil) -> [(digest: String, files: [TidyFile])] {
         let unique = files.filter { !$0.dataless && $0.links == 1 && $0.size >= max(1, minimum) }
         let sameSize = Dictionary(grouping: unique, by: \.size).values.filter { $0.count > 1 }.map { Array($0) }
         return parallelMap(sameSize) { same -> [(String, [TidyFile])] in
             let head = 65_536
-            let byHead = Dictionary(grouping: same) { contentDigest($0, limit: head) ?? "?" + $0.id }.filter { $0.value.count > 1 && !$0.key.hasPrefix("?") }
+            // A stopped read gives no digest, and a file without one is never called a copy.
+            guard stop?.isSet != true else { return [] }
+            let byHead = Dictionary(grouping: same) { contentDigest($0, limit: head, stop: stop) ?? "?" + $0.id }.filter { $0.value.count > 1 && !$0.key.hasPrefix("?") }
             var found = [(String, [TidyFile])]()
             for (digest, members) in byHead {
                 if members[0].size <= Int64(head) { found.append((digest, members)); continue }
-                let byFull = Dictionary(grouping: members) { contentDigest($0) ?? "?" + $0.id }
+                let byFull = Dictionary(grouping: members) { contentDigest($0, stop: stop) ?? "?" + $0.id }
                 found += byFull.filter { $0.value.count > 1 && !$0.key.hasPrefix("?") }.map { ($0.key, $0.value) }
             }
             return found
@@ -834,22 +876,24 @@ extension Layout {
     /// The order in which copies deserve to stay. The first one is kept.
     func keepOrder(_ files: [TidyFile], _ policy: KeepPolicy) -> [TidyFile] {
         let downloads = home.appendingPathComponent("Downloads").path
-        let plain = VersionMatcher(words: [])
-        func rank(_ f: TidyFile) -> Int { f.root.path == downloads ? 1 : 0 }
-        func copyName(_ f: TidyFile) -> Bool { plain.name(f.name)?.marked ?? false }
-        return files.sorted { a, b in
+        // Worked out once per file: sorting compares each file many times, and the copy mark is three pattern searches.
+        struct Ranked { let file: TidyFile; let rank: Int; let copy: Bool; let length: Int }
+        let ranked = files.map { Ranked(file: $0, rank: $0.root.path == downloads ? 1 : 0, copy: Self.plainVersions.name($0.name)?.marked ?? false, length: $0.id.count) }
+        return ranked.sorted { x, y in
+            let a = x.file, b = y.file
             switch policy {
-            case .place where rank(a) != rank(b): return rank(a) < rank(b)
+            case .place where x.rank != y.rank: return x.rank < y.rank
             case .oldest where a.modified != b.modified: return a.modified < b.modified
             case .newest where a.modified != b.modified: return a.modified > b.modified
-            case .shortest where a.id.count != b.id.count: return a.id.count < b.id.count
+            case .shortest where x.length != y.length: return x.length < y.length
             default: break
             }
-            if copyName(a) != copyName(b) { return !copyName(a) } // "보고서.pdf" over "보고서 (1).pdf"
+            if x.copy != y.copy { return !x.copy } // "보고서.pdf" over "보고서 (1).pdf"
             if policy != .newest && a.modified != b.modified { return a.modified < b.modified }
-            return a.id.count != b.id.count ? a.id.count < b.id.count : a.id < b.id
-        }
+            return x.length != y.length ? x.length < y.length : a.id < b.id
+        }.map(\.file)
     }
+    private static let plainVersions = VersionMatcher(words: [])
 
     // MARK: Large files
 
@@ -894,35 +938,52 @@ extension Layout {
 
     /// The first rule that places a file, and the folder it goes into. Nil leaves the file where it is.
     struct SortPlace { let rule: String; let id: UUID?; let folder: URL }
-    static func sortDestination(_ f: TidyFile, _ s: TidySettings, context: FileContext? = nil) -> SortPlace? {
+    /// `diskSpelling` that remembers its answers, for one pass.
+    static func spellingMemo() -> (URL) -> URL {
+        var known = [String: URL]()
+        return { url in
+            if let hit = known[url.path] { return hit }
+            let spelled = diskSpelling(url)
+            known[url.path] = spelled
+            return spelled
+        }
+    }
+    /// `spelling` lets a pass over many files look each folder up on the disk once. A move always asks the disk itself.
+    static func sortDestination(_ f: TidyFile, _ s: TidySettings, context: FileContext? = nil, spelling: (URL) -> URL = diskSpelling) -> SortPlace? {
         let ctx = context ?? FileContext(f)
         for rule in s.rules where rule.matches(ctx) {
             guard let parts = rule.path(ctx) else { continue }
             var folder = rule.destination.map { URL(fileURLWithPath: $0) } ?? f.folder
             for part in parts { folder.appendPathComponent(part) }
-            folder = diskSpelling(folder)
+            folder = spelling(folder)
             return folder.path == f.folder.path ? nil : SortPlace(rule: rule.name, id: rule.id, folder: folder) // Already in place: it stays.
         }
         guard s.others else { return nil }
-        let folder = diskSpelling(f.folder.appendingPathComponent("기타"))
+        let folder = spelling(f.folder.appendingPathComponent("기타"))
         return folder.path == f.folder.path ? nil : SortPlace(rule: "규칙에 없는 파일", id: nil, folder: folder)
     }
 
     // MARK: Scanning
 
-    func tidyGroups(_ tab: TidyTab, roots: [URL], settings s: TidySettings) -> [TidyGroup] {
-        var skip = Set<String>(), names = Set<String>()
+    /// `off` holds folders the user switched off. One inside a folder that is on is not walked into.
+    func tidyGroups(_ tab: TidyTab, roots: [URL], settings s: TidySettings, off: Set<String> = [], stop: TidyStop? = nil) -> [TidyGroup] {
+        var skip = off, names = Set<String>()
         if s.backupNameValid { names.insert(s.backupName) }
         if let central = s.central { skip.insert(URL(fileURLWithPath: central).standardizedFileURL.path) }
+        let single = { (i: stat) in i.st_nlink == 1 && i.st_flags & 0x4000_0000 == 0 }
         switch tab {
         case .large:
-            return Self.largeFiles(tidyFiles(roots, recursive: true), minimum: s.largeMinimum).map { file in
+            let least = max(1, s.largeMinimum)
+            let files = tidyFiles(roots, recursive: true, skipping: off, stop: stop) { single($0) && Int64($0.st_blocks) * 512 >= least }
+            return Self.largeFiles(files, minimum: s.largeMinimum).map { file in
                 var file = file
                 file.used = Self.lastOpened(file.url)
                 return TidyGroup(id: file.id, title: file.name, files: [file])
             }
         case .duplicates:
-            let sets = Self.duplicateSets(tidyFiles(roots, recursive: true, skipping: skip, skippingNames: names), minimum: s.minimum)
+            let least = max(1, s.minimum)
+            let files = tidyFiles(roots, recursive: true, skipping: skip, skippingNames: names, stop: stop) { single($0) && Int64($0.st_size) >= least }
+            let sets = Self.duplicateSets(files, minimum: s.minimum, stop: stop)
             return sets.map { set in
                 let ordered = keepOrder(set.files, s.keep)
                 return TidyGroup(id: set.digest, title: ordered[0].name, files: ordered, keep: [ordered[0].id], digest: set.digest)
@@ -931,15 +992,16 @@ extension Layout {
                 return x != y ? x > y : a.title < b.title
             }
         case .versions:
-            let families = Self.versionFamilies(tidyFiles(roots, recursive: true, skipping: skip, skippingNames: names), s.versions)
+            let families = Self.versionFamilies(tidyFiles(roots, recursive: true, skipping: skip, skippingNames: names, stop: stop), s.versions)
             return families.map { family in
                 TidyGroup(id: family.files[0].folder.path + "\n" + family.key, title: family.files[0].name, files: family.files,
                           keep: Set(family.files.prefix(s.versionKeep).map(\.id)), key: family.key)
             }.sorted { $0.removable.reduce(0) { $0 + $1.size } > $1.removable.reduce(0) { $0 + $1.size } }
         case .sort:
             var groups = [String: TidyGroup]()
-            for f in tidyFiles(roots, recursive: false) {
-                guard let place = Self.sortDestination(f, s) else { continue }
+            let spelling = Self.spellingMemo()
+            for f in tidyFiles(roots, recursive: false, stop: stop) {
+                guard let place = Self.sortDestination(f, s, spelling: spelling) else { continue }
                 groups[place.folder.path, default: TidyGroup(id: place.folder.path, title: place.rule, files: [], destination: place.folder)].files.append(f)
             }
             return groups.values.map { g in
@@ -953,7 +1015,7 @@ extension Layout {
     // MARK: Applying
 
     /// Rechecks every item against the disk and the current settings, then moves it. Nothing is overwritten or deleted.
-    func applyTidy(_ items: [TidyItem], settings s: TidySettings, roots: [URL],
+    func applyTidy(_ items: [TidyItem], settings s: TidySettings, roots: [URL], off: Set<String> = [],
                    trash: (URL) throws -> Void = { try fm.trashItem(at: $0, resultingItemURL: nil) },
                    rename: (URL, URL) throws -> Void = renameExclusive) -> TidyReport {
         var report = TidyReport()
@@ -966,9 +1028,13 @@ extension Layout {
         for item in items {
             let f = item.file
             func fail(_ reason: String) { report.failed.append(shortPath(f.url) + "  ·  " + reason) }
-            guard allowed.contains(where: { f.id.hasPrefix($0 + "/") }), tidyRefusal(f.folder) == nil, physical(f.url),
+            guard let scope = allowed.filter({ f.id.hasPrefix($0 + "/") }).map(\.count).max(), tidyRefusal(f.folder) == nil, physical(f.url),
                   let now = Stamp(f.id), now == f.stamp, now.regular else {
                 fail("검사 후 바뀌었거나 정리할 폴더에서 빠졌습니다. 다시 검사하세요"); continue
+            }
+            // The nearest folder above the file decides: one switched off inside a folder that is on keeps its files.
+            if case .sort = item.check {} else if off.contains(where: { $0.count > scope && f.id.hasPrefix($0 + "/") }) {
+                fail("꺼 둔 폴더 안의 파일입니다"); continue
             }
             if f.recent { fail("방금 바뀐 파일"); continue }
             if open.contains(f.id) { fail("앱이 열어 둔 파일"); continue }
@@ -1037,7 +1103,8 @@ extension Layout {
         guard !roots.isEmpty else { return TidyReport(failed: ["자동 분류할 폴더를 찾을 수 없습니다"]) }
         let settled = Date().addingTimeInterval(-3600)
         let items = tidyGroups(.sort, roots: roots, settings: s).flatMap { g in
-            g.files.filter { $0.modified < settled && (arrived($0) ?? .distantPast) < settled }
+            // A file whose arrival time cannot be read may have arrived just now.
+            g.files.filter { f in f.modified < settled && arrived(f).map { $0 < settled } == true }
                 .map { TidyItem(file: $0, check: .sort(destination: g.destination!), action: .move(g.destination!)) }
         }
         return applyTidy(items, settings: s, roots: roots, trash: { _ in throw HouseError("자동 분류는 휴지통을 쓰지 않습니다") }, rename: rename)

@@ -31,10 +31,13 @@ extension Layout {
     ]
 
     /// Folders are matched by what a build tool writes in or beside them. A name alone ("build", "dist") is never enough.
-    func devRules() -> [Rule] {
+    /// `wanted` limits the answer to the given paths: a move checks what was selected, not every project again.
+    func devRules(only wanted: Set<String>? = nil) -> [Rule] {
         let rules = Self.toolCaches.map {
             Rule(url: home.appendingPathComponent($0.path), title: $0.title, owner: "개발 도구", kind: $0.kind, origin: .dev, group: $0.group ?? $0.title)
         }
+        // Tool caches sit at fixed paths, so a selection of only those needs no walk through the projects.
+        if let wanted, wanted.isSubset(of: Set(rules.map(\.url.path))) { return rules }
         let library = home.appendingPathComponent("Library")
         let derived = library.appendingPathComponent("Developer/Xcode/DerivedData")
         var found = [Rule]()
@@ -92,9 +95,10 @@ extension Layout {
             }
             walk(root, 0)
         }
-        let safe = parallelMap(found) { trackedByGit($0.url) ? nil : $0 }.compactMap { $0 }
-        var seen = Set<String>()
-        return (rules + safe).filter { seen.insert($0.url.path).inserted }
+        // Project folders may overlap, and git runs once per folder: drop repeats and unasked paths before it.
+        var seen = Set(rules.map(\.url.path))
+        let unique = found.filter { wanted?.contains($0.url.path) != false && seen.insert($0.url.path).inserted }
+        return rules + parallelMap(unique) { trackedByGit($0.url) ? nil : $0 }.compactMap { $0 }
     }
     private static let venvLayout: Set<String> = [
         "pyvenv.cfg", "bin", "lib", "lib64", "include", "share", "etc", "man", "Scripts", "Lib", "Include", ".gitignore", ".DS_Store"

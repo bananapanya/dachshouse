@@ -75,6 +75,20 @@ import SwiftUI
         model.refreshRunning()
         try expect(model.checked == [url("Closed").path], "Rows of an app that is running now are no longer selected")
     }
+    // A row is locked by an app running at its path or anywhere inside it, and by nothing else
+    if let file = Stamp(url("Old.txt").path), let directory = Stamp(folder.path) {
+        let model = house()
+        model.runningPaths = ["/a/App.app/Contents/Helpers/Helper.app", "/b/Tool.app"]
+        func locked(_ path: String, _ stamp: Stamp) -> Bool {
+            model.lockReason(Candidate(url: URL(fileURLWithPath: path), title: path, owner: "", kind: .data, stamp: stamp, size: old.usage, origin: .leftover, group: path)) != nil
+        }
+        try expect(locked("/a/App.app", directory) && locked("/a", directory) && locked("/b/Tool.app", file) && locked("/a/App.app/Contents/Helpers", directory),
+                   "A folder with a running app anywhere inside it is locked, and so is the running app itself")
+        try expect(!locked("/a/App", directory) && !locked("/a/App.app/Contents/Helpers/Help", directory) && !locked("/b/Tool", directory) && !locked("/a", file) && !locked("/c", directory),
+                   "A neighbour whose name only starts the same, a plain file and an unrelated folder are not")
+        model.runningPaths = []
+        try expect(!locked("/a/App.app", directory), "Nothing stays locked after the app quits")
+    }
 
     // Folders added to a search can be taken out again
     prefs.set([url("Projects").path], forKey: "projectFolders")
@@ -116,6 +130,61 @@ import SwiftUI
     model.discover()
     try await settle("The removed app leaves the list") { !model.inventoryBusy && !model.loading && model.apps.count == 1 && !model.candidates.isEmpty }
     try expect(model.appID != first.id && model.checked.isEmpty, "The app shown instead starts with nothing selected")
+
+    // Coming back to the page shows the app's files as they were read, like the results of a scan
+    let readRows = model.candidates.map(\.id)
+    model.checked = [readRows[0]]
+    model.switchPage(.mac)
+    try expect(model.candidates.isEmpty, "Another page does not show them")
+    model.switchPage(.apps)
+    try expect(!model.loading && model.candidates.map(\.id) == readRows && model.checked.isEmpty, "Coming back shows the same rows at once, with nothing selected")
+    model.forget([readRows[0]])
+    model.switchPage(.mac)
+    model.switchPage(.apps)
+    try expect(model.candidates.map(\.id) == Array(readRows.dropFirst()), "A row that was moved meanwhile is not shown again")
+    model.discover()
+    try await settle("A refresh reads them again") { !model.inventoryBusy && !model.loading && Set(model.candidates.map(\.id)) == Set(readRows) }
+
+    // Removing an app changes what counts as left behind, so the list on screen is read again
+    try write("Library/Caches/org.dachshouse.RefreshLate/entry")
+    let remains = house()
+    remains.switchPage(.remains)
+    try await settle("Leftovers are listed") { !remains.loading && remains.candidates.contains { $0.title == "org.dachshouse.RefreshLate" } }
+    _ = try install("Late")
+    remains.staleRemains()
+    try expect(remains.loading && remains.scannedAt[.remains] == nil, "The list is read again as soon as an app was removed")
+    try await settle("The new list reflects the apps as they are now") {
+        !remains.loading && remains.scannedAt[.remains] != nil && !remains.candidates.contains { $0.title == "org.dachshouse.RefreshLate" }
+    }
+    remains.switchPage(.mac)
+    remains.staleRemains()
+    try await Task.sleep(for: .milliseconds(100))
+    try expect(remains.scannedAt[.remains] == nil && !remains.loading, "Away from the page nothing is read; the next visit does it")
+
+    // A keep setting reorders its own list only: the other one may hold files the user marked to stay
+    if let stamp = Stamp(url("Old.txt").path) {
+        let tidying = house()
+        func file(_ name: String) -> TidyFile { TidyFile(url: url("Docs/" + name), stamp: stamp, size: 10, dataless: false, root: url("Docs")) }
+        let versions = [file("plan final.docx"), file("plan v2.docx"), file("plan v1.docx")], copies = [file("a.pdf"), file("a copy.pdf")]
+        tidying.tidyGroups = [.versions: [TidyGroup(id: "v", title: "plan", files: versions, keep: [versions[0].id], key: "plan.docx")],
+                              .duplicates: [TidyGroup(id: "d", title: "a", files: copies, keep: [copies[0].id], digest: "d")]]
+        tidying.tidyTab = .versions
+        tidying.setKept(versions[1], in: "v")
+        tidying.tidySettings.keep = .newest
+        try expect(tidying.tidyGroups[.versions]?[0].keep == [versions[0].id, versions[1].id], "Changing which copy stays leaves a version marked to stay alone")
+        tidying.tidyTab = .duplicates
+        tidying.setKept(copies[1], in: "d")
+        tidying.tidySettings.versionKeep = 2
+        try expect(tidying.tidyGroups[.duplicates]?[0].keep == [copies[1].id], "Changing how many versions stay leaves a copy marked to stay alone")
+        tidying.tidySettings.keep = .shortest
+        try expect(tidying.tidyGroups[.duplicates]?[0].keep.count == 1 && tidying.tidyGroups[.versions]?[0].keep.count == 2, "Its own list is reordered")
+        // The undo button steps past a batch that just failed, so the ones before it stay within reach
+        let older = TidyBatch(date: Date(timeIntervalSince1970: 1), auto: false, moves: []), newer = TidyBatch(date: Date(timeIntervalSince1970: 2), auto: true, moves: [])
+        tidying.tidyLog.batches = [older, newer]
+        try expect(tidying.undoBatch?.date == newer.date, "Undo starts with the newest batch")
+        tidying.undoStuck = [newer.date]
+        try expect(tidying.undoBatch?.date == older.date, "A batch that could not be put back does not block the one before it")
+    }
 
     // The permission list is read again after an app is removed with the page open
     let page = house()

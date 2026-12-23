@@ -1,57 +1,124 @@
 import AppKit
+import Combine
 import SwiftUI
+
+/// What one menu bar item shows. It publishes only when that changes.
+@MainActor final class MenuFace: ObservableObject {
+    struct Shown: Equatable {
+        let output: MenuReadout
+        let look: MenuRunner.Look?
+        static func == (a: Shown, b: Shown) -> Bool {
+            a.output.picture === b.output.picture && a.output.text == b.output.text && a.output.name == b.output.name &&
+                a.output.inColor == b.output.inColor && a.look == b.look
+        }
+    }
+    @Published fileprivate(set) var shown: Shown?
+}
+
+/// Owns the monitors on behalf of the scenes. A scene that reads a monitor is rebuilt on every sample, and SwiftUI
+/// then sets every menu bar item again. macOS answers by redrawing the item and each of its per-display copies even
+/// when the picture is the same object, and every copy makes SwiftUI set the item twice more. The scenes hear only
+/// that an item was switched, and each item reads only its own face.
+@MainActor final class HouseScenes: ObservableObject {
+    let model: HouseModel, battery: BatteryMonitor, memory: MemoryMonitor, network: NetworkMonitor
+    let faces = Dictionary(uniqueKeysWithValues: MenuMetric.allCases.map { ($0, MenuFace()) })
+    var inserted: Set<MenuMetric> { Set(MenuMetric.allCases.filter { binding($0).wrappedValue }) }
+    private(set) lazy var widget = WidgetController()
+    private var changes = Set<AnyCancellable>()
+    private var queued = false
+
+    convenience init() {
+        self.init(model: HouseModel(), battery: BatteryMonitor(), memory: MemoryMonitor(), network: NetworkMonitor())
+    }
+
+    init(model: HouseModel, battery: BatteryMonitor, memory: MemoryMonitor, network: NetworkMonitor) {
+        self.model = model
+        self.battery = battery
+        self.memory = memory
+        self.network = network
+        for change in [model.objectWillChange, battery.objectWillChange, memory.objectWillChange, network.objectWillChange] {
+            change.sink { [weak self] in self?.queue() }.store(in: &changes)
+        }
+        // A switch reaches the scenes in the turn it is made, not a turn later like the faces. MenuBarExtra writes the
+        // item's visibility back through its binding whenever its scene updates, and a scene that had not heard of
+        // the switch yet would undo it.
+        for flip in [model.$showDashboard, model.$showDiskMenu, memory.$showCPUMenu, memory.$showMenu, battery.$showMenu,
+                     battery.$hasBattery, network.$showMenu] {
+            flip.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &changes)
+        }
+        refresh()
+    }
+
+    func binding(_ metric: MenuMetric) -> Binding<Bool> {
+        MenuVisibility.binding(metric, model: model, memory: memory, battery: battery, network: network)
+    }
+
+    /// The objects announce a change before they make it, so the new values are read on the next turn.
+    private func queue() {
+        guard !queued else { return }
+        queued = true
+        DispatchQueue.main.async { [weak self] in
+            self?.queued = false
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        let now = inserted
+        for metric in MenuMetric.allCases {
+            // An item that is switched off draws nothing.
+            let shown = !now.contains(metric) ? nil : MenuFace.Shown(
+                output: MenuReadout(metric, model: model, memory: memory, battery: battery, network: network),
+                look: model.menuOptions.runner(metric))
+            if let face = faces[metric], face.shown != shown { face.shown = shown }
+        }
+    }
+}
 
 #if !HOUSE_TESTS
 @main
 #endif
 struct HouseApp: App {
     @NSApplicationDelegateAdaptor(HouseDelegate.self) private var delegate
-    @StateObject var model = HouseModel()
-    @StateObject var battery = BatteryMonitor()
-    @StateObject var memory = MemoryMonitor()
-    @StateObject var network = NetworkMonitor()
-    @StateObject private var widget = WidgetController()
+    @StateObject private var scenes = HouseScenes()
     @Environment(\.openWindow) private var openWindow
     init() { Updates.shared.start() }
     var body: some Scene {
         let _ = start()
+        let model = scenes.model
         Window("DachsHouse", id: "house") {
-            Content(model: model).frame(minWidth: 940, minHeight: 590)
-                .environment(\.dachsAge, model.menuOptions.age)
-                .environmentObject(battery)
-                .environmentObject(memory)
-                .environmentObject(network)
+            housed(Content(model: model).frame(minWidth: 940, minHeight: 590), scheme: false)
                 .onAppear { DispatchQueue.main.async { Relocation.offer() } }
-                .environment(\.locale, Locale(identifier: "ko_KR"))
         }.defaultSize(width: 1100, height: 700)
         .commands {
             HouseCommands(model: model) { delegate.openPage?($0) }
         }
-        Settings {
-            HouseSettings(model: model)
-                .environment(\.dachsAge, model.menuOptions.age)
-                .environmentObject(memory).environmentObject(battery).environmentObject(network)
-                .environment(\.locale, Locale(identifier: "ko_KR"))
-                .preferredColorScheme(model.scheme)
-        }
-        status(.dashboard, inserted: $model.dashboardInserted)
-        status(.cpu, inserted: $memory.cpuMenuInserted)
-        status(.memory, inserted: $memory.menuInserted)
-        status(.disk, inserted: $model.diskMenuInserted)
-        status(.battery, inserted: $battery.menuInserted)
-        status(.network, inserted: $network.menuInserted)
+        Settings { housed(HouseSettings(model: model), scheme: true) }
+        status(.dashboard)
+        status(.cpu)
+        status(.memory)
+        status(.disk)
+        status(.battery)
+        status(.network)
+    }
+
+    private func housed<V: View>(_ content: V, scheme: Bool) -> some View {
+        Housed(model: scenes.model, scheme: scheme, content: content)
+            .environmentObject(scenes.battery).environmentObject(scenes.memory).environmentObject(scenes.network)
+            .environment(\.locale, Locale(identifier: "ko_KR"))
     }
 
     /// Runs with the first body, not with the window: macOS can reopen the app without one, for example at login,
     /// and the menu bar, widgets, alerts and scheduled sorting would wait until the user opened it.
     private func start() {
         guard delegate.model == nil else { return }
+        let model = scenes.model, battery = scenes.battery, memory = scenes.memory, network = scenes.network
         delegate.model = model
         delegate.battery = battery
         delegate.memory = memory
         delegate.network = network
         // The scenes are still being built here, and starting publishes changes.
-        DispatchQueue.main.async { [delegate, model, battery, memory, network, widget, openWindow] in
+        DispatchQueue.main.async { [delegate, widget = scenes.widget, openWindow] in
             model.start(memory: memory, battery: battery)
             battery.start()
             memory.start()
@@ -65,32 +132,55 @@ struct HouseApp: App {
         }
     }
 
-    private func status(_ metric: MenuMetric, inserted: Binding<Bool>) -> some Scene {
-        MenuBarExtra(isInserted: inserted) {
-            StatusPopup(metric: metric, model: model)
-                .environment(\.dachsAge, model.menuOptions.age)
-                .environmentObject(memory).environmentObject(battery).environmentObject(network)
-                .environment(\.locale, Locale(identifier: "ko_KR"))
-                .preferredColorScheme(model.scheme)
+    private func status(_ metric: MenuMetric) -> some Scene {
+        MenuBarExtra(isInserted: scenes.binding(metric)) {
+            housed(StatusPopup(metric: metric, model: scenes.model), scheme: true)
         } label: {
-            let output = MenuReadout(metric, model: model, memory: memory, battery: battery, network: network)
-            if inserted.wrappedValue, let look = model.menuOptions.runner(metric) {
-                RunnerLabel(name: output.name, look: look, value: output.text)
-            } else {
-                output.label
-            }
+            if scenes.inserted.contains(metric), let face = scenes.faces[metric] { StatusLabel(metric: metric, face: face) }
         }.menuBarExtraStyle(.window)
     }
 }
 
+/// What every window takes from the model, read here so that the scenes do not have to.
+private struct Housed<V: View>: View {
+    @ObservedObject var model: HouseModel
+    let scheme: Bool
+    let content: V
+    var body: some View {
+        if scheme {
+            content.environment(\.dachsAge, model.menuOptions.age).preferredColorScheme(model.scheme)
+        } else {
+            content.environment(\.dachsAge, model.menuOptions.age)
+        }
+    }
+}
+
+private struct StatusLabel: View {
+    let metric: MenuMetric
+    @ObservedObject var face: MenuFace
+    var body: some View {
+        if let shown = face.shown {
+            if let look = shown.look {
+                RunnerLabel(slot: metric.rawValue, name: shown.output.name, look: look, value: shown.output.text)
+            } else {
+                shown.output.label
+            }
+        }
+    }
+}
+
 private struct RunnerLabel: View {
+    let slot: String
     let name: String
     let look: MenuRunner.Look
     let value: String?
     @ObservedObject private var runner = MenuRunner.shared
     var body: some View {
-        Image(nsImage: MenuArt.named(runner.frame.map(look.picture) ?? look.empty, name))
-            .renderingMode(look.color ? .original : .template)
+        let frame = runner.frame
+        let key = ["\(frame.map(String.init) ?? "empty")", look.age.rawValue, "\(look.color)", look.pet.map { "\($0)" } ?? "", name].joined(separator: "|")
+        if let picture = MenuArt.stable("runner-" + slot, key: key, { MenuArt.named(frame.map(look.picture) ?? look.empty, name) }) {
+            Image(nsImage: picture).renderingMode(look.color ? .original : .template)
+        }
         if let value { Text(value).monospacedDigit() }
     }
 }

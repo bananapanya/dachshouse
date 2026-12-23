@@ -150,10 +150,28 @@ import Foundation
     suspended.startStartup()
     suspended.setSleeping(true)
     suspended.setSleeping(false)
-    for _ in 0..<200 where suspended.refreshing { try await Task.sleep(for: .milliseconds(10)) }
-    try expect(!suspended.refreshing && suspended.reading == nil && suspended.cpu == nil && suspended.history.day.isEmpty &&
+    for _ in 0..<200 where suspended.sampling { try await Task.sleep(for: .milliseconds(10)) }
+    try expect(!suspended.sampling && !suspended.refreshing && suspended.reading == nil && suspended.cpu == nil && suspended.history.day.isEmpty &&
                suspended.startup?.interrupted == true && suspended.diagnostics.run == nil,
                "A queued pre-sleep task cannot populate readings or revive an interrupted session on wake")
+    // A timer tick is read without showing as a refresh: publishing it drew every observer twice per sample.
+    let quiet = MemoryMonitor(preferences: preferences)
+    quiet.refresh(forceApps: false)
+    try expect(quiet.sampling && quiet.refreshing, "The first reading shows as one that is awaited")
+    for _ in 0..<300 where quiet.sampling || quiet.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+    try expect(quiet.reading != nil && !quiet.refreshing, "The first reading arrives")
+    quiet.refresh(forceApps: false)
+    try expect(quiet.sampling && !quiet.refreshing, "A timer tick is read without showing a refresh")
+    quiet.refresh()
+    try expect(quiet.refreshing, "A refresh asked for during a tick shows at once")
+    for _ in 0..<300 where quiet.sampling || quiet.refreshing { try await Task.sleep(for: .milliseconds(10)) }
+    try expect(!quiet.sampling && !quiet.refreshing, "It ends when the reading it queued is done")
+    quiet.setUnseen("screens", true)
+    quiet.showMenu = true
+    let hiddenPace = quiet.cadence
+    quiet.setUnseen("screens", false)
+    try expect(hiddenPace > 15 && quiet.cadence == 15, "The menu bar's pace is dropped while the displays are off")
+    quiet.showMenu = false
     var threshold = MemoryThreshold()
     for (value, notify) in [(95, false), (83, false), (90, true), (92, false), (89, false), (90, false), (86, false), (91, true)] {
         try expect(threshold.crossed(value: value, limit: 90, margin: 3) == notify, "Notify on crossing, avoid chatter and startup alerts")

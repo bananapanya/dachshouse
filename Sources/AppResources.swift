@@ -9,7 +9,8 @@ struct AppFocus: Identifiable {
     let url: URL
     let instance: MemoryProcess.ID?
     /// Safari in /Applications is a link. A running app reports the place the link leads to.
-    var path: String { Self.path(url) }
+    /// Resolved once: the sheet compares it with every running app on each sample.
+    let path: String
     static func path(_ url: URL) -> String { url.resolvingSymlinksInPath().path }
 
     init(_ group: MemoryGroup) {
@@ -17,6 +18,7 @@ struct AppFocus: Identifiable {
         bundle = group.app.bundle
         url = group.app.url
         instance = group.id
+        path = Self.path(url)
     }
 
     init(name: String, bundle: String, url: URL) {
@@ -24,6 +26,7 @@ struct AppFocus: Identifiable {
         self.bundle = bundle
         self.url = url
         instance = nil
+        path = Self.path(url)
     }
 
     init(_ app: MacApp) {
@@ -31,6 +34,7 @@ struct AppFocus: Identifiable {
         bundle = app.bundle
         url = app.url
         instance = nil
+        path = Self.path(url)
     }
 
     func matches(_ group: MemoryGroup) -> Bool {

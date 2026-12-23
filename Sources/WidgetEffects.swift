@@ -33,7 +33,8 @@ struct WidgetDecoration: View {
     var body: some View {
         Group {
             if visible && !reduceMotion && !lowPower && !asleep {
-                TimelineView(.animation(minimumInterval: 1.0 / 10)) { tick in
+                // Paws and twinkles only fade, over seconds. Half the frames look the same and redraw the canvas half as often.
+                TimelineView(.animation(minimumInterval: effect == .paws || effect == .twinkle ? 0.2 : 0.1)) { tick in
                     drawing(tick.date.timeIntervalSinceReferenceDate)
                 }
             } else {

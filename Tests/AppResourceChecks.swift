@@ -68,7 +68,7 @@ import AppKit
     try expect(layout.measureApp(launch, otherPaths: [], source: app.source) == nil, "Do not attribute a replacement bundle to the old app")
 }
 
-@MainActor func checkMenuOptions() throws {
+@MainActor func checkMenuOptions() async throws {
     try checkPets()
     let domain = "DachsHouse.MenuChecks"
     let preferences = UserDefaults(suiteName: domain)!
@@ -145,6 +145,44 @@ import AppKit
         try expect(readout.image != nil && readout.text == nil, "Draw integrated values as one item in \(style)")
     }
     model.disk = VolumePoint(date: Date(), total: 100, free: 36)
+    // An item whose reading did not change keeps the same picture object, so macOS has nothing to redraw.
+    model.menuOptions[.disk] = .gauge
+    let before = MenuReadout(.disk, model: model, memory: monitor, battery: battery, network: network).picture
+    try expect(before != nil && MenuReadout(.disk, model: model, memory: monitor, battery: battery, network: network).picture === before,
+               "A reading that did not change keeps its picture")
+    model.disk = VolumePoint(date: Date(), total: 100, free: 35)
+    let after = MenuReadout(.disk, model: model, memory: monitor, battery: battery, network: network)
+    try expect(after.picture !== before && after.picture?.accessibilityDescription == after.name, "A new reading gets a new picture with its own name")
+    // Each item hears only about its own change. Setting an item again makes macOS redraw it on every display.
+    let scenes = HouseScenes(model: model, battery: battery, memory: monitor, network: network)
+    var told = [MenuMetric: Int]()
+    let listening = MenuMetric.allCases.map { metric in scenes.faces[metric]!.objectWillChange.sink { told[metric, default: 0] += 1 } }
+    try expect(scenes.inserted.contains(.disk) && scenes.inserted.contains(.cpu) && !scenes.inserted.contains(.battery) &&
+               scenes.faces[.disk]?.shown?.output.picture === after.picture && scenes.faces[.battery]?.shown == nil,
+               "Only the items in the menu bar are drawn")
+    scenes.refresh()
+    monitor.objectWillChange.send()
+    try await Task.sleep(for: .milliseconds(30))
+    try expect(told.isEmpty, "A sample that changes nothing an item shows leaves every item alone")
+    model.disk = VolumePoint(date: Date(), total: 100, free: 36)
+    try await Task.sleep(for: .milliseconds(30))
+    try expect(told == [.disk: 1] && scenes.faces[.disk]?.shown?.output.name == "저장 공간 64%",
+               "A new reading reaches its own item and no other")
+    let memoryShown = monitor.menuInserted
+    for visible in [!memoryShown, memoryShown] {
+        told = [:]
+        var heard = 0
+        let scene = scenes.objectWillChange.sink { heard += 1 }
+        monitor.menuInserted = visible
+        // MenuBarExtra writes its visibility back when its scene updates. A scene told a turn late would undo the switch.
+        try expect(heard == 1, "The scenes hear of a switch in the turn it is made")
+        scene.cancel()
+        try await Task.sleep(for: .milliseconds(30))
+        try expect(scenes.inserted.contains(.memory) == visible && (scenes.faces[.memory]?.shown != nil) == visible &&
+                   told[.memory] == 1 && told[.disk] == nil, "An item is drawn only while it is switched on (\(visible))")
+    }
+    listening.forEach { $0.cancel() }
+    model.menuOptions[.disk] = .standard
     let shared = DachsRunner.image(age: .adult, color: false, frame: 0)
     try expect(MenuReadout(.disk, model: model, memory: monitor, battery: battery, network: network).name == "저장 공간 64%" &&
                MenuReadout(.dashboard, model: model, memory: monitor, battery: battery, network: network).name == "CPU, 네트워크" &&

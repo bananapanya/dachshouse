@@ -26,7 +26,7 @@ struct TidyView: View {
             HStack(alignment: .top) {
                 PageTitle(title: Page.tidy.rawValue)
                 Spacer()
-                if let batch = model.tidyLog.batches.last {
+                if let batch = model.undoBatch {
                     Button { model.undoTidy() } label: { Label("되돌리기", systemImage: "arrow.uturn.backward") }
                         .buttonStyle(ActionStyle()).disabled(model.moving)
                         .help(dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 \(batch.moves.count)개 복원")
@@ -204,7 +204,7 @@ struct TidyResults: View {
                         let allOpen = groups.allSatisfy { expanded.contains($0.id) }
                         Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
                     }
-                    Button("모두 선택/해제") { model.toggleTidy(usable) }.font(.caption).disabled(usable.isEmpty || model.moving)
+                    Button("모두 선택/해제") { model.toggleTidy(usable) }.font(.caption).disabled(usable.isEmpty || model.moving || model.tidyBusy.contains(tab))
                 }
             }
             Divider()
@@ -245,7 +245,7 @@ struct TidyResults: View {
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
                 Button { model.reviewTidy() } label: { Label(actionTitle(tab), systemImage: tab == .large || tab == .duplicates || (tab == .versions && model.tidySettings.versionAction == .trash) ? "trash" : "folder") }
-                    .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving)
+                    .buttonStyle(ActionStyle(primary: true)).disabled(chosen.isEmpty || model.moving || model.tidyBusy.contains(tab))
             }
         }
     }
@@ -445,6 +445,9 @@ struct SortRulesSheet: View {
     @HouseState private var selection: UUID?
     @HouseState private var sample = [FileContext]()
     @HouseState private var loaded = false
+    @HouseState private var matched = [(file: TidyFile, folder: URL)]()
+    @HouseState private var matchedFor: UUID?
+    private struct PreviewKey: Equatable { let rules: [SortRule]; let selection: UUID?; let loaded: Bool }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PageTitle(title: "분류 규칙", subtitle: "폴더 바로 아래의 파일에 처음 일치하는 규칙을 적용합니다.")
@@ -482,7 +485,7 @@ struct SortRulesSheet: View {
                     let shown = rules[i], id = shown.id
                     RuleEditor(model: model, rule: Binding(get: { rules.first { $0.id == id } ?? shown }, set: { rule in
                         if let at = rules.firstIndex(where: { $0.id == id }) { rules[at] = rule }
-                    }), previews: previews(id), sampled: loaded, samples: sample)
+                    }), previews: matchedFor == id ? matched : [], sampled: loaded && matchedFor == id, samples: sample)
                 } else {
                     EmptyBlock(icon: "slider.horizontal.3", title: "규칙을 고르세요", message: "왼쪽에서 규칙을 고르거나 + 로 새로 만드세요.").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -505,6 +508,14 @@ struct SortRulesSheet: View {
                 sample = files.map { FileContext($0) }
                 loaded = true
             }
+        }
+        // Not in `body`: every sampled file is matched against every rule, and typing in a rule would do that per keystroke.
+        .task(id: PreviewKey(rules: rules, selection: selection, loaded: loaded)) {
+            guard loaded, let id = selection else { return }
+            if matchedFor == id { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            matched = previews(id)
+            matchedFor = id
         }
     }
     private var index: Int? { rules.firstIndex { $0.id == selection } }
@@ -545,8 +556,9 @@ struct SortRulesSheet: View {
         var settings = model.tidySettings
         settings.rules = rules
         settings.others = false
+        let spelling = Layout.spellingMemo()
         return sample.compactMap { ctx in
-            guard let place = Layout.sortDestination(ctx.file, settings, context: ctx), place.id == id else { return nil }
+            guard let place = Layout.sortDestination(ctx.file, settings, context: ctx, spelling: spelling), place.id == id else { return nil }
             return (ctx.file, place.folder)
         }
     }

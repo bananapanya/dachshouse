@@ -155,23 +155,28 @@ struct MemoryTrend: View {
                     grid.addLine(to: CGPoint(x: size.width, y: y))
                     context.stroke(grid, with: .color(.secondary.opacity(0.25)), style: .init(dash: [3, 4]))
                 }
-                var previous: (CGPoint, Date, Color)?
+                // One stroke and one fill per pressure colour. An hour at a two-second pace is 1,800 points, and the plot is drawn again
+                // for every sample and every move of the pointer.
+                let levels: [MemoryPressure] = [.unknown, .normal, .warning, .critical]
+                var lines = [MemoryPressure: Path](), dots = [MemoryPressure: Path]()
+                var marked: (CGRect, Color)?
+                var previous: (CGPoint, Date, MemoryPressure)?
                 for point in points {
                     guard let value = series.value(point) else { previous = nil; continue }
                     let x = 4 + (size.width - 8) * (1 - now.timeIntervalSince(point.date) / span)
                     let y = top + height * (1 - Double(value) / Double(maximum))
                     let position = CGPoint(x: x, y: y)
-                    let color = point.pressure.color
-                    if let (from, date, previousColor) = previous, point.date.timeIntervalSince(date) <= minGap {
-                        var path = Path()
-                        path.move(to: from)
-                        path.addLine(to: position)
-                        context.stroke(path, with: .color(previousColor), lineWidth: 2)
+                    if let (from, date, level) = previous, point.date.timeIntervalSince(date) <= minGap {
+                        lines[level, default: Path()].move(to: from)
+                        lines[level, default: Path()].addLine(to: position)
                     }
-                    let radius = selected.date == point.date ? 4.0 : 1.5
-                    context.fill(Path(ellipseIn: CGRect(x: x-radius, y: y-radius, width: radius*2, height: radius*2)), with: .color(color))
-                    previous = (position, point.date, color)
+                    if selected.date == point.date { marked = (CGRect(x: x - 4, y: y - 4, width: 8, height: 8), point.pressure.color) }
+                    else { dots[point.pressure, default: Path()].addEllipse(in: CGRect(x: x - 1.5, y: y - 1.5, width: 3, height: 3)) }
+                    previous = (position, point.date, point.pressure)
                 }
+                for level in levels { if let path = lines[level] { context.stroke(path, with: .color(level.color), lineWidth: 2) } }
+                for level in levels { if let path = dots[level] { context.fill(path, with: .color(level.color)) } }
+                if let marked { context.fill(Path(ellipseIn: marked.0), with: .color(marked.1)) }
             }.onContinuousHover { phase in
                 if case .active(let location) = phase { hover = location.x / max(1, geo.size.width) }
                 else { hover = nil }

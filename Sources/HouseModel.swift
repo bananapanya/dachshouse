@@ -136,8 +136,12 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         didSet {
             guard tidySettings != oldValue else { return }
             if let data = try? JSONEncoder().encode(tidySettings) { preferences.set(data, forKey: "tidySettings") }
-            for tab in TidyTab.allCases where tidySettings.needsRescan(tab, since: oldValue) { tidyGroups[tab] = nil }
-            if oldValue.keep != tidySettings.keep || oldValue.versionKeep != tidySettings.versionKeep { rekeepTidy() }
+            for tab in TidyTab.allCases where tidySettings.needsRescan(tab, since: oldValue) {
+                tidyGroups[tab] = nil
+                tidyStops[tab]?.set() // Its result would be thrown away; stop reading for it.
+            }
+            if oldValue.keep != tidySettings.keep { rekeepTidy(.duplicates) }
+            if oldValue.versionKeep != tidySettings.versionKeep { rekeepTidy(.versions) }
             tidyChecked.formIntersection((tidyGroups[tidyTab] ?? []).flatMap { $0.removable.map(\.id) })
         }
     }
@@ -167,7 +171,20 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var apps = [MacApp]()
     @Published var appSizes = [String: Usage]()
     @Published var running = Set<String>()
-    @Published var runningPaths = Set<String>()
+    @Published var runningPaths = Set<String>() { didSet { runningFolders = Self.foldersAbove(runningPaths) } }
+    /// Every folder above a running app, so a row asks "does an app run inside me" with one lookup.
+    private var runningFolders = Set<String>()
+    static func foldersAbove(_ paths: Set<String>) -> Set<String> {
+        var out = Set<String>()
+        for path in paths {
+            var rest = Substring(path)
+            while let slash = rest.lastIndex(of: "/"), slash > rest.startIndex {
+                rest = rest[..<slash]
+                if !out.insert(String(rest)).inserted { break } // Its parents are in already.
+            }
+        }
+        return out
+    }
     @Published var appID: String?
     @Published var candidates = [Candidate]()
     @Published var outsideOwners = [URL]()
@@ -203,8 +220,16 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var tidyReview: TidyReview?
     @Published var editingRules = false
     @Published var tidyLog = TidyLog()
+    var tidyStops = [TidyTab: TidyStop]()
+    /// Files moved while a scan was reading. The scan may still list them where they were.
+    var tidyGone = Set<String>()
+    /// Batches that could not be put back this time, so the button reaches the ones before them.
+    @Published var undoStuck = Set<Date>()
     @Published var autoStatus: String?
     private var cache = [Page: [Candidate]]()
+    private var remainsEpoch = 0
+    /// The selected app's rows, kept while another page is shown, like the results of the scan pages.
+    private var appRows: (id: String, rows: [Candidate], owners: [URL])?
     private var scanning = Set<Page>()
     private var request = UUID()
     private var inventoryJob: Task<Void, Never>?
@@ -507,14 +532,19 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             if cache[p] == nil && p != .dev { scan(p) }
             return
         }
-        reloadCandidates()
+        if p == .apps, let kept = appRows, kept.id == appID, !apps.isEmpty {
+            request = UUID()
+            candidates = kept.rows
+            outsideOwners = kept.owners
+            loading = false
+        } else { reloadCandidates() }
         if p == .apps && apps.isEmpty { discover() }
         if p == .trash { refreshTrash() } // Finder and other apps use the Trash too.
     }
     private func scan(_ p: Page) {
         if page == p { checked.removeAll(); candidates = []; loading = true }
         guard scanning.insert(p).inserted else { return }
-        let locations = layout
+        let locations = layout, epoch = remainsEpoch
         Task {
             let storage = p == .dev ? Task.detached(priority: .userInitiated) { ToolStorage.read(locations) } : nil
             let rows = await Task.detached(priority: .userInitiated) { () -> [Candidate] in
@@ -529,16 +559,30 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             }.value
             if let storage { toolStorage = await storage.value }
             scanning.remove(p)
+            // An app was removed while this was reading: the rows may still count it as installed.
+            if p == .remains, epoch != remainsEpoch {
+                if page == p { scan(p) }
+                return
+            }
             cache[p] = rows
             scannedAt[p] = Date()
             if page == p { candidates = rows; loading = false }
         }
+    }
+    /// Removing an app changes what counts as left behind. The list on screen is read again; a hidden one waits for its page.
+    func staleRemains() {
+        remainsEpoch += 1
+        cache[.remains] = nil
+        scannedAt[.remains] = nil
+        permissions = .unknown
+        if page == .remains { scan(.remains) }
     }
     /// Files just moved leave the lists without another scan.
     func forget(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         let gone = Set(ids)
         for (p, rows) in cache { cache[p] = rows.filter { !gone.contains($0.id) } }
+        appRows?.rows.removeAll { gone.contains($0.id) }
         candidates.removeAll { gone.contains($0.id) }
         checked.subtract(gone)
         staleTrash()
@@ -640,16 +684,24 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                 appID = found.first(where: { !$0.protected })?.id ?? found.first?.id
             }
             inventoryBusy = false
+            appRows = nil
             if page == .apps { reloadCandidates(keeping: appID == shown ? checked : []) }
             let unsized = remeasure ? found : found.filter { appSizes[$0.id] == nil }
+            // Every change to the sizes redraws the whole window, so they are shown a few times a second at most.
+            var pending = [String: Usage](), shownAt = ContinuousClock.now
             for group in stride(from: 0, to: unsized.count, by: 6) {
                 guard !Task.isCancelled else { return }
                 let batch = Array(unsized[group..<min(group + 6, unsized.count)])
                 let sizes = await Task.detached(priority: .utility) {
-                    Dictionary(uniqueKeysWithValues: batch.map { ($0.id, Usage($0.url)) })
+                    Dictionary(uniqueKeysWithValues: parallelMap(batch) { ($0.id, Usage($0.url)) })
                 }.value
                 guard !Task.isCancelled else { return }
-                appSizes.merge(sizes) { _, updated in updated }
+                pending.merge(sizes) { _, updated in updated }
+                if ContinuousClock.now - shownAt >= .milliseconds(400) || group + 6 >= unsized.count {
+                    appSizes.merge(pending) { _, updated in updated }
+                    pending.removeAll()
+                    shownAt = .now
+                }
             }
         }
     }
@@ -662,6 +714,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         checked.removeAll()
         candidates = []
         outsideOwners = []
+        if page == .apps { appRows = nil } // Leaving the page empties the list on screen, not what was read for it.
         let target = page, app = currentApp, known = apps, locations = layout
         guard target == .apps, app != nil else { loading = false; return }
         loading = true
@@ -679,13 +732,14 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             candidates = rows
             checked = Set(rows.filter { selection.contains($0.id) && lockReason($0) == nil }.map(\.id))
             outsideOwners = owners
+            if let app { appRows = (app.id, rows, owners) }
         }
     }
     func lockReason(_ item: Candidate) -> String? {
         if let id = item.ownerID, running.contains(id.lowercased()) { return "앱 실행 중" }
         // Called for every row on each redraw; building the path once keeps long lists responsive.
-        let path = item.id, inside = path + "/"
-        if runningPaths.contains(where: { $0 == path || (item.stamp.directory && $0.hasPrefix(inside)) }) { return "이 위치의 앱 실행 중" }
+        let path = item.id
+        if runningPaths.contains(path) || (item.stamp.directory && runningFolders.contains(path)) { return "이 위치의 앱 실행 중" }
         return item.recentUse
     }
     func eligible(_ item: Candidate) -> Bool { !moving && lockReason(item) == nil }
@@ -741,8 +795,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             } catch { notice = Notice(title: "Homebrew 제거 결과 확인", detail: error.localizedDescription) }
             moving = false
             inTerminal = false
-            cache[.remains] = nil
-            permissions = .unknown
+            staleRemains()
             staleTrash()
             discover(remeasure: false)
             tick()
@@ -762,7 +815,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
                             trashed: !report.moved.isEmpty)
             forget(report.moved)
             if let event = HouseEvent.trashed(report.moved, items: items) { record(event) }
-            if items.contains(where: { $0.kind == .app }) { cache[.remains] = nil; permissions = .unknown }
+            if items.contains(where: { $0.kind == .app }) { staleRemains() }
             // The page may have changed while files were moving; the app list is shared by several of them.
             if page == .apps || items.contains(where: { $0.kind == .app }) { discover(remeasure: false) }
             tick()
@@ -780,6 +833,8 @@ extension HouseModel {
         return all.map(\.standardizedFileURL).filter { seen.insert($0.path).inserted && l.tidyRefusal($0) == nil }
     }
     var activeTidyRoots: [URL] { tidyScope.filter { !tidySettings.off.contains($0.path) } }
+    /// Folders that are listed and switched off. A saved entry for a folder no longer listed excludes nothing.
+    var inactiveTidyRoots: Set<String> { Set(tidyScope.map(\.path).filter(tidySettings.off.contains)) }
     var sortRoots: [URL] { tidySettings.sortTargets.map { URL(fileURLWithPath: $0) } }
     func toggleTidyRoot(_ url: URL) {
         if let i = tidySettings.off.firstIndex(of: url.path) { tidySettings.off.remove(at: i) } else { tidySettings.off.append(url.path) }
@@ -823,35 +878,48 @@ extension HouseModel {
             notice = Notice(title: "선택한 폴더 없음", detail: tab == .sort ? "분류할 폴더를 먼저 고르세요." : "검사할 폴더를 하나 이상 켜세요.")
             return
         }
+        let off = tab == .sort ? [] : inactiveTidyRoots, stop = TidyStop()
+        tidyStops[tab] = stop
         tidyBusy.insert(tab)
         if tidyTab == tab { tidyChecked.removeAll() }
         Task {
-            let groups = await Task.detached(priority: .userInitiated) { locations.tidyGroups(tab, roots: roots, settings: settings) }.value
+            let found = await Task.detached(priority: .userInitiated) { locations.tidyGroups(tab, roots: roots, settings: settings, off: off, stop: stop) }.value
             tidyBusy.remove(tab)
-            guard !tidySettings.needsRescan(tab, since: settings),
+            if tidyStops[tab] === stop { tidyStops[tab] = nil }
+            let gone = tidyGone
+            if tidyBusy.isEmpty { tidyGone.removeAll() }
+            guard !stop.isSet, !tidySettings.needsRescan(tab, since: settings),
                   roots == (tab == .sort ? sortRoots : activeTidyRoots) else { return }
-            tidyGroups[tab] = groups
-            if settings.keep != tidySettings.keep || settings.versionKeep != tidySettings.versionKeep { rekeepTidy() }
+            tidyGroups[tab] = gone.isEmpty ? found : Self.dropping(gone, from: found, tab)
+            if tab == .duplicates, settings.keep != tidySettings.keep { rekeepTidy(.duplicates) }
+            if tab == .versions, settings.versionKeep != tidySettings.versionKeep { rekeepTidy(.versions) }
             tidyScanned[tab] = Date()
+            if tidyTab == tab { tidyChecked.removeAll() }
         }
     }
-    /// Reorders kept files after the keep settings change, without reading the disk again.
-    private func rekeepTidy() {
+    /// Takes moved files out of a list. Copies and versions need a kept file and something beside it to stay listed.
+    private static func dropping(_ gone: Set<String>, from groups: [TidyGroup], _ tab: TidyTab) -> [TidyGroup] {
+        groups.compactMap { g in
+            var g = g
+            g.files.removeAll { gone.contains($0.id) }
+            if tab != .sort && tab != .large && (g.files.count < 2 || g.keepers.isEmpty) { return nil }
+            return g.files.isEmpty ? nil : g
+        }
+    }
+    /// Reorders kept files after a keep setting changes, without reading the disk again.
+    /// Only the list that setting belongs to: the other one may hold files the user marked to stay.
+    private func rekeepTidy(_ tab: TidyTab) {
         let l = layout, s = tidySettings
-        if let groups = tidyGroups[.duplicates] {
-            tidyGroups[.duplicates] = groups.map { g in
-                var g = g
+        guard let groups = tidyGroups[tab] else { return }
+        tidyGroups[tab] = groups.map { g in
+            var g = g
+            if tab == .duplicates {
                 g.files = l.keepOrder(g.files, s.keep)
                 g.keep = [g.files[0].id]
-                return g
-            }
-        }
-        if let groups = tidyGroups[.versions] {
-            tidyGroups[.versions] = groups.map { g in
-                var g = g
+            } else {
                 g.keep = Set(g.files.sorted { $0.modified > $1.modified }.prefix(s.versionKeep).map(\.id))
-                return g
             }
+            return g
         }
     }
     /// Duplicates keep exactly one copy; versions keep any number but at least one.
@@ -908,9 +976,9 @@ extension HouseModel {
         tidyReview = nil
         moving = true
         let settings = tidySettings, roots = review.tab == .sort ? sortRoots : activeTidyRoots
-        let locations = layout
+        let locations = layout, off = inactiveTidyRoots
         Task {
-            let report = await Task.detached(priority: .userInitiated) { locations.applyTidy(review.items, settings: settings, roots: roots) }.value
+            let report = await Task.detached(priority: .userInitiated) { locations.applyTidy(review.items, settings: settings, roots: roots, off: off) }.value
             moving = false
             if !report.trashed.isEmpty {
                 let paths = Set(report.trashed)
@@ -932,15 +1000,9 @@ extension HouseModel {
     func finishTidy(_ report: TidyReport, auto: Bool) -> String? {
         let gone = Set(report.trashed + report.moved.map(\.from))
         if !gone.isEmpty {
-            for (tab, groups) in tidyGroups {
-                tidyGroups[tab] = groups.compactMap { g in
-                    var g = g
-                    g.files.removeAll { gone.contains($0.id) }
-                    if tab != .sort && tab != .large && (g.files.count < 2 || g.keepers.isEmpty) { return nil }
-                    return g.files.isEmpty ? nil : g
-                }
-            }
+            for (tab, groups) in tidyGroups { tidyGroups[tab] = Self.dropping(gone, from: groups, tab) }
             tidyChecked.subtract(gone)
+            if !tidyBusy.isEmpty { tidyGone.formUnion(gone) }
         }
         if !report.trashed.isEmpty { staleTrash() }
         if !report.moved.isEmpty {
@@ -951,26 +1013,36 @@ extension HouseModel {
         }
         return nil
     }
+    /// The batch the undo button puts back: the newest one that has not just failed.
+    var undoBatch: TidyBatch? { tidyLog.batches.last { !undoStuck.contains($0.date) } }
     func undoTidy() {
-        guard !moving, let batch = tidyLog.batches.last else { return }
+        guard !moving, let batch = undoBatch else { return }
         moving = true
+        let movedOn = Set(tidyLog.batches.filter { $0.date > batch.date }.flatMap { $0.moves.map(\.from) })
         Task {
             let (result, left) = await Task.detached(priority: .userInitiated) { () -> ((restored: [TidyMove], failed: [String]), [TidyMove]) in
                 let result = TidyLog.undo(batch.moves)
-                // Keep files that are still as moved, so undo can be tried again once their old name is free.
-                let left = batch.moves.filter { m in
-                    !result.restored.contains { $0.from == m.from && $0.to == m.to } && Stamp(m.to).map(m.matches) == true
-                }
-                return (result, left)
+                return (result, TidyLog.unrestored(batch.moves, restored: result.restored, movedOn: movedOn))
             }.value
             moving = false
-            if left.isEmpty { tidyLog.batches.removeLast() } else { tidyLog.batches[tidyLog.batches.count - 1].moves = left }
+            if let i = tidyLog.batches.lastIndex(where: { $0.date == batch.date }) {
+                if left.isEmpty { tidyLog.batches.remove(at: i) } else { tidyLog.batches[i].moves = left }
+            }
+            // A batch that gave nothing back would fail the same way again and keep the older ones out of reach.
+            if result.restored.isEmpty && !left.isEmpty { undoStuck.insert(batch.date) } else { undoStuck.remove(batch.date) }
             if !result.restored.isEmpty { record(.init(kind: .undo, date: Date(), count: result.restored.count)) }
             var detail = result.failed.isEmpty ? dayTime(batch.date) + (batch.auto ? " 자동 분류로" : "에") + " 옮긴 파일을 모두 복원했습니다."
                 : "돌려놓지 못한 파일 \(result.failed.count)개\n\n" + result.failed.joined(separator: "\n")
+            if undoStuck.contains(batch.date) {
+                // With every batch tried, start again from the newest.
+                if tidyLog.batches.allSatisfy({ undoStuck.contains($0.date) }) { undoStuck.removeAll() }
+                else { detail += "\n\n이 묶음은 기록에 남겨 두었습니다. 되돌리기를 다시 누르면 그 전에 옮긴 묶음을 복원합니다." }
+            }
             do { try tidyLog.write() }
             catch { detail += "\n\n되돌리기 기록 저장 실패. " + error.localizedDescription }
             // Paths in the lists are stale now; the files are back where a new scan will find them.
+            for stop in tidyStops.values { stop.set() }
+            tidyGone.removeAll()
             tidyGroups = [:]
             tidyChecked.removeAll()
             notice = Notice(title: "\(result.restored.count)개 복원", detail: detail)

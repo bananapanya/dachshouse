@@ -8,8 +8,12 @@ enum PetPose: String, Codable, CaseIterable {
     private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 256
+        cache.totalCostLimit = 12 << 20 // Picker tiles are 192 KB each; menu bar and widget faces are a few KB.
         return cache
     }()
+    private static func keep(_ image: NSImage, _ key: NSString, _ size: NSSize) {
+        cache.setObject(image, forKey: key, cost: Int(size.width * 2 * size.height * 2 * 4))
+    }
 
     static func image(_ pet: MenuPet, pose: PetPose = .face, color: Bool = true,
                       large: Bool = false, frame: Int = 0, age: DachsAge = .adult) -> NSImage {
@@ -23,7 +27,7 @@ enum PetPose: String, Codable, CaseIterable {
         let scale: CGFloat = large ? 5 : 1
         let output = NSSize(width: size.width * scale, height: size.height * scale)
         if color, let portrait = PetPortraits.image(pet, pose: pose, size: output) {
-            cache.setObject(portrait, forKey: key)
+            keep(portrait, key, output)
             return portrait
         }
         let phase = Double(step) * 2 * .pi / Double(DachsStride.frames)

@@ -105,7 +105,8 @@ extension Layout {
         }
     }
 
-    func leftovers(apps: [MacApp]) -> [Rule] {
+    /// `wanted` limits the vendor caches that are measured to the given paths. A move asks only about what was selected.
+    func leftovers(apps: [MacApp], only wanted: Set<String>? = nil) -> [Rule] {
         let ids = Set(apps.map { $0.bundle.lowercased() } +
                       NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier?.lowercased() })
         func vendor(_ id: String) -> String { id.lowercased().split(separator: ".").prefix(2).joined(separator: ".") }
@@ -117,8 +118,8 @@ extension Layout {
             (try? fm.contentsOfDirectory(at: library.appendingPathComponent(sub), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         }
         var result = [Rule]()
-        func add(_ url: URL, _ title: String, _ owner: String, _ software: String, _ caution: String? = nil) {
-            result.append(Rule(url: url, title: title, owner: owner, kind: .leftover, origin: .leftover, group: software, caution: caution))
+        func add(_ url: URL, _ title: String, _ owner: String, _ software: String, _ caution: String? = nil, measured: Usage? = nil) {
+            result.append(Rule(url: url, title: title, owner: owner, kind: .leftover, origin: .leftover, group: software, caution: caution, measured: measured))
         }
         let labels = ["Caches": "캐시", "Logs": "로그", "Application Support": "앱 데이터", "HTTPStorages": "웹 저장소",
                       "WebKit": "웹 데이터", "Saved Application State": "창 상태"]
@@ -150,11 +151,14 @@ extension Layout {
         // Vendor-named caches such as Caches/Adobe survive the app. Report large ones no remaining app could own.
         let owners = ids.union(apps.flatMap { [$0.name.lowercased(), $0.fileName.lowercased()] })
         let tools = Set(Self.toolCaches.map { ($0.path as NSString).lastPathComponent.lowercased() })
-        for url in children("Caches") where !url.lastPathComponent.contains(".") {
+        let named = children("Caches").filter { url in
             let key = url.lastPathComponent.lowercased()
-            guard !tools.contains(key), !key.hasPrefix("claude"), !owners.contains(where: { $0.contains(key) }), physical(url),
-                  Usage(url).bytes >= 100_000_000 else { continue }
-            add(url, url.lastPathComponent + " 캐시", "캐시", url.lastPathComponent)
+            return !url.lastPathComponent.contains(".") && !tools.contains(key) && !key.hasPrefix("claude")
+                && !owners.contains(where: { $0.contains(key) }) && physical(url) && wanted?.contains(url.path) != false
+        }
+        // Measured together, and once: the row shows this size instead of walking the folder again.
+        for (url, usage) in zip(named, parallelMap(named) { Usage($0) }) where usage.bytes >= 100_000_000 {
+            add(url, url.lastPathComponent + " 캐시", "캐시", url.lastPathComponent, measured: usage)
         }
         for agent in launchAgents() where missing(agent.program)
             && !agent.program.hasPrefix("/Volumes/") && !agent.label.hasPrefix("com.apple.") {

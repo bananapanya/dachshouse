@@ -232,6 +232,7 @@ struct Rule {
     var ownerID: String?
     var group: String?   // The software or project a person would name; owner when absent
     var caution: String? // Why this one deserves a second look
+    var measured: Usage? // Set when making the rule already had to measure the folder
     func currentStamp() -> Stamp? {
         guard let stamp = Stamp(url.path), stamp.regular || stamp.directory,
               kind != .history || stamp.regular, origin != .dev || stamp.directory,
@@ -246,7 +247,7 @@ struct Rule {
     func item() -> Candidate? {
         guard let stamp = currentStamp() else { return nil }
         return Candidate(url: url, title: title, owner: owner, kind: kind, stamp: stamp,
-                         size: Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
+                         size: measured ?? Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
     }
 }
 extension Array where Element == Candidate {

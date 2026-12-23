@@ -51,11 +51,14 @@ struct FolderSnapshot: Codable {
         let files = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         var rows = [FolderEntry]()
         var incomplete = false
+        var measured = [(URL, Bool)]()
         for u in files {
             guard let stamp = Stamp(u.path) else { incomplete = true; continue }
             guard stamp.regular || stamp.directory else { continue }
-            rows.append(FolderEntry(path: u.path, directory: stamp.directory, usage: Usage(u)))
+            measured.append((u, stamp.directory))
         }
+        // One large child, such as Xcode in Applications, should not hold up every child behind it.
+        rows = parallelMap(measured) { FolderEntry(path: $0.0.path, directory: $0.1, usage: Usage($0.0)) }
         return .init(date: Date(), rows: rows.sorted { $0.usage.bytes > $1.usage.bytes }, incomplete: incomplete)
     }
 }
@@ -135,8 +138,9 @@ extension Layout {
             case .app(let path):
                 allowed = apps.first(where: { $0.id == path }).map { appRules($0, apps: apps) } ?? []
             case .ai: allowed = aiRules()
-            case .dev: allowed = devRules()
-            case .leftover: allowed = leftovers(apps: apps)
+            // Only the selected paths are looked up, so the rules for everything else need not be worked out again.
+            case .dev: allowed = devRules(only: Set(items.map(\.url.path)))
+            case .leftover: allowed = leftovers(apps: apps, only: Set(items.map(\.url.path)))
             }
             let rules = Dictionary(allowed.map { ($0.url.path, $0) }, uniquingKeysWith: { first, _ in first })
             var failedBundle = false
@@ -152,7 +156,8 @@ extension Layout {
                 }
                 if let reason = rule.inUse { fail(reason); continue }
                 var current = item
-                if item.origin == .dev { current.size = Usage(item.url) }
+                // A tool cache is never locked by recent use, so walking it again would decide nothing.
+                if item.origin == .dev && item.kind != .cache { current.size = Usage(item.url) }
                 if let reason = current.recentUse { fail(reason); continue }
                 if openPaths.contains(path) {
                     fail("현재 사용 중인 기록"); continue

@@ -37,7 +37,7 @@ private enum DachsStatusArt {
 
 struct MenuReadout {
     let picture: NSImage?
-    private let inColor: Bool
+    let inColor: Bool
     let pet: MenuPet?
     let text: String?
     /// What VoiceOver reads, including values drawn inside the picture or left out of the item.
@@ -84,29 +84,59 @@ struct MenuReadout {
         let visible = metric == .battery ? battery.showPercentage : model.menuOptions.showsValue(metric)
         let glyph = model.menuOptions.glyph(metric, valueVisible: visible)
         let age = model.menuOptions.age
-        pet = model.menuOptions.pet(for: metric)
+        let pet = model.menuOptions.pet(for: metric) // A local: the drawing closure below runs before every property is set.
+        self.pet = pet
         let parts = metric == .dashboard ? model.menuOptions.parts : []
+        func percent(_ metric: MenuMetric) -> String {
+            Self.fraction(metric, model: model, memory: memory, battery: battery).map { "\(Int(($0 * 100).rounded()))" } ?? "-"
+        }
+        let charging = battery.reading?.state == .charging ? "charging" : ""
         if !parts.isEmpty {
             let style = model.menuOptions.partStyle
-            name = parts.map(spoken).joined(separator: ", ")
+            let label = parts.map(spoken).joined(separator: ", ")
+            name = label
             inColor = false
-            picture = MenuArt.named(MenuArt.strip(parts.map { part -> (icon: NSImage?, text: String) in
-                let value = Self.value(part, model: model, memory: memory, battery: battery, network: network)
-                switch style {
-                case .labels:
-                    return (nil, part.shortTitle.isEmpty ? value : part.shortTitle + " " + value)
-                case .rings where part.measuresFraction:
-                    return (MenuArt.ring(Self.fraction(part, model: model, memory: memory, battery: battery)), value)
-                default:
-                    if part == .battery { return (Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery), value) }
-                    return (MenuArt.symbol(part.symbol), value)
-                }
-            }), name)
+            // The values are in the name. What a ring or the battery draws beyond them is the percentage and the charging mark.
+            let drawn = parts.map { percent($0) }.joined(separator: ",")
+            picture = MenuArt.stable(metric.rawValue, key: ["parts", style.rawValue, drawn, charging, label].joined(separator: "|")) {
+                MenuArt.named(MenuArt.strip(parts.map { part -> (icon: NSImage?, text: String) in
+                    let value = Self.value(part, model: model, memory: memory, battery: battery, network: network)
+                    switch style {
+                    case .labels:
+                        return (nil, part.shortTitle.isEmpty ? value : part.shortTitle + " " + value)
+                    case .rings where part.measuresFraction:
+                        return (MenuArt.ring(Self.fraction(part, model: model, memory: memory, battery: battery)), value)
+                    default:
+                        if part == .battery { return (Self.gauge(.battery, inside: false, model: model, memory: memory, battery: battery), value) }
+                        return (MenuArt.symbol(part.symbol), value)
+                    }
+                }), label)
+            }
             text = nil
             return
         }
         func symbol(_ name: String) -> NSImage? { NSImage(systemSymbolName: name, accessibilityDescription: nil) }
-        var color = false
+        let mood = glyph == .mood ? model.mood(memory: memory, battery: battery) : .calm
+        let bars = glyph != .chart ? [] : metric == .cpu ? memory.cpuSamples : model.menuOptions.networkValue.bars(network.history)
+        let label = spoken(metric)
+        name = label
+        // Colour follows from the glyph and the pet alone, so it is worked out apart from the drawing that is reused.
+        let dachsPoses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
+        let wantsColor: Bool
+        switch glyph {
+        case .dachs: wantsColor = (dachsPoses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house) != nil
+        case .face, .mood, .portrait, .nap:
+            if pet != nil { wantsColor = model.menuOptions.petInColor(metric) }
+            else { wantsColor = DachsStatusArt.pose(glyph == .mood ? mood.pose : (glyph == .portrait ? .peek : .sleep), age: age) != nil }
+        case .sprint: wantsColor = true
+        default: wantsColor = false
+        }
+        inColor = wantsColor
+        let value = Self.value(metric, model: model, memory: memory, battery: battery, network: network)
+        text = visible && glyph != .gaugeValue ? value : nil
+        let key = ["\(glyph)", age.rawValue, pet.map { "\($0)" } ?? "", "\(wantsColor)", "\(mood)", percent(metric), charging,
+                   bars.map { String(format: "%.3g", $0) }.joined(separator: ","), label].joined(separator: "|")
+        picture = MenuArt.stable(metric.rawValue, key: key) {
         let art: NSImage?
         switch glyph {
         case .standard:
@@ -117,40 +147,27 @@ struct MenuReadout {
         case .ring:
             art = MenuArt.ring(Self.fraction(metric, model: model, memory: memory, battery: battery))
         case .dachs:
-            let poses: [MenuMetric: Pose] = [.cpu: .listen, .memory: .retrieve, .disk: .sniff, .battery: .peek, .network: .stretch]
-            let drawing = poses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house
-            color = drawing != nil
-            art = drawing ?? symbol("house.fill")
+            art = (dachsPoses[metric].map { DachsStatusArt.pose($0, age: age) } ?? DachsStatusArt.house) ?? symbol("house.fill")
         case .face, .mood, .portrait, .nap:
-            let mood = glyph == .mood ? model.mood(memory: memory, battery: battery) : .calm
             if let pet {
-                color = model.menuOptions.petInColor(metric)
-                art = PetArt.image(pet, pose: glyph.petPose(mood: mood), color: color, age: age)
+                art = PetArt.image(pet, pose: glyph.petPose(mood: mood), color: wantsColor, age: age)
             } else {
                 let pose = glyph == .mood ? mood.pose : (glyph == .portrait ? .peek : .sleep)
-                let drawing = DachsStatusArt.pose(pose, age: age)
-                color = drawing != nil
-                art = drawing ?? symbol("pawprint.fill")
+                art = DachsStatusArt.pose(pose, age: age) ?? symbol("pawprint.fill")
             }
         case .runner, .sprint:
-            color = glyph == .sprint
-            art = DachsRunner.image(age: age, color: color, frame: 0, pet: pet)
+            art = DachsRunner.image(age: age, color: wantsColor, frame: 0, pet: pet)
         case .heart:
             art = symbol("heart.fill")
         case .paw:
             art = symbol("pawprint.fill")
         case .chart:
-            let bars = metric == .cpu ? memory.cpuSamples : model.menuOptions.networkValue.bars(network.history)
             art = bars.isEmpty ? symbol(metric.symbol) : DachsStatusArt.chart(bars)
         case .none:
             art = nil
         }
-        let label = spoken(metric)
-        name = label
-        inColor = color
-        picture = art.map { MenuArt.named($0, label) }
-        let value = Self.value(metric, model: model, memory: memory, battery: battery, network: network)
-        text = visible && glyph != .gaugeValue ? value : nil
+        return art.map { MenuArt.named($0, label) }
+        }
     }
 
     @ViewBuilder var label: some View {

@@ -108,7 +108,10 @@ struct AppMemoryAlerts {
     @Published private(set) var processes: [MemoryProcess]?
     @Published private(set) var groups = [MemoryGroup]()
     @Published private(set) var baseline: MemoryBaseline?
+    /// A read someone is waiting for: a refresh that was asked for, or the first reading. Timer ticks do not show here.
     @Published private(set) var refreshing = false
+    /// A read under way, shown or not.
+    private(set) var sampling = false
     @Published private(set) var protectedApps: [String: String]
     @Published private(set) var alerts: [MemoryAlert: Int] = [:]
     @Published private(set) var alertError: String?
@@ -157,6 +160,8 @@ struct AppMemoryAlerts {
     private var observers = Set<AnyCancellable>()
     private var pendingAppRefresh: Bool?
     private var sleeping = false
+    /// Displays off, or another account in front: nobody can read a menu bar item.
+    private var unseen = Set<String>()
     private var sleepGeneration = 0
     private var pressureThreshold = MemoryThreshold()
     private var usageThreshold = MemoryThreshold()
@@ -194,8 +199,12 @@ struct AppMemoryAlerts {
         workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             self?.setSleeping(false)
         }.store(in: &observers)
+        for (name, reason, hidden) in [(NSWorkspace.screensDidSleepNotification, "screens", true), (NSWorkspace.screensDidWakeNotification, "screens", false),
+                                       (NSWorkspace.sessionDidResignActiveNotification, "session", true), (NSWorkspace.sessionDidBecomeActiveNotification, "session", false)] {
+            workspace.publisher(for: name).receive(on: RunLoop.main).sink { [weak self] _ in self?.setUnseen(reason, hidden) }.store(in: &observers)
+        }
         schedule()
-        if reading == nil && !refreshing { refresh() }
+        if reading == nil && !sampling { refresh() }
     }
 
     deinit {
@@ -205,6 +214,15 @@ struct AppMemoryAlerts {
         hardwareWarmup?.cancel()
         diagnosisTimeout?.cancel()
         startupTimeout?.cancel()
+    }
+
+    /// The menu bar's pace is dropped while nobody can see it. History, alerts and tracked apps keep theirs.
+    func setUnseen(_ reason: String, _ hidden: Bool) {
+        let before = unseen.isEmpty
+        if hidden { unseen.insert(reason) } else { unseen.remove(reason) }
+        guard unseen.isEmpty != before else { return }
+        schedule()
+        if unseen.isEmpty { refresh(forceApps: false) } // The items show the last reading from before the screen went off.
     }
 
     func setSleeping(_ value: Bool) {
@@ -278,7 +296,7 @@ struct AppMemoryAlerts {
         var seconds = appCadence ?? 300
         if showingData { seconds = min(seconds, TimeInterval(interval)) }
         if showingWidget { seconds = min(seconds, 5) }
-        if showMenu || showCPUMenu || statusSampling { seconds = min(seconds, 15) }
+        if unseen.isEmpty, showMenu || showCPUMenu || statusSampling { seconds = min(seconds, 15) }
         if !alerts.isEmpty { seconds = min(seconds, 30) }
         return seconds
     }
@@ -350,19 +368,22 @@ struct AppMemoryAlerts {
 
     func refresh(forceApps: Bool = true) {
         guard !sleeping else { return }
-        guard !refreshing else {
+        // Publishing this for every timer tick drew each window, widget and menu bar item twice per sample.
+        if (forceApps || reading == nil) && !refreshing { refreshing = true }
+        guard !sampling else {
             pendingAppRefresh = forceApps || pendingAppRefresh == true
             return
         }
-        refreshing = true
+        sampling = true
         let needCPU = needsCPU, needHardware = needsHardware, generation = cpuGeneration, wake = sleepGeneration
         Task {
             defer {
-                refreshing = false
+                sampling = false
                 if let force = pendingAppRefresh {
                     pendingAppRefresh = nil
                     refresh(forceApps: force)
                 }
+                if !sampling && refreshing { refreshing = false }
             }
             let (sample, ticks, counters) = await Task.detached(priority: .utility) {
                 (MemoryReading.read(), needCPU ? CPUTicks.read() : nil, needHardware ? HardwareCounters.read() : nil)

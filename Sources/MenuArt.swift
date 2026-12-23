@@ -76,6 +76,16 @@ enum MenuArt {
         return copy
     }
 
+    /// The picture a status item showed last, returned again while `key` is the same. Every sample runs the item's label,
+    /// and a new image object, even one that looks the same, makes macOS redraw the item and each copy it keeps of it.
+    @MainActor private static var shown = [String: (key: String, image: NSImage?)]()
+    @MainActor static func stable(_ slot: String, key: String, _ make: () -> NSImage?) -> NSImage? {
+        if let last = shown[slot], last.key == key { return last.image }
+        let image = make()
+        shown[slot] = (key, image)
+        return image
+    }
+
     static func symbol(_ name: String) -> NSImage? {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
     }

@@ -2,8 +2,14 @@ import SwiftUI
 import CoreServices
 
 struct HouseArt: View {
+    /// The file is 1752 pixels wide and would stay decoded at 6 MB. The header shows it 122 points wide.
     private static let art: NSImage? = {
-        Bundle.main.url(forResource: "House", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+        guard let url = Bundle.main.url(forResource: "House", withExtension: "png"),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let small = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640,
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: small, size: NSSize(width: small.width, height: small.height))
     }()
     var body: some View {
         Group {

@@ -149,6 +149,9 @@ struct TransferHistory {
     private var timer: Timer?
     private var observers = Set<AnyCancellable>()
     private var sleeping = false
+    /// Displays off, or another account in front: nobody can read a menu bar item or a widget.
+    private var unseen = Set<String>()
+    private var appReadAt: TimeInterval = 0
     private var generation = 0
     private var longestInterval = TimeInterval.infinity
 
@@ -167,6 +170,15 @@ struct TransferHistory {
         workspace.publisher(for: NSWorkspace.didWakeNotification).sink { [weak self] _ in
             self?.setSleeping(false)
         }.store(in: &observers)
+        for (name, reason, hidden) in [(NSWorkspace.screensDidSleepNotification, "screens", true), (NSWorkspace.screensDidWakeNotification, "screens", false),
+                                       (NSWorkspace.sessionDidResignActiveNotification, "session", true), (NSWorkspace.sessionDidBecomeActiveNotification, "session", false)] {
+            workspace.publisher(for: name).receive(on: RunLoop.main).sink { [weak self] _ in self?.setUnseen(reason, hidden) }.store(in: &observers)
+        }
+        schedule()
+    }
+
+    func setUnseen(_ reason: String, _ hidden: Bool) {
+        if hidden { unseen.insert(reason) } else { unseen.remove(reason) }
         schedule()
     }
 
@@ -180,6 +192,8 @@ struct TransferHistory {
     var cadence: TimeInterval? {
         guard !sleeping else { return nil }
         if !visible.isDisjoint(with: [.page, .popup, .dashboard, .quality]) { return min(2, longestInterval) }
+        // The page keeps counting with the displays off, so a long transfer left on screen is still added up. Menu bar and widgets wait.
+        guard unseen.isEmpty else { return nil }
         return showMenu || !visible.isDisjoint(with: [.widget, .widgetPreview, .status]) ? min(5, longestInterval) : nil
     }
 
@@ -204,6 +218,7 @@ struct TransferHistory {
     private func sampleApps() {
         guard !observers.isEmpty, !sleeping, visible.contains(.page), !readingApps else { return }
         readingApps = true
+        appReadAt = ProcessInfo.processInfo.systemUptime
         let token = appToken, running = TrafficOwner.apps()
         Task {
             let (snapshot, owners, time, date) = await Task.detached(priority: .utility) {
@@ -229,8 +244,10 @@ struct TransferHistory {
         sample()
         timer = Timer.scheduledTimer(withTimeInterval: cadence, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.sample()
-                self?.sampleApps()
+                guard let self else { return }
+                self.sample()
+                // A fast link shortens the timer for the interface counters, which wrap. nettop's do not, and each read starts a process.
+                if ProcessInfo.processInfo.systemUptime - self.appReadAt >= 1.8 { self.sampleApps() }
             }
         }
         timer?.tolerance = cadence * 0.1
