@@ -959,7 +959,7 @@ extension HouseModel {
                     if s.versionAction == .trash { action = .trash }
                     else if let folder = l.backupFolder(for: f, s) { action = .move(folder) }
                     else {
-                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리할 폴더 밖에 있고 정리할 수 있는 폴더를 백업 위치로 고르세요.")
+                        notice = Notice(title: "백업 위치를 확인하세요", detail: s.versionAction == .backupHere ? "백업 폴더 이름은 점으로 시작하거나 /를 포함할 수 없습니다." : "정리할 폴더 밖에서 백업할 폴더를 고르세요. 앱이나 개발 프로젝트 안은 고를 수 없습니다.")
                         return
                     }
                     items.append(TidyItem(file: f, check: .version(keeper: keeper, key: key), action: action))
