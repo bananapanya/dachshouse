@@ -170,6 +170,15 @@ import AppKit
     older["largeOrder"] = "no such order"
     let reread = try JSONDecoder().decode(TidySettings.self, from: JSONSerialization.data(withJSONObject: older))
     try expect(reread.largeMinimum == 500_000_000 && reread.largeOrder == .size && reread.rules == settings.rules, "Settings saved before large files still load")
+    func large(_ name: String, _ size: Int64, _ used: Date?) -> TidyGroup {
+        let file = TidyFile(url: URL(fileURLWithPath: "/tmp/" + name), stamp: Stamp(info: stat()), size: size, dataless: false, used: used, root: URL(fileURLWithPath: "/tmp"))
+        return TidyGroup(id: file.id, title: name, files: [file])
+    }
+    let old = Date(timeIntervalSince1970: 1000)
+    let sizes = [large("big", 9, Date()), large("old", 5, old), large("never", 1, nil), large("older-small", 2, old)]
+    try expect(LargeOrder.unused.arrange(sizes).map(\.title) == ["never", "old", "older-small", "big"] &&
+               LargeOrder.size.arrange(sizes.reversed()).map(\.title) == ["big", "old", "older-small", "never"],
+               "Unused files come first by when they were opened, then by size")
     let id = "DachsHouse.FileToolChecks"
     let prefs = UserDefaults(suiteName: id)!
     prefs.removePersistentDomain(forName: id) // Left behind if an earlier run stopped halfway.

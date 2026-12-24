@@ -36,7 +36,17 @@ enum VersionAction: String, CaseIterable, Codable {
     case backupHere = "같은 폴더의 백업 폴더로", backupCentral = "지정한 백업 폴더로", trash = "휴지통으로"
 }
 
-enum LargeOrder: String, CaseIterable, Codable { case size = "큰 순", unused = "오래 안 연 순" }
+enum LargeOrder: String, CaseIterable, Codable {
+    case size = "큰 순", unused = "오래 안 연 순"
+    /// Files never opened come first when looking for what is no longer needed.
+    func arrange(_ groups: [TidyGroup]) -> [TidyGroup] {
+        let keyed = groups.compactMap { group in group.files.first.map { (group, $0.used ?? .distantPast, $0.size) } }
+        return keyed.sorted { a, b in
+            if self == .unused, a.1 != b.1 { return a.1 < b.1 }
+            return a.2 != b.2 ? a.2 > b.2 : a.0.id < b.0.id
+        }.map(\.0)
+    }
+}
 
 /// File kinds a person would name. Rules pick one from a menu instead of typing extensions.
 enum FileKind: String, CaseIterable, Codable {

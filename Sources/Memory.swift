@@ -91,6 +91,7 @@ struct MemoryReading {
     var used: Int64 { app + wired + compressed }
     var available: Int64 { total - used }
     var percent: Int { Int((Double(used) / Double(total) * 100).rounded()) }
+    var usedText: String { memoryText(used) + " · \(percent)%" }
 
     init?(date: Date = Date(), total: Int64, pageSize: Int64, vm: vm_statistics64,
           swap: xsw_usage?, pressure: MemoryPressure) {

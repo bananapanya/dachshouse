@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 
 @MainActor func checkWidgetData() throws {
     try checkWidgetBoard()
@@ -120,6 +121,36 @@ import Foundation
             try expect(roundTrip == options && roundTrip.decoration == effect,
                        "Retain the animal, chart, skin and effect for each panel")
         }
+    }
+    for effect in WidgetEffect.allCases {
+        let stage = DecorationStage(frame: NSRect(x: 0, y: 0, width: 352, height: 176))
+        stage.show(effect, WidgetSkin.porcelain.paint, moving: false)
+        try expect(stage.shapes.isEmpty == (effect == .still) && stage.shapes.allSatisfy { $0.layer.contents != nil && $0.layer.animationKeys() == nil },
+                   "A paused effect is a still picture")
+        stage.show(effect, WidgetSkin.porcelain.paint, moving: true)
+        for (layer, loops) in stage.shapes {
+            try expect(!loops.isEmpty && layer.animationKeys()?.count == loops.count, "Every shape plays its own loops")
+            for loop in loops.compactMap({ $0 as? CAPropertyAnimation }) {
+                try expect(loop.repeatCount == .infinity && loop.preferredFrameRateRange.maximum <= 15, "Effects drift at a low frame rate")
+                // Where the loop starts is where the shape rests, so playing does not make it jump.
+                guard let key = loop.keyPath, let rest = (layer.value(forKeyPath: key) as? NSNumber)?.doubleValue else { throw TestFailure(message: "Animated value") }
+                let turn = loop.timeOffset / loop.duration
+                let start: Double, reach: Double
+                if let keys = loop as? CAKeyframeAnimation, let values = keys.values as? [Double] {
+                    let place = turn * Double(values.count - 1)
+                    let index = min(Int(place), values.count - 2)
+                    let part = place - Double(index)
+                    start = values[index] * (1 - part) + values[index + 1] * part
+                    reach = values.max()! - values.min()!
+                } else if let swing = loop as? CABasicAnimation, let from = swing.fromValue as? Double, let to = swing.toValue as? Double {
+                    reach = to - from
+                    start = from + reach * (1 - cos(turn * Double.pi)) / 2
+                } else { throw TestFailure(message: "Unknown loop") }
+                try expect(abs(start - rest) <= reach * 0.02, "\(effect) \(key) starts at \(start), rests at \(rest)")
+            }
+        }
+        stage.show(effect, WidgetSkin.porcelain.paint, moving: false)
+        try expect(stage.shapes.allSatisfy { $0.layer.animationKeys() == nil }, "Covering the widget stops its effect")
     }
     let future = try JSONDecoder().decode(WidgetOptions.self, from: Data(#"{"skin":"liquid","effect":"future","layout":"dials"}"#.utf8))
     try expect(future.decoration == .still && future.skin == .liquid && future.design == .dials,

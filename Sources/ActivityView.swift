@@ -124,8 +124,8 @@ struct DashboardMenu: View {
             }
             VStack(spacing: 0) {
                 jump(.mac, "CPU", "cpu", cpuPercent(memory.cpu?.busy))
-                jump(.memory, "메모리", "memorychip", memoryText(memory.reading?.used))
-                jump(.overview, "여유 공간", "internaldrive", DiskMenuValue.free.text(model.disk))
+                jump(.memory, "메모리", "memorychip", memory.reading?.usedText ?? "—")
+                jump(.overview, "여유 공간", "internaldrive", model.disk?.freeText ?? "—")
                 if battery.hasBattery { jump(.battery, "배터리", "battery.75percent", battery.reading?.levelText ?? "—") }
                 jump(.network, "네트워크", "arrow.up.arrow.down", NetworkMenuValue.both.text(network.history.rate))
                 jump(.diagnosis, "Mac 진단", "stethoscope", memory.diagnostics.run == nil ? "기록 보기" : "측정 중")

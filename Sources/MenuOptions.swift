@@ -257,6 +257,12 @@ enum DiskMenuValue: String, CaseIterable {
     }
 }
 
+extension VolumePoint {
+    /// The rest of the used share, so the two always add up to 100.
+    var freePercent: Int? { valid ? 100 - Int((100 * Double(total - free) / Double(total)).rounded()) : nil }
+    var freeText: String { freePercent.map { diskText(free) + " · \($0)%" } ?? "—" }
+}
+
 func cpuPercent(_ value: Double?) -> String {
     value.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
 }

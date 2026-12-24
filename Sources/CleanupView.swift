@@ -47,6 +47,7 @@ struct AppsView: View {
         return matches
     }
     var body: some View {
+        let filtered = self.filtered // Worked out once. The page redraws for every batch of sizes.
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 PageTitle(title: Page.apps.rawValue)
@@ -111,7 +112,7 @@ struct AppsView: View {
                                                 .lineLimit(1).font(.system(size: 10)).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength: 1)
-                                        if !model.copies(of: app).isEmpty { Image(systemName: "square.on.square").font(.caption2).foregroundStyle(Ink.clay).help("같은 앱이 여러 개 있음") }
+                                        if model.repeatedBundles.contains(app.bundleKey) { Image(systemName: "square.on.square").font(.caption2).foregroundStyle(Ink.clay).help("같은 앱이 여러 개 있음") }
                                         if model.isRunning(app) { Circle().fill(Ink.accent).frame(width: 6, height: 6).help("실행 중") }
                                     }.padding(7).contentShape(Rectangle())
                                 }.buttonStyle(.plain)
@@ -427,10 +428,11 @@ struct RowsPanel: View {
                         model.checked = Set(visible.filter { $0.kind.disposable && model.eligible($0) }.map(\.id))
                     }.font(.caption).disabled(!visible.contains { $0.kind.disposable && model.eligible($0) })
                 }
-                let eligible = visible.filter(model.eligible)
-                let allSelected = !eligible.isEmpty && eligible.allSatisfy { model.checked.contains($0.id) }
+                // Most redraws have a row that settles this early, so do not go through thousands of them for the button's title.
+                let eligible = visible.contains(where: model.eligible)
+                let allSelected = eligible && !model.checked.isEmpty && visible.allSatisfy { model.checked.contains($0.id) || !model.eligible($0) }
                 Button(allSelected ? "표시 항목 선택 해제" : "표시 항목 선택") { model.toggleSet(visible) }
-                    .font(.caption).disabled(eligible.isEmpty)
+                    .font(.caption).disabled(!eligible)
             }
             Divider()
             if model.loading {
@@ -473,7 +475,7 @@ struct RowsPanel: View {
                 let selected = model.selected
                 Text("\(selected.count)개 선택 · " + selected.sizeText)
                     .font(.caption.monospacedDigit())
-                let hidden = model.checked.subtracting(visible.map(\.id)).count
+                let hidden = model.checked.isEmpty ? 0 : model.checked.subtracting(visible.map(\.id)).count
                 if hidden > 0 {
                     Text("숨겨진 항목 \(hidden)개 포함").font(.caption).foregroundStyle(Ink.clay)
                     Button("선택 해제") { model.checked.removeAll() }.controlSize(.small)

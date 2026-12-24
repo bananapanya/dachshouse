@@ -142,6 +142,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             }
             if oldValue.keep != tidySettings.keep { rekeepTidy(.duplicates) }
             if oldValue.versionKeep != tidySettings.versionKeep { rekeepTidy(.versions) }
+            if oldValue.largeOrder != tidySettings.largeOrder { tidyGroups[.large] = tidyGroups[.large].map(tidySettings.largeOrder.arrange) }
             tidyChecked.formIntersection((tidyGroups[tidyTab] ?? []).flatMap { $0.removable.map(\.id) })
         }
     }
@@ -168,7 +169,11 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     @Published var scanningFolders = Set<String>()
     @Published var folderErrors = [String: String]()
     @Published var openFolder: URL?
-    @Published var apps = [MacApp]()
+    @Published var apps = [MacApp]() {
+        didSet { repeatedBundles = Set(Dictionary(grouping: apps, by: \.bundleKey).filter { $1.count > 1 }.keys) }
+    }
+    /// Bundle IDs that more than one app on the list has, so a row asks "am I a copy" with one lookup.
+    private(set) var repeatedBundles = Set<String>()
     @Published var appSizes = [String: Usage]()
     @Published var running = Set<String>()
     @Published var runningPaths = Set<String>() { didSet { runningFolders = Self.foldersAbove(runningPaths) } }
@@ -397,9 +402,15 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         refreshCapacity()
         history.folders.forEach { measure($0.url) }
     }
+    private var resolvedBundles = [URL: String]()
     func refreshRunning() {
-        let bundles = Layout.runningBundleIDs
-        let paths = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })
+        let open = NSWorkspace.shared.runningApplications
+        let bundles = Set(open.compactMap { $0.bundleIdentifier?.lowercased() })
+        // Following links asks the disk about every folder on the way. An app keeps its answer while it runs.
+        var known = [URL: String]()
+        for url in Set(open.compactMap(\.bundleURL)) { known[url] = resolvedBundles[url] ?? url.resolvingSymlinksInPath().path }
+        resolvedBundles = known
+        let paths = Set(known.values)
         // Helpers without a window come and go too. Do not redraw for them.
         guard running != bundles || runningPaths != paths else { return }
         running = bundles
@@ -891,6 +902,7 @@ extension HouseModel {
             guard !stop.isSet, !tidySettings.needsRescan(tab, since: settings),
                   roots == (tab == .sort ? sortRoots : activeTidyRoots) else { return }
             tidyGroups[tab] = gone.isEmpty ? found : Self.dropping(gone, from: found, tab)
+            if tab == .large { tidyGroups[tab] = tidyGroups[tab].map(tidySettings.largeOrder.arrange) }
             if tab == .duplicates, settings.keep != tidySettings.keep { rekeepTidy(.duplicates) }
             if tab == .versions, settings.versionKeep != tidySettings.versionKeep { rekeepTidy(.versions) }
             tidyScanned[tab] = Date()

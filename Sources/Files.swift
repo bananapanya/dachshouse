@@ -99,8 +99,16 @@ struct MacApp: Identifiable, Hashable {
     var placement = Placement.installed
     var groups: [String] = []    // App Group containers named in the signature
     var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
-    var id: String { url.path }
-    var bundleKey: String { bundle.lowercased() }
+    // The path and the lowercase ID, kept: the list compares every app by them on each redraw.
+    let id: String
+    let bundleKey: String
+    init(url: URL, name: String, bundle: String, version: String, modified: Date?, protected: Bool, source: InstallSource,
+         placement: Placement = .installed, groups: [String] = [], embedded: [String] = []) {
+        self.url = url; self.name = name; self.bundle = bundle; self.version = version; self.modified = modified
+        self.protected = protected; self.source = source; self.placement = placement; self.groups = groups; self.embedded = embedded
+        id = url.path
+        bundleKey = bundle.lowercased()
+    }
     var fileName: String { url.deletingPathExtension().lastPathComponent }
     /// Homebrew and pkg installs need their own removal; moving the bundle alone would leave services behind.
     var bodyMovable: Bool { !protected && source.cask == nil && !source.manual }
@@ -202,7 +210,7 @@ enum Kind: String, CaseIterable {
 }
 enum Origin: Hashable { case app(String), ai, dev, leftover }
 struct Candidate: Identifiable {
-    var url: URL
+    let url: URL
     var title: String
     var owner: String
     var kind: Kind
@@ -212,7 +220,13 @@ struct Candidate: Identifiable {
     var ownerID: String?
     var group: String
     var caution: String?
-    var id: String { url.path }
+    let id: String // The path, kept: lists look every row up by it on each redraw.
+    init(url: URL, title: String, owner: String, kind: Kind, stamp: Stamp, size: Usage, origin: Origin,
+         ownerID: String? = nil, group: String, caution: String? = nil) {
+        self.url = url; self.title = title; self.owner = owner; self.kind = kind; self.stamp = stamp
+        self.size = size; self.origin = origin; self.ownerID = ownerID; self.group = group; self.caution = caution
+        id = url.path
+    }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(max(Int64(stamp.seconds), size.newest ?? 0))) }
     // CLI agents reopen a transcript for each write and builds come and go, so "not open right now" is not "unused".
     var recentUse: String? {

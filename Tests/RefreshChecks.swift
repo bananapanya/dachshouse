@@ -75,6 +75,22 @@ import SwiftUI
         model.refreshRunning()
         try expect(model.checked == [url("Closed").path], "Rows of an app that is running now are no longer selected")
     }
+    // The list marks apps that share a bundle ID, whatever its case
+    let listed = house()
+    func app(_ name: String, _ bundle: String) -> MacApp {
+        MacApp(url: url(name), name: name, bundle: bundle, version: "1", modified: nil, protected: false, source: InstallSource(channel: .unknown, evidence: ""))
+    }
+    listed.apps = [app("One.app", "org.example.Copy"), app("Two.app", "org.example.copy"), app("Three.app", "org.example.other")]
+    try expect(listed.repeatedBundles == ["org.example.copy"] && listed.apps.map { !listed.copies(of: $0).isEmpty } == [true, true, false],
+               "Only apps with another copy on the list are marked")
+    listed.apps.removeLast(2)
+    try expect(listed.repeatedBundles.isEmpty, "Removing the other copy clears the mark")
+    // The same apps are running, so asking again changes nothing
+    listed.refreshRunning()
+    let seen = (listed.running, listed.runningPaths)
+    listed.refreshRunning()
+    try expect(!seen.1.isEmpty && seen.1.allSatisfy { $0.hasPrefix("/") } && listed.runningPaths.isSuperset(of: seen.1.intersection(
+        NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL?.resolvingSymlinksInPath().path })), "Remembered app locations match the disk")
     // A row is locked by an app running at its path or anywhere inside it, and by nothing else
     if let file = Stamp(url("Old.txt").path), let directory = Stamp(folder.path) {
         let model = house()

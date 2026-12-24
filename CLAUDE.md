@@ -112,6 +112,8 @@ Layout.*Rules() → [Rule] → Rule.item() → [Candidate] → 사용자가 선�
 - 메뉴 막대의 달리기는 항목의 그림을 장면마다 바꾸지 않는다. macOS는 항목을 화면마다 여러 벌 복사해 두고 그림이 바뀔 때마다 모두 다시 그려서, 초당 12장만 바꿔도 코어의 4분의 1을 쓴다. `MenuRunner`가 항목에 이름만 있는 빈 그림을 두고, 항목과 복사본마다 레이어를 얹어 장면을 바꾼다.
   - 복사본은 문서에 없는 동작이라 위치·색·투명도를 macOS가 그린 결과에서 읽는다(`Trace`). 복사본을 모두 찾지 못하거나 얹은 결과가 세 번 어긋나면 항목이 직접 그린다.
   - 레이어가 화면에 실제로 보이는지는 앱이 알 수 없다. macOS 27에서만 눈으로 확인했으므로 26 이하는 항상 직접 그린다. 새 macOS에서는 다른 화면을 쓰는 동안 흐려진 항목까지 확인한다.
+- 위젯 효과(`DecorationStage`)도 레이어로 움직인다. 모양을 한 번만 그리고 위치와 투명도를 Core Animation이 바꾼다. `TimelineView`와 `Canvas`로 초당 10번 다시 그리면 위젯 하나가 코어의 5%를 쓴다. 프레임 상한(`preferredFrameRateRange`)이 없으면 화면 주사율로 움직여 WindowServer의 부하가 커진다.
+- 결과가 수천 줄인 목록은 체크 하나에도 화면 전체를 다시 계산한다. `body`에서 정렬하거나 같은 목록을 여러 번 거르지 않는다. 순서는 모델이 정해 두고(`LargeOrder.arrange`), 줄마다 비교하는 경로와 ID는 저장 프로퍼티로 둔다(`Candidate.id`, `MacApp.bundleKey`).
 - `Ink`의 색은 그릴 때마다 `HouseTheme.current`를 읽는 동적 색이다. SwiftUI는 화면 모드가 바뀔 때만 색을 다시 계산하므로, 테마를 바꾸면 `HouseTheme.apply`가 창마다 반대 모드를 잠깐 지정해 레이아웃을 한 번 돌리고 그리기 전에 되돌린다. 뷰를 다시 만들지 않아 열린 시트와 입력이 남는다. `preferredColorScheme`으로 라이트나 다크를 요청한 창은 창의 모양을 무시하므로 그동안 요청 값(`HouseModel.scheme`)도 함께 뒤집는다. 시스템 모드에서 요청 값까지 뒤집으면 오히려 색이 남으니, 화면 모드와 창 종류별로 `./test.sh --windows`의 검사를 확인한다. `.id`로 다시 만들면 화면의 `onDisappear`와 `WindowVisibility`가 새 화면보다 늦게 불려 측정이 꺼질 수 있다.
   - 메뉴 막대 항목의 창은 건너뛴다. 테마 색을 쓰지 않고, `MenuRunner`가 그 창의 모양을 macOS가 그린 결과와 비교한다.
   - 위젯의 **앱 테마** 스킨(`WidgetSkin.house`)은 `WidgetCard`에서 테마와 화면 모드에 맞는 스킨으로 바꿔 넘긴다. `WidgetFace`와 그 아래 뷰는 `house`를 받지 않는다.

@@ -371,9 +371,13 @@ struct StatusPopup: View {
                     .buttonStyle(.plain).help("용량 새로 고침").accessibilityLabel("용량 새로 고침")
             }
             if let disk = model.disk {
-                Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .semibold)).monospacedDigit()
+                HStack(alignment: .firstTextBaseline) {
+                    Text(diskText(disk.free) + " 여유").font(.system(size: 24, weight: .semibold)).monospacedDigit()
+                    Spacer()
+                    if let percent = disk.freePercent { Text("\(percent)%").font(.headline) }
+                }
                 Meter(fraction: Double(disk.free) / Double(disk.total), color: Ink.disk)
-                LabeledContent("사용 중", value: DiskMenuValue.used.text(disk))
+                LabeledContent("사용 중", value: DiskMenuValue.used.text(disk) + " · " + DiskMenuValue.percent.text(disk))
                 LabeledContent("전체", value: diskText(disk.total))
                 Text(dayTime(disk.date) + " 측정").font(.caption).foregroundStyle(.secondary)
             } else { Text("저장 공간 확인 불가") }

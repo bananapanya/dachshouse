@@ -145,6 +145,8 @@ import Foundation
     try expect(appAlerts.cadence == 15 && !appAlerts.shouldListApps(at: now.addingTimeInterval(15), since: now),
                "The status menu also samples aggregates independently")
     appAlerts.statusSampling = false
+    // From here on the monitors read this Mac. An alert it really crosses would go to a notification center this program does not have.
+    MemoryAlert.allCases.forEach { preferences.removeObject(forKey: $0.key) }
     let suspended = MemoryMonitor(preferences: preferences)
     suspended.startDiagnosis()
     suspended.startStartup()

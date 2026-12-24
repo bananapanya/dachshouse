@@ -112,6 +112,16 @@ import AppKit
                options[.cpu] == .paw && options[.battery] == .dachs && options[.disk] == .none &&
                !options.showsValue(.memory) && options.showsValue(.cpu), "Restore independent output settings")
     try expect(options.glyph(.disk, valueVisible: false) == .standard, "Never produce an empty status button")
+    let space = VolumePoint(date: Date(), total: 1_000_000_000, free: 215_000_000)
+    try expect(space.freeText == diskText(215_000_000) + " · 21%" && DiskMenuValue.percent.text(space) == "79%",
+               "The popup shows free space with its share, and the two shares add up to 100")
+    try expect(VolumePoint(date: Date(), total: 0, free: 0).freeText == "—" && VolumePoint(date: Date(), total: 10, free: 11).freeText == "—",
+               "A volume that could not be read has no share")
+    var pages = vm_statistics64()
+    pages.internal_page_count = 60
+    pages.wire_count = 6
+    let used = MemoryReading(total: 100 * 16384, pageSize: 16384, vm: pages, swap: nil, pressure: .normal)
+    try expect(used?.usedText == memoryText(66 * 16384) + " · 66%", "The popup shows used memory with its share")
     try expect(options.diskValue.text(VolumePoint(date: Date(), total: 100, free: 36)) == "64%" &&
                options.diskValue.text(nil) == "—", "Format space used and missing readings")
     let battery = BatteryMonitor(preferences: preferences), network = NetworkMonitor(preferences: preferences)

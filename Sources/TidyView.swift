@@ -193,18 +193,19 @@ struct TidyResults: View {
     var body: some View {
         let tab = model.tidyTab
         let groups = model.tidyGroups[tab]
+        // One pass over the files. A large result holds thousands, and every checkbox redraws the page.
         let candidates = (groups ?? []).flatMap(\.removable)
-        let usable = candidates.filter { model.tidyLock($0) == nil }
+        let usable = candidates.contains { model.tidyLock($0) == nil }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(summary(groups)).font(.caption.bold()).foregroundStyle(.secondary)
+                Text(groups.map { summary($0.count, candidates) } ?? "검사 전").font(.caption.bold()).foregroundStyle(.secondary)
                 Spacer()
                 if let groups, !groups.isEmpty {
                     if tab != .large {
                         let allOpen = groups.allSatisfy { expanded.contains($0.id) }
                         Button(allOpen ? "모두 접기" : "모두 펼치기") { expanded = allOpen ? [] : Set(groups.map(\.id)) }.font(.caption)
                     }
-                    Button("모두 선택/해제") { model.toggleTidy(usable) }.font(.caption).disabled(usable.isEmpty || model.moving || model.tidyBusy.contains(tab))
+                    Button("모두 선택/해제") { model.toggleTidy(candidates) }.font(.caption).disabled(!usable || model.moving || model.tidyBusy.contains(tab))
                 }
             }
             Divider()
@@ -217,7 +218,7 @@ struct TidyResults: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             if tab == .large {
-                                ForEach(large(groups)) { group in
+                                ForEach(groups) { group in
                                     TidyFileRow(model: model, group: group, file: group.files[0])
                                     Divider()
                                 }
@@ -240,7 +241,7 @@ struct TidyResults: View {
             }
             Divider()
             HStack {
-                let chosen = candidates.filter { model.tidyChecked.contains($0.id) }
+                let chosen = model.tidyChecked.isEmpty ? [] : candidates.filter { model.tidyChecked.contains($0.id) }
                 Text("\(chosen.count)개 선택 · " + diskText(chosen.reduce(0) { $0 + $1.size })).font(.caption.monospacedDigit())
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
@@ -249,23 +250,13 @@ struct TidyResults: View {
             }
         }
     }
-    /// Files never opened come first when looking for what is no longer needed.
-    private func large(_ groups: [TidyGroup]) -> [TidyGroup] {
-        guard model.tidySettings.largeOrder == .unused else { return groups }
-        return groups.sorted { a, b in
-            let x = a.files[0].used ?? .distantPast, y = b.files[0].used ?? .distantPast
-            return x != y ? x < y : a.files[0].size > b.files[0].size
-        }
-    }
-    private func summary(_ groups: [TidyGroup]?) -> String {
-        guard let groups else { return "검사 전" }
-        let files = groups.flatMap(\.removable)
+    private func summary(_ groups: Int, _ files: [TidyFile]) -> String {
         let bytes = diskText(files.reduce(0) { $0 + $1.size })
         switch model.tidyTab {
         case .large: return "파일 \(files.count)개 · \(bytes)"
-        case .duplicates: return "같은 파일 \(groups.count)묶음 · 지울 수 있는 사본 \(files.count)개 · \(bytes)"
-        case .versions: return "버전이 여러 개인 문서 \(groups.count)개 · 이전 버전 \(files.count)개 · \(bytes)"
-        case .sort: return "옮길 폴더 \(groups.count)곳 · 파일 \(files.count)개 · \(bytes)"
+        case .duplicates: return "같은 파일 \(groups)묶음 · 지울 수 있는 사본 \(files.count)개 · \(bytes)"
+        case .versions: return "버전이 여러 개인 문서 \(groups)개 · 이전 버전 \(files.count)개 · \(bytes)"
+        case .sort: return "옮길 폴더 \(groups)곳 · 파일 \(files.count)개 · \(bytes)"
         }
     }
     private func emptyMessage(_ tab: TidyTab) -> String {
@@ -307,8 +298,9 @@ struct TidyGroupHeader: View {
     let open: Bool
     let toggleOpen: () -> Void
     var body: some View {
-        let usable = group.removable.filter { model.tidyLock($0) == nil }
-        let count = group.removable.filter { model.tidyChecked.contains($0.id) }.count
+        let files = group.removable
+        let usable = files.filter { model.tidyLock($0) == nil }
+        let count = files.filter { model.tidyChecked.contains($0.id) }.count
         HStack(spacing: 9) {
             Button { model.toggleTidy(usable) } label: {
                 Image(systemName: count == 0 ? "square" : count >= usable.count ? "checkmark.square.fill" : "minus.square.fill")
@@ -326,8 +318,8 @@ struct TidyGroupHeader: View {
                         Text(detail).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
-                    Text((model.tidyTab == .duplicates ? "사본 " : model.tidyTab == .versions ? "이전 버전 " : "") + "\(group.removable.count)개").font(.caption).foregroundStyle(.secondary).fixedSize()
-                    Text(diskText(group.removable.reduce(0) { $0 + $1.size })).font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    Text((model.tidyTab == .duplicates ? "사본 " : model.tidyTab == .versions ? "이전 버전 " : "") + "\(files.count)개").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    Text(diskText(files.reduce(0) { $0 + $1.size })).font(.system(size: 13, weight: .semibold).monospacedDigit())
                         .frame(minWidth: 78, alignment: .trailing)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint(open ? "접기" : "파일 목록 펼치기")
