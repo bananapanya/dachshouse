@@ -48,6 +48,10 @@ CLI 에이전트는 쓸 때마다 파일을 열고 닫는다. 지금 열려 있�
 
 - 번들 ID가 정확히 같은 이름만 연결한다. `Preferences/ByHost`의 `ID.<UUID>.plist`(`hostDomain`), 최근 문서 목록(`recentsOwner`), 쿠키, 앱 임시 캐시(`userCache`, `DARWIN_USER_CACHE_DIR`)도 같다. 이름 뒤에 다른 글자가 붙은 것(`ID-other`)은 다른 앱이다.
 - 앱 안의 번들 ID는 둘로 나눠 쓴다. `embedded`는 앱 ID로 시작하는 것만 담고 그 파일을 이 앱의 것으로 **연결한다**. `nested`는 이름과 상관없이 전부 담고 다른 목록에서 그 파일을 **지킨다**. LINE의 `LINE.VideoPreviewService`처럼 앱 ID와 무관한 이름의 서비스가 있다.
+  - `embedded`는 번들 어디에 있든 앱 ID로 시작하면 담는다. Electron은 도우미(`<앱 ID>.helper`)를 `PlugIns`가 아니라 `Frameworks`에 둔다.
+  - 도우미는 앱이 꺼져 있어도 혼자 돌 수 있다. 그 파일의 규칙은 도우미의 ID(`Rule.partID`)를 갖고, 그 ID가 실행 중이면 옮기지 않는다(`inUse`).
+  - 다른 앱이 같은 ID를 `embedded`나 `nested`로 갖고 있으면 연결하지 않는다. 번들 ID가 같은 사본은 다른 앱으로 세지 않는다. 사본 사이의 소유는 위에서 이미 가렸다.
+- WebKit의 도우미 프로세스는 웹 화면을 쓰는 앱마다 캐시 폴더를 따로 둔다. 이름은 `com.apple.WebKit.<서비스>+<앱 ID>`이고, `+` 뒤가 정확히 그 ID일 때만 연결한다(`cacheClient`). WebKit이 쓴 이름이 아닌데 `+`가 있으면 누구의 것도 아니다.
 - 자동 실행 항목은 실행할 프로그램이 앱 안에 있거나, 레이블이 앱 ID와 같거나 그 아래일 때 연결한다. 그 레이블에 더 가까운 ID의 앱이 있으면 그 앱의 것이다.
 - 설정과 데이터는 번들 ID가 같은 사본끼리 공유한다. 빌드 사본이나 설치되지 않은 사본은 설치된 앱의 데이터를 가져가지 않고, 두 번 설치된 앱은 본체만 보여 준다.
 - 목록에 없지만 macOS가 아는 사본(`unlistedCopies`)도 같다. 마운트한 설치 디스크 이미지처럼 설치 위치 밖이면 설치된 앱의 데이터를 막지 않고, 그 밖의 위치면 막는다(`outsideOwners`). 막으면 앱 정보에 그 경로를 보여 준다.
@@ -55,6 +59,10 @@ CLI 에이전트는 쓸 때마다 파일을 열고 닫는다. 지금 열려 있�
 - pkg로 설치했거나 제거 도구가 있는 앱(`source.manual`)은 본체를 목록에 넣지 않는다. 휴지통으로 옮기면 서비스와 드라이버가 남는다.
 - 앱 이름과 같은 폴더는 다른 앱이 그 이름을 쓰지 않고 제작사 폴더(`vendors`)가 아닐 때만 연결한다.
 - App Group 폴더는 다른 앱이 같은 그룹을 쓰지 않을 때만 연결한다.
+- 번들 ID와 이름이 무관한 폴더는 앱 안의 파일이 그 이름을 적어 둔 것만 연결한다. electron-updater의 다운로드 폴더(`app-update.yml`의 `updaterCacheDirName` → `MacApp.updates`. 지금은 `Caches` 아래, 예전 버전은 `Application Support/Caches` 아래라서 `updateDownloads`의 두 곳을 모두 본다)와 IntelliJ 계열 IDE의 버전 폴더(`product-info.json`의 `productVendor`/`dataDirectoryName` → `MacApp.workspace`)다. 다른 앱이 같은 이름을 적었으면 연결하지 않는다. 매니페스트는 그 앱이 한 말일 뿐이어서, 업데이트 폴더는 이름이 `-updater`로 끝날 때만 읽고, 적힌 경로의 어느 마디든 다른 앱의 이름·번들 ID와 같거나 알려진 프로필(`appProfiles`)과 겹치면 연결하지 않는다(`foreign`). IDE의 다른 버전 폴더와 제작사 폴더 바로 아래의 공용 파일(`consentOptions` 등)은 대상이 아니다.
+- IDE의 캐시 폴더는 캐시가 아니라 사용자 데이터로 표시한다. 커밋하지 않은 수정의 유일한 사본인 로컬 기록이 그 안에 있다. 아래 "빌드 캐시"의 JetBrains 참고.
+- 여러 앱이 함께 쓰는 오류 보고 폴더(`crashFolders`)는 앱별 하위 폴더만 연결한다. 잔여 파일도 하위 폴더마다 따로 판단하고, 위 폴더는 목록에 올리지 않는다.
+- 자동 실행 항목은 파일을 옮긴 뒤 launchd에서도 내린다(`endMovedAgent`). 파일만 옮기면 로그아웃할 때까지 계속 돈다. 이동에 실패한 항목은 내리지 않는다. 레이블만 믿지 않고, launchd가 읽었다고 답한 파일이 옮긴 파일과 같을 때만 `bootout`한다(`LaunchJobs.end`). 내렸는지 확인하지 못하면 끄지 못했다고 알린다. 다른 곳에서 이동을 새로 만들면 이 호출도 함께 넣는다.
 - `/Library`의 root 소유 구성 요소는 보여 주기만 한다(`adminComponents`).
 - 설치 안 됨·중복 탭에서 여러 앱을 고르면 본체만 옮긴다(`bodies`). 데이터는 다른 사본의 것일 수 있어 한 앱씩 볼 때만 고른다. 본체를 옮길 수 없는 앱(`bodyMovable`)과 실행 중인 앱은 고를 수 없다.
 
@@ -82,6 +90,7 @@ Cask의 제거 작업이 `quit`·`login_item`뿐이면 앱이 직접 실행하�
 - 홈 폴더를 프로젝트 폴더로 추가해도 `~/Library`와 에이전트 설정 폴더(`claude`, `codex`)에는 들어가지 않는다. 다른 앱이 설치한 확장과 에이전트의 자체 설치본도 `package.json`과 `node_modules`를 갖고 있다. 프로젝트 안의 `.claude/worktrees`는 그대로 본다.
 - Hugging Face는 `hub`, `datasets`, `xet`만 다룬다. 그 위 폴더에는 로그인 토큰과 설정, 사용자가 기록한 데이터가 함께 있다.
 - 도구 캐시(`toolCaches`)에는 그 도구가 다시 받거나 다시 만드는 폴더만 넣는다. 같은 폴더에 다른 것이 섞여 있으면 하위 폴더를 고른다(Poetry는 `cache`와 `artifacts`만, 옆의 `virtualenvs`는 환경이다). 사용자가 직접 넣은 것이 있을 수 있는 저장소(`~/.m2`), 로그인 상태가 함께 있는 폴더(`~/.expo`), 전용 명령이 권한을 바꿔 가며 지우는 폴더(Go 모듈)는 넣지 않는다. 시뮬레이터 폴더(`CoreSimulator`)는 어떤 규칙에도 넣지 않는다.
+- JetBrains IDE의 캐시 폴더는 통째로 넣지 않는다. 로컬 기록의 변경 목록은 `LocalHistory`에, 그 내용은 `caches/content.dat`에 있어 둘 중 하나만 없어져도 되살릴 수 없다. 버전마다 IDE가 다시 만들거나 받는 폴더(`ideCaches`: `index`, `full-line`)만 넣는다. 설치를 기다리는 플러그인(`plugins`)과 내장 브라우저의 로그인(`jcef_cache`)도 남긴다. 다른 폴더를 더하려면 무엇이 들어 있는지 먼저 확인한다. 잔여 파일의 제작사 캐시에서도 이 폴더를 뺀다.
 - `Library/Caches` 아래의 도구 캐시는 잔여 파일 목록에서 뺀다(`tools`). 앱이 남긴 것이 아니다.
 - 10MB 미만은 목록에서 뺀다(`HouseModel.scan`).
 
@@ -103,6 +112,8 @@ Cask의 제거 작업이 `quit`·`login_item`뿐이면 앱이 직접 실행하�
 - 주의 문구가 있거나 24시간 안에 바뀐 항목(`Candidate.doubt`)은 모두 선택과 묶음 선택에서 빠진다(`HouseModel.bulk`). 잠그지는 않는다. 방금 지운 앱의 파일도 오늘 바뀐 파일이다.
 - 앱 없이 도는 서비스(`serviceNames`)의 데이터도 제외한다. 앱을 지운 뒤 도우미만 남는 일이 흔해서, 서비스와 ID가 같거나 그 아래인 것만 제외하고 위쪽 ID는 그대로 보여 준다.
 - 캐시·로그가 아닌 데이터는 같은 제작사의 앱이 하나라도 남아 있으면 제외한다. 캐시·로그는 보여 주되 주의 문구를 붙인다.
+- 업데이트 다운로드 폴더(`updateDownloads` 두 곳의 `*-updater`)는 업데이트 도구가 쓴 `pending/update-info.json`이 있고, 그 이름을 적어 둔 앱도 이름이 같은 앱도 없을 때만 보여 준다. 목록에 없는 폴더에서 실행 중인 앱도 이름과 매니페스트를 함께 본다. `Caches` 아래의 `*-updater`는 이 규칙으로만 판단한다. ID처럼 생긴 이름이어도 캐시 규칙으로, 100MB가 넘어도 제작사 캐시 규칙으로 올리지 않는다. 설치된 앱이 받아 둔 업데이트가 주인 없는 캐시로 보이기 때문이다.
+- 앱 임시 캐시의 `com.apple.WebKit.<서비스>+<ID>`는 `+` 뒤의 ID로 판단하고, 항목 이름은 폴더 이름 전체로 보여 준다. 한 ID에 서비스별로 세 개가 있다.
 - 제작사 이름으로 된 캐시 폴더는 100MB 이상만 보여 준다.
 - 자동 실행 항목은 실행할 프로그램이 없다고 확인될 때만(`dead`) 보여 준다. 읽지 못한 경로의 서비스는 살아 있는 것으로 보고 데이터도 남긴다. 프로그램을 알아낼 수 없는 항목(`opaqueAgents`)도 살아 있는 서비스다.
 - 셸이나 인터프리터로 시작하는 항목은 첫 인자로 받은 스크립트가 없을 때도 죽은 것으로 본다. `-c` 같은 옵션 뒤의 값은 명령줄 전체일 수 있어 보지 않는다.
@@ -147,4 +158,4 @@ Cask의 제거 작업이 `quit`·`login_item`뿐이면 앱이 직접 실행하�
 ## 검사
 
 - `Tests/Checks.swift`는 실행 파일 하나다. `expect`가 처음 실패한 곳에서 멈춘다.
-- 이동은 `moveToTrash(_:move:)`에, Homebrew는 `removeCask(_:execute:)`에 가짜 동작을 넣어 검사한다. 실제 휴지통은 검사가 직접 만든 파일로만 확인한다. `HouseModel.emptyTrash()`와 `TrashBin.empty()`는 검사에서 부르지 않는다. Finder가 사용자의 휴지통을 실제로 비운다.
+- 이동은 `moveToTrash(_:move:)`에, Homebrew는 `removeCask(_:execute:)`에 가짜 동작을 넣어 검사한다. 자동 실행 해제는 `Layout.endAgent`와 `LaunchJobs.end(_:_:run:)`를 바꿔 검사한다. 임시 홈을 쓰는 `Layout`은 launchctl을 부르지 않는다. 실제 휴지통은 검사가 직접 만든 파일로만 확인한다. `HouseModel.emptyTrash()`와 `TrashBin.empty()`는 검사에서 부르지 않는다. Finder가 사용자의 휴지통을 실제로 비운다.

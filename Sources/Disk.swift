@@ -171,7 +171,8 @@ extension Layout {
                 if item.kind == .app, let permissions, let app = apps.first(where: { $0.id == path }) {
                     report.notes.append(clearPermissions(of: app, apps: apps, using: permissions))
                 }
-                do { try move(item.url); report.moved.append(path) }
+                let agent = agentLabel(item.url)
+                do { try move(item.url); report.moved.append(path); endMovedAgent(agent, item.url, in: &report) }
                 catch { fail(error.localizedDescription) }
             }
         }

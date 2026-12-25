@@ -77,8 +77,9 @@ func groupParts(_ name: String) -> (team: String?, rest: String) {
     if rest.lowercased().hasPrefix("group.") { rest = rest.dropFirst(6) }
     return (team, String(rest))
 }
-func embeddedIDs(in url: URL, owner: String) -> [String] {
-    var ids = Set<String>()
+func embeddedIDs(in url: URL, owner: String, nested: [String] = []) -> [String] {
+    // Helpers kept elsewhere in the bundle carry the app's ID in front all the same. Electron keeps its own in Frameworks.
+    var ids = Set(nested.filter { $0.lowercased().hasPrefix(owner.lowercased() + ".") })
     for sub in ["PlugIns", "XPCServices", "Library/LoginItems"] {
         let folder = url.appendingPathComponent("Contents/" + sub)
         for part in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
@@ -112,6 +113,23 @@ func nestedIDs(in app: URL) -> [String] {
     collect(app.appendingPathComponent("Contents"), 0)
     return ids.sorted()
 }
+/// The folder electron-updater keeps downloads in. The packager writes its name beside the update address.
+func updateFolder(of app: URL) -> String? {
+    guard let text = try? String(contentsOf: app.appendingPathComponent("Contents/Resources/app-update.yml"), encoding: .utf8) else { return nil }
+    let key = "updaterCacheDirName:"
+    guard let line = text.components(separatedBy: .newlines).first(where: { $0.hasPrefix(key) }) else { return nil }
+    let name = line.dropFirst(key.count).trimmingCharacters(in: CharacterSet(charactersIn: " \t'\""))
+    // The packager always ends the name this way. Anything else, such as another app's ID, is not taken at the manifest's word.
+    return safeComponent(name) && name.lowercased().hasSuffix("-updater") ? name : nil
+}
+/// Vendor and folder an IDE on the IntelliJ platform uses under Application Support, Caches and Logs. The folder carries the version.
+func workspaceFolder(of app: URL) -> String? {
+    guard let data = try? Data(contentsOf: app.appendingPathComponent("Contents/Resources/product-info.json")),
+          let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let vendor = info["productVendor"] as? String, let folder = info["dataDirectoryName"] as? String,
+          safeComponent(vendor), safeComponent(folder) else { return nil }
+    return vendor + "/" + folder
+}
 func runsInside(_ path: String) -> Bool {
     NSWorkspace.shared.runningApplications.contains { app in
         guard let p = app.bundleURL?.resolvingSymlinksInPath().path else { return false }
@@ -126,6 +144,31 @@ func adminComponents(of app: MacApp) -> [URL] {
         return ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []).filter {
             $0.lastPathComponent == app.bundle || $0.lastPathComponent.hasPrefix(app.bundle + ".")
         }
+    }
+}
+
+/// Jobs launchd holds for the logged-in user.
+enum LaunchJobs {
+    static func end(_ label: String, _ file: URL) -> Bool? { end(label, file, run: launchctl) }
+    /// A label is not proof: another file can load a job under the same one. launchd says which file it read.
+    static func end(_ label: String, _ file: URL, run: ([String]) -> CommandResult?) -> Bool? {
+        guard safeComponent(label), !label.lowercased().hasPrefix("com.apple.") else { return nil }
+        for domain in ["gui", "user"] {
+            let target = domain + "/" + String(getuid()) + "/" + label
+            guard let found = run(["print", target]), found.code == 0, source(String(decoding: found.data, as: UTF8.self)) == file.path else { continue }
+            // A job that ends while it is being asked to is an error here, so what counts is that launchd no longer knows it.
+            return run(["bootout", target])?.code == 0 || run(["print", target])?.code == unknown
+        }
+        return nil
+    }
+    /// What launchctl exits with for a job that is not there.
+    static let unknown: Int32 = 113
+    static func source(_ text: String) -> String? {
+        text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("path = ") }.map { String($0.dropFirst("path = ".count)) }
+    }
+    private static func launchctl(_ arguments: [String]) -> CommandResult? {
+        try? runCommand(URL(fileURLWithPath: "/bin/launchctl"), arguments, env: utf8Environment)
     }
 }
 
@@ -159,6 +202,17 @@ extension Layout {
         return names
     }
     static func sameMaker(_ name: String?) -> String { name.map { "같은 제작사 앱 있음 · " + $0 } ?? "같은 제작사의 구성 요소 있음" }
+    /// Where electron-updater keeps downloads, one folder per app: under Caches now, and under Application Support in the versions before.
+    static let updateDownloads = ["Caches", "Application Support/Caches"]
+    /// "com.apple.WebKit.GPU+com.example.app" → "com.example.app". WebKit's helper processes keep a cache for each app that shows web content.
+    /// Any other name is the ID itself; one with a "+" that WebKit did not write names nobody.
+    static func cacheClient(_ name: String) -> String? {
+        guard let plus = name.firstIndex(of: "+") else { return name }
+        return name.hasPrefix("com.apple.WebKit.") ? String(name[name.index(after: plus)...]) : nil
+    }
+    /// Crash reporters that many apps carry. Each keeps one folder per app, named by bundle ID, so the folder above them has no single owner.
+    static let crashFolders: [(String, Kind)] = [("Caches/com.plausiblelabs.crashreporter.data", .cache), ("Caches/com.crashlytics.data", .cache),
+                                                 ("Application Support/com.bugsnag.Bugsnag", .cache)]
     static let systemOwned = ["com.apple.", "org.swift.", "org.llvm.", "org.cups.", "is.workflow."]
     /// True only when nothing is at the path. One that cannot be read, as without Full Disk Access, counts as present.
     func missing(_ path: String) -> Bool {
@@ -189,6 +243,16 @@ extension Layout {
         return Agent(url: url, label: doc["Label"] as? String ?? url.deletingPathExtension().lastPathComponent, program: program, script: script)
     }
     func launchAgents() -> [Agent] { agentFiles.compactMap(agent) }
+    /// The label of the agent in a file about to be moved, read while the file is still there.
+    func agentLabel(_ file: URL) -> String? {
+        let folder = home.appendingPathComponent("Library/LaunchAgents").path
+        return file.deletingLastPathComponent().path == folder && file.pathExtension == "plist" ? agent(file)?.label : nil
+    }
+    /// Moving the file does not stop the job: launchd keeps what it read at login, and may start it again until the next one.
+    func endMovedAgent(_ label: String?, _ file: URL, in report: inout TrashReport) {
+        guard let label, let ended = endAgent(label, file) else { return }
+        report.notes.append(ended ? "자동 실행 해제 · " + label : "자동 실행을 끄지 못했습니다. 로그아웃하면 꺼집니다 · " + label)
+    }
     /// Agents whose program this app could not work out. They are taken to be running, like anything else that cannot be checked.
     func opaqueAgents() -> [String] {
         agentFiles.filter { agent($0) == nil }.map { $0.deletingPathExtension().lastPathComponent }
@@ -243,7 +307,9 @@ extension Layout {
         let away = appRoots.first { $0.path.hasPrefix("/Volumes/") && missing($0.path) }?.pathComponents.dropFirst(2).first
         let unplugged = away != nil
         let unowned = "이 ID를 쓰는 앱·서비스 없음"
-        let tools = Set(Self.toolCaches.compactMap { $0.path.hasPrefix("Library/Caches/") ? $0.path.split(separator: "/")[2].lowercased() : nil })
+        let shared = Set(Self.crashFolders.map { $0.0.lowercased() })
+        // JetBrains is not one of the fixed tool caches: Local History is in there, so the folder is never offered whole.
+        let tools = Set(Self.toolCaches.compactMap { $0.path.hasPrefix("Library/Caches/") ? $0.path.split(separator: "/")[2].lowercased() : nil } + ["jetbrains"])
         /// Whether an ID still has an owner: an app in the list or running, a service, an app macOS knows elsewhere,
         /// and for anything but a cache or a log, any app from the same maker.
         func owned(_ name: String, data: Bool) -> Bool {
@@ -282,7 +348,8 @@ extension Layout {
             Place(sub: "Containers", label: "샌드박스 데이터"),
             Place(sub: "Cookies", label: "쿠키", id: without(".binarycookies")),
             Place(sub: recents, label: "최근 문서 목록", id: Self.recentsOwner),
-            Place(sub: "", label: "앱 임시 캐시", data: false),
+            Place(sub: "", label: "앱 임시 캐시", data: false, id: Self.cacheClient),
+        ] + Self.crashFolders.map { Place(sub: $0.0, label: "오류 기록", data: false) } + [
             // Any program can save settings under any name, so a settings file alone does not say an app was here.
             // It is listed when the same ID was left in one of the folders above, which macOS or the app names after the app.
             Place(sub: "Preferences", label: "설정", alone: false, id: without(".plist")),
@@ -294,12 +361,16 @@ extension Layout {
             let folder = place.sub.isEmpty ? userCache : library.appendingPathComponent(place.sub)
             for full in names(in: folder) where !full.hasPrefix(".") {
                 guard let name = place.id(full), isID(name), !(place.sub == "Caches" && tools.contains(name.lowercased())),
+                      !shared.contains((place.sub + "/" + full).lowercased()),
+                      // An updater's folder is named by the packager and may read like an ID. It is judged further down, by what it holds.
+                      !(place.sub == "Caches" && full.lowercased().hasSuffix("-updater")),
                       place.alone || orphans[name.lowercased()] != nil, !owned(name, data: place.data) else { continue }
                 // Not an owner, but it does say the app was here and who removed it.
                 let trashed = registeredCopies(name).contains { !missing($0.path) && inTrash($0.path) }
                 let why = !place.alone ? "같은 ID의 " + (orphans[name.lowercased()] ?? "") + "도 남음" : trashed ? "앱이 휴지통에 있음" : unowned
                 if orphans[name.lowercased()] == nil { orphans[name.lowercased()] = place.label }
-                add(folder.appendingPathComponent(full), name, place.label, software(name), note(name), why: why)
+                // A cache WebKit keeps for the app carries the service in front of the ID, and three of them share one ID.
+                add(folder.appendingPathComponent(full), full.hasPrefix(name) ? name : full, place.label, software(name), note(name), why: why)
             }
         }
         // Group containers are named after a team or a group, not an app. Only the two forms that say who made them are judged.
@@ -320,12 +391,30 @@ extension Layout {
                     why: parts.team.map { "서명 팀 " + $0 + "의 앱 없음" } ?? (grouped ? "이 그룹을 쓰는 앱 없음" : unowned))
             }
         }
+        // Updates downloaded for an app that is gone. The folder is named by the packager, so an app is matched by what its manifest says.
+        func letters(_ name: String) -> String { name.lowercased().filter { $0.isLetter || $0.isNumber } }
+        // An app can run from a folder the list does not cover. Its updater's folder is as much in use as a listed app's.
+        let running = NSWorkspace.shared.runningApplications
+        let updating = Set((apps.compactMap(\.updates) + running.compactMap { $0.bundleURL.flatMap(updateFolder) }).map { $0.lowercased() })
+        let spelled = Set((apps.flatMap { [$0.name, $0.fileName] + $0.bundle.components(separatedBy: ".") } + running.flatMap { app in
+            [app.localizedName, app.bundleURL?.deletingPathExtension().lastPathComponent].compactMap { $0 } + (app.bundleIdentifier?.components(separatedBy: ".") ?? [])
+        }).map(letters))
+        for root in Self.updateDownloads {
+            let downloads = library.appendingPathComponent(root)
+            for full in names(in: downloads) where full.lowercased().hasSuffix("-updater") && !full.hasPrefix(".") && !updating.contains(full.lowercased()) {
+                let folder = downloads.appendingPathComponent(full), stem = String(full.dropLast("-updater".count))
+                // Written by the updater itself. Without it the name alone would be all there is to go by.
+                guard Stamp(folder.appendingPathComponent("pending/update-info.json").path)?.regular == true, !spelled.contains(letters(stem)) else { continue }
+                add(folder, stem + " 업데이트", "업데이트 파일", stem, note(""), why: "이 폴더를 쓰는 앱 없음")
+            }
+        }
         // Vendor-named caches such as Caches/Adobe survive the app. Report large ones no remaining app could own.
         let owners = ids.union(apps.flatMap { [$0.name.lowercased(), $0.fileName.lowercased()] })
         let named = names(in: library.appendingPathComponent("Caches")).filter { !$0.hasPrefix(".") }
             .map { library.appendingPathComponent("Caches/" + $0) }.filter { url in
             let key = url.lastPathComponent.lowercased()
-            return !url.lastPathComponent.contains(".") && !tools.contains(key) && !key.hasPrefix("claude")
+            // An updater's folder was judged above. An installed app's is not a leftover however large the download in it.
+            return !url.lastPathComponent.contains(".") && !tools.contains(key) && !key.hasPrefix("claude") && !key.hasSuffix("-updater")
                 && !owners.contains(where: { $0.contains(key) }) && physical(url) && wanted?.contains(url.path) != false
         }
         // Measured together, and once: the row shows this size instead of walking the folder again.

@@ -101,14 +101,17 @@ struct MacApp: Identifiable, Hashable {
     var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
     var team: String?            // The developer team that signed it; group containers carry it as a prefix
     var nested: [String] = []    // Every bundle ID found inside, whatever it is named. These protect files; only `embedded` claims them.
+    var updates: String?         // Folder electron-updater downloads into, as the app's own manifest names it
+    var workspace: String?       // "JetBrains/IntelliJIdea2025.3": the folder an IDE's manifest names for its settings, caches and logs
     // The path and the lowercase ID, kept: the list compares every app by them on each redraw.
     let id: String
     let bundleKey: String
     init(url: URL, name: String, bundle: String, version: String, modified: Date?, protected: Bool, source: InstallSource,
-         placement: Placement = .installed, groups: [String] = [], embedded: [String] = [], team: String? = nil, nested: [String] = []) {
+         placement: Placement = .installed, groups: [String] = [], embedded: [String] = [], team: String? = nil, nested: [String] = [],
+         updates: String? = nil, workspace: String? = nil) {
         self.url = url; self.name = name; self.bundle = bundle; self.version = version; self.modified = modified
         self.protected = protected; self.source = source; self.placement = placement; self.groups = groups; self.embedded = embedded
-        self.team = team; self.nested = nested
+        self.team = team; self.nested = nested; self.updates = updates; self.workspace = workspace
         id = url.path
         bundleKey = bundle.lowercased()
     }
@@ -133,6 +136,8 @@ struct Layout {
     var projectRoots: [URL] = []
     var strayFinder: () -> [URL] = { [] }
     var registeredCopies: (String) -> [URL] = { _ in [] }
+    /// Ends a job launchd still runs from an agent file that was moved. Nil when nothing was loaded from it, false when it would not end.
+    var endAgent: (_ label: String, _ file: URL) -> Bool? = { _, _ in nil }
     init(home: URL = userHome, roots: [URL]? = nil, temp: URL? = nil) {
         self.home = home
         brewPrefixes = home.path == userHome.path ? CaskCatalog.standard : []
@@ -156,6 +161,7 @@ struct Layout {
                 .map { diskSpelling(home.appendingPathComponent($0, isDirectory: true)) }.filter { seen.insert($0.path).inserted }
             strayFinder = { spotlightApps(home: home) }
             registeredCopies = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
+            endAgent = LaunchJobs.end
         }
     }
     private static func systemFolder(_ name: Int32) -> URL? {
@@ -196,14 +202,16 @@ struct Layout {
         let system = source.channel == .system
         // System apps are read too: Shortcuts keeps its data in groups that do not carry Apple's name.
         let signed = signingFacts(for: u)
+        let nested = system ? [] : nestedIDs(in: u)
         return MacApp(url: u, name: name, bundle: ident,
                       version: info["CFBundleShortVersionString"] as? String ?? "—",
                       modified: (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                       protected: immutable, source: source,
                       placement: system ? .system : Placement.of(u, bundle: ident, stray: stray, home: home),
                       groups: signed.groups,
-                      embedded: system ? [] : embeddedIDs(in: u, owner: ident), team: signed.team,
-                      nested: system ? [] : nestedIDs(in: u))
+                      embedded: system ? [] : embeddedIDs(in: u, owner: ident, nested: nested), team: signed.team,
+                      nested: nested,
+                      updates: system ? nil : updateFolder(of: u), workspace: system ? nil : workspaceFolder(of: u))
     }
 }
 enum Kind: String, CaseIterable {
@@ -271,6 +279,7 @@ struct Rule {
     var reason: String?  // What a leftover was judged by: what was looked for and not found
     var measured: Usage? // Set when making the rule already had to measure the folder
     var tree = false     // A history rule that names a folder. The others name one transcript file.
+    var partID: String?  // The helper or extension inside the owner that these files belong to. It can run while its app is closed.
     func currentStamp() -> Stamp? {
         guard let stamp = Stamp(url.path), stamp.regular || stamp.directory,
               kind != .history || (tree ? stamp.directory : stamp.regular), origin != .dev || stamp.directory,
@@ -279,7 +288,9 @@ struct Rule {
     }
     /// `stamp` is the one `currentStamp` gave. A single file holds no app, and thousands of transcripts are moved at once.
     func inUse(_ stamp: Stamp) -> String? {
-        if let ownerID, Layout.runningBundleIDs.contains(ownerID.lowercased()) { return "앱을 종료한 뒤 다시 시도하세요" }
+        let running = Layout.runningBundleIDs
+        if let ownerID, running.contains(ownerID.lowercased()) { return "앱을 종료한 뒤 다시 시도하세요" }
+        if let partID, running.contains(partID.lowercased()) { return "실행 중인 도우미를 종료한 뒤 다시 시도하세요 · " + partID }
         if stamp.directory, runsInside(url.path) { return "이 위치에서 실행 중인 앱을 종료하세요" }
         return nil
     }
@@ -352,6 +363,7 @@ extension Layout {
             ("Containers/" + id, .data), ("Application Scripts/" + id, .data),
             ("Caches/" + id + ".ShipIt", .cache), ("Cookies/" + id + ".binarycookies", .data),
             ("Caches/com.apple.nsurlsessiond/Downloads/" + id, .cache)]
+        for (folder, kind) in Self.crashFolders { list.append(rule(lib.appendingPathComponent(folder + "/" + id), "오류 기록", kind)) }
         for (rel, kind) in specs {
             let u = lib.appendingPathComponent(rel)
             list.append(rule(u, rel.components(separatedBy: "/")[0], kind))
@@ -364,7 +376,12 @@ extension Layout {
         list.append(rule(userCache.appendingPathComponent(id), "앱 임시 캐시", .cache))
         // Names here are the ID with something after it, so they are looked up instead of spelled out.
         let key = app.bundleKey
-        for name in names(in: lib.appendingPathComponent("Preferences/ByHost")) where [key, key + ".shipit"].contains(Self.hostDomain(name)?.lowercased()) {
+        let webCaches = names(in: userCache).filter { $0.contains("+") }
+        for name in webCaches where Self.cacheClient(name)?.lowercased() == key {
+            list.append(rule(userCache.appendingPathComponent(name), "웹 보기 캐시", .cache))
+        }
+        let hostFiles = names(in: lib.appendingPathComponent("Preferences/ByHost"))
+        for name in hostFiles where [key, key + ".shipit"].contains(Self.hostDomain(name)?.lowercased()) {
             list.append(rule(lib.appendingPathComponent("Preferences/ByHost/" + name), "이 Mac 전용 설정", .prefs))
         }
         let recents = "Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
@@ -373,11 +390,45 @@ extension Layout {
         }
         for part in app.embedded {
             let key = part.lowercased()
-            guard !apps.contains(where: { $0.id != app.id && ($0.bundleKey == key || $0.embedded.contains { $0.lowercased() == key }) }) else { continue }
-            for (rel, kind) in [("Containers/" + part, Kind.data), ("Application Scripts/" + part, .data),
-                                ("Caches/" + part, .cache), ("Preferences/" + part + ".plist", .prefs)] {
-                list.append(rule(lib.appendingPathComponent(rel), "확장 · " + part, kind))
+            // Another copy of this app holds the same parts, and was already told apart above. Any other app that holds one keeps it.
+            guard !apps.contains(where: { $0.bundleKey != app.bundleKey && ($0.bundleKey == key || ($0.embedded + $0.nested).contains { $0.lowercased() == key }) }) else { continue }
+            func piece(_ url: URL, _ kind: Kind) {
+                var found = rule(url, "확장 · " + part, kind)
+                found.partID = part
+                list.append(found)
             }
+            for (rel, kind) in [("Containers/" + part, Kind.data), ("Application Scripts/" + part, .data),
+                                ("Caches/" + part, .cache), ("Preferences/" + part + ".plist", .prefs), ("HTTPStorages/" + part, .data),
+                                ("HTTPStorages/" + part + ".binarycookies", .data), ("WebKit/" + part, .data)] {
+                piece(lib.appendingPathComponent(rel), kind)
+            }
+            piece(userCache.appendingPathComponent(part), .cache)
+            for name in webCaches where Self.cacheClient(name)?.lowercased() == key {
+                piece(userCache.appendingPathComponent(name), .cache)
+            }
+            for name in hostFiles where Self.hostDomain(name)?.lowercased() == key {
+                piece(lib.appendingPathComponent("Preferences/ByHost/" + name), .prefs)
+            }
+        }
+        // Folders whose names say nothing of the app's ID. The app's own manifest names them, so no guess is made.
+        // A manifest is only the app's own word, though: it cannot name a folder another app is known by.
+        func foreign(_ folder: String) -> Bool {
+            let spelled = folder.lowercased(), parts = spelled.components(separatedBy: "/")
+            return apps.contains { other in
+                other.bundleKey != key && parts.contains { [other.name.lowercased(), other.fileName.lowercased(), other.bundleKey].contains($0) }
+            } || Self.appProfiles.contains { id, profile in
+                let profile = profile.lowercased()
+                return id.lowercased() != key && (profile == spelled || profile.hasPrefix(spelled + "/") || spelled.hasPrefix(profile + "/"))
+            }
+        }
+        if let folder = app.updates, !foreign(folder), !apps.contains(where: { $0.bundleKey != app.bundleKey && $0.updates?.lowercased() == folder.lowercased() }) {
+            for root in Self.updateDownloads { list.append(rule(lib.appendingPathComponent(root + "/" + folder), "내려받은 업데이트", .cache)) }
+        }
+        if let folder = app.workspace, !foreign(folder), !apps.contains(where: { $0.bundleKey != app.bundleKey && $0.workspace?.lowercased() == folder.lowercased() }) {
+            list.append(rule(lib.appendingPathComponent("Application Support/" + folder), "IDE 설정과 플러그인", .data))
+            // Local History is kept among the caches. It is the only copy of edits that were never committed.
+            list.append(rule(lib.appendingPathComponent("Caches/" + folder), "IDE 캐시와 로컬 기록", .data))
+            list.append(rule(lib.appendingPathComponent("Logs/" + folder), "IDE 로그", .log))
         }
         for group in app.groups where !apps.contains(where: { $0.bundleKey != app.bundleKey && $0.groups.contains(group) }) {
             list.append(rule(lib.appendingPathComponent("Group Containers/" + group), "공유 데이터 · " + group, .data))

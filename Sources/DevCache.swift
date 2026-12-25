@@ -31,7 +31,6 @@ extension Layout {
         ToolCache(path: "Library/Developer/Xcode/iOS DeviceSupport", title: "iOS 기기 지원 파일", group: "Xcode 기기 지원"),
         ToolCache(path: "Library/Developer/Xcode/watchOS DeviceSupport", title: "watchOS 기기 지원 파일", group: "Xcode 기기 지원"),
         ToolCache(path: "Library/Developer/Xcode/tvOS DeviceSupport", title: "tvOS 기기 지원 파일", group: "Xcode 기기 지원"),
-        ToolCache(path: "Library/Caches/JetBrains", title: "JetBrains IDE 캐시"),
         ToolCache(path: ".nuget/packages", title: "NuGet 패키지", kind: .deps),
         // The virtual environments beside these two are not downloads.
         ToolCache(path: "Library/Caches/pypoetry/cache", title: "Poetry 캐시", group: "Poetry"),
@@ -41,6 +40,8 @@ extension Layout {
         ToolCache(path: ".kube/cache", title: "kubectl 캐시"), ToolCache(path: "Library/Caches/helm", title: "Helm 캐시"),
         ToolCache(path: "Library/Caches/Homebrew", title: "Homebrew 다운로드"), ToolCache(path: "Library/Caches/node-gyp", title: "node-gyp"),
         ToolCache(path: "Library/Caches/typescript", title: "TypeScript"), ToolCache(path: "Library/Caches/dotslash", title: "DotSlash"),
+        // Scripts compiled by Kotlin's main.kts runner. The name has dots but is no bundle ID.
+        ToolCache(path: "Library/Caches/main.kts.compiled.cache", title: "Kotlin 스크립트"),
         ToolCache(path: "Library/Caches/electron", title: "Electron 다운로드", group: "Electron"), ToolCache(path: "Library/Caches/electron-builder", title: "electron-builder", group: "Electron"),
         ToolCache(path: "Library/Caches/ms-playwright", title: "Playwright 브라우저", kind: .deps),
         ToolCache(path: ".cache/puppeteer", title: "Puppeteer 브라우저", kind: .deps),
@@ -50,12 +51,25 @@ extension Layout {
         ToolCache(path: ".cache/huggingface/xet", title: "Hugging Face 전송 캐시", kind: .deps, group: "Hugging Face"),
     ]
 
+    /// What a JetBrains IDE makes or downloads again. Its folder also holds Local History, the only copy of edits never committed:
+    /// the list of changes is in `LocalHistory`, and the text they point to in `caches`. So only these are named, one version at a time.
+    static let ideCaches = [("index", "색인"), ("full-line", "코드 완성 모델")]
+    private var ideRules: [Rule] {
+        let root = home.appendingPathComponent("Library/Caches/JetBrains")
+        return names(in: root).filter { !$0.hasPrefix(".") }.sorted().flatMap { version in
+            Self.ideCaches.map { folder, title in
+                Rule(url: root.appendingPathComponent(version + "/" + folder), title: version + " " + title, owner: "개발 도구", kind: .cache, origin: .dev,
+                     group: "JetBrains IDE 캐시")
+            }
+        }
+    }
+
     /// Folders are matched by what a build tool writes in or beside them. A name alone ("build", "dist") is never enough.
     /// `wanted` limits the answer to the given paths: a move checks what was selected, not every project again.
     func devRules(only wanted: Set<String>? = nil) -> [Rule] {
         let rules = Self.toolCaches.map {
             Rule(url: home.appendingPathComponent($0.path), title: $0.title, owner: "개발 도구", kind: $0.kind, origin: .dev, group: $0.group ?? $0.title)
-        }
+        } + ideRules
         // Tool caches sit at fixed paths, so a selection of only those needs no walk through the projects.
         if let wanted, wanted.isSubset(of: Set(rules.map(\.url.path))) { return rules }
         let library = home.appendingPathComponent("Library")

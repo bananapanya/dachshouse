@@ -115,7 +115,8 @@ extension Layout {
             if let reason = rule.inUse(item.stamp) ?? (item.stamp.directory ? Self.heldReason(item.id, in: held) : nil) {
                 result.failed.append(shortPath(item.url) + " · " + reason); continue
             }
-            do { try fm.trashItem(at: item.url, resultingItemURL: nil); result.moved.append(item.id) }
+            let agent = agentLabel(item.url)
+            do { try fm.trashItem(at: item.url, resultingItemURL: nil); result.moved.append(item.id); endMovedAgent(agent, item.url, in: &result) }
             catch { result.failed.append(shortPath(item.url) + " · " + error.localizedDescription) }
         }
         return result

@@ -377,6 +377,174 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(toolPaths.isSuperset(of: ["Library/Caches/org.carthage.CarthageKit", "Library/pnpm/store", "Library/Caches/pypoetry/cache", "Library/Developer/Xcode/iOS DeviceSupport"])
                    && !toolPaths.contains { $0.contains("virtualenvs") || $0 == "Library/Caches/pypoetry" }, "Downloads of more tools; the environments beside them stay")
         try expect(!l.leftovers(apps: apps).contains { relative($0.url.path) == "Library/Caches/org.carthage.CarthageKit" }, "A tool's cache is not an app's leftover")
+        let ide = "Library/Caches/JetBrains/Sample2024.1/"
+        for path in ["index/a", "full-line/models/a", "LocalHistory/changes.storageData", "caches/content.dat", "plugins/pending.zip", "jcef_cache/a"] { try write(ide + path) }
+        try write(ide + "index/blob", Data(repeating: 1, count: 100_000_001))
+        let ideRows = l.devRules().compactMap { $0.item() }.filter { relative($0.id).hasPrefix("Library/Caches/JetBrains") }
+        try expect(Set(ideRows.map { relative($0.id) }) == [ide + "index", ide + "full-line"],
+                   "Only what an IDE makes again: Local History, the text it points to and pending plug-ins stay")
+        var ideMoved = [String]()
+        _ = l.moveToTrash(ideRows) { ideMoved.append(relative($0.path)) }
+        try expect(Set(ideMoved) == [ide + "index", ide + "full-line"], "Both pass the check right before a move")
+        for path in ["Library/Caches/JetBrains", "Library/Caches/JetBrains/Sample2024.1", ide + "LocalHistory", ide + "caches"] {
+            var forged = ideRows[0]
+            forged = Candidate(url: url(path), title: forged.title, owner: forged.owner, kind: .cache, stamp: Stamp(url(path).path)!, size: forged.size, origin: .dev, group: forged.group)
+            try expect(l.moveToTrash([forged]) { _ in throw TestFailure(message: "Should not execute") }.failed.count == 1, "Never moved as a build cache: " + path)
+        }
+        try expect(!l.leftovers(apps: []).contains { relative($0.url.path).hasPrefix("Library/Caches/JetBrains") }, "Nor listed whole as what a removed IDE left")
+        // Folders an app names in its own manifest
+        try write("Apps/Tools/Sample.app/Contents/Resources/app-update.yml", Data("provider: generic\nurl: ''\nupdaterCacheDirName: 'sample-updater'\n".utf8))
+        try write("Apps/Tools/Sample.app/Contents/Resources/product-info.json",
+                  Data(#"{"productVendor":"JetBrains","dataDirectoryName":"Sample2025.3","launch":[{"dataDirectoryName":"Other"}]}"#.utf8))
+        let manifest = l.inventory().first { $0.bundle == appID }!
+        try expect(manifest.updates == "sample-updater" && manifest.workspace == "JetBrains/Sample2025.3" && app.updates == nil && app.workspace == nil, "Folders named in the app's manifests")
+        try expect(updateFolder(of: url("NoSuch.app")) == nil && workspaceFolder(of: url("NoSuch.app")) == nil, "No manifest, no folder")
+        try write("Bad.app/Contents/Resources/app-update.yml", Data("updaterCacheDirName: ../../Documents".utf8))
+        try write("Bad.app/Contents/Resources/product-info.json", Data(#"{"productVendor":"..","dataDirectoryName":"Documents"}"#.utf8))
+        try expect(updateFolder(of: url("Bad.app")) == nil && workspaceFolder(of: url("Bad.app")) == nil, "A manifest cannot point outside its folder")
+        try write("Odd.app/Contents/Resources/app-update.yml", Data("updaterCacheDirName: org.other.App".utf8))
+        try expect(updateFolder(of: url("Odd.app")) == nil, "Nor name a folder that is not an updater's, such as another app's cache")
+        let updates = "Library/Application Support/Caches/"
+        for name in ["sample-updater", "ghost-updater", "another-updater"] { try write(updates + name + "/pending/update-info.json") }
+        try write(updates + "bare-updater/installer.zip")
+        try write(updates + "ghost-notes/pending/update-info.json")
+        let ideFolders = ["Application Support", "Caches", "Logs"].map { "Library/" + $0 + "/JetBrains/Sample2025.3" }
+        for path in ideFolders + ["Library/Application Support/JetBrains/Sample2025.2", "Library/Application Support/JetBrains/consentOptions"] { try write(path + "/file") }
+        func claimed(_ app: MacApp, _ apps: [MacApp]) -> Set<String> { Set(l.appRules(app, apps: apps).compactMap { $0.item() }.map { relative($0.id) }) }
+        let named = claimed(manifest, [manifest])
+        try expect(named.isSuperset(of: ideFolders + [updates + "sample-updater"]), "The folders in the manifests go with the app")
+        try expect(!named.contains { $0.hasSuffix("Sample2025.2") || $0.hasSuffix("consentOptions") || $0.hasSuffix("/JetBrains") || $0.contains("ghost") || $0.hasSuffix("/Caches") },
+                   "Another version, what the maker's apps share and other apps' updates stay")
+        var sibling = otherApp("org.dachshouse.twin", name: "Twin")
+        sibling.updates = "Sample-Updater"; sibling.workspace = "jetbrains/sample2025.3"
+        try expect(claimed(manifest, [manifest, sibling]).isDisjoint(with: ideFolders + [updates + "sample-updater"]), "A folder two apps name belongs to neither")
+        let orphanUpdates = Set(l.leftovers(apps: [manifest, otherApp("com.example.electron", name: "Another")]).map { relative($0.url.path) }.filter { $0.hasPrefix(updates) })
+        try expect(orphanUpdates == [updates + "ghost-updater"], "An update is a leftover only when no app names its folder, none has that name and the updater's own file is there: \(orphanUpdates.sorted())")
+        try expect(l.leftovers(apps: []).contains { relative($0.url.path) == updates + "sample-updater" }, "Without its app the same folder is a leftover")
+        // What an extension keeps outside its container
+        let part = appID + ".Feature"
+        let partPlaces = ["Library/HTTPStorages/\(part)", "Library/HTTPStorages/\(part).binarycookies", "Library/WebKit/\(part)", "Library/Preferences/ByHost/\(part).\(host).plist", "C/\(part)"]
+        for path in partPlaces + ["Library/WebKit/\(part)-other", "Library/Preferences/ByHost/\(part)-other.\(host).plist"] { try write(path.hasSuffix("plist") || path.hasSuffix("cookies") ? path : path + "/file") }
+        try expect(claimed(withHelper, [withHelper]).isSuperset(of: partPlaces) && !claimed(withHelper, [withHelper]).contains { $0.contains("-other") }, "Web data and per-host settings of an extension go with its app")
+        try expect(claimed(withHelper, [withHelper, helper]).isDisjoint(with: partPlaces) && claimed(app, [app]).isDisjoint(with: partPlaces), "Not when the extension is an app of its own, or not this app's")
+        // The updater keeps downloads under Caches now. A large one there is not a cache that nobody owns.
+        let newer = "Library/Caches/"
+        for name in ["sample-updater", "ghost-updater"] {
+            try write(newer + name + "/pending/update-info.json")
+            try write(newer + name + "/pending/Update.zip", Data(repeating: 1, count: 100_000_001))
+        }
+        try write(newer + "bare-updater/blob", Data(repeating: 1, count: 100_000_001))
+        try write(newer + "net.dotted.name-updater/pending/update-info.json")
+        try write(newer + "com.example.electron-updater/file")
+        try expect(claimed(manifest, [manifest]).isSuperset(of: [newer + "sample-updater", updates + "sample-updater"]), "Both places the updater has used go with the app")
+        try expect(claimed(manifest, [manifest, sibling]).isDisjoint(with: [newer + "sample-updater"]), "In either place a folder two apps name belongs to neither")
+        let laterUpdates = l.leftovers(apps: [manifest, otherApp("com.example.electron", name: "Another")]).filter { relative($0.url.path).hasPrefix(newer) && $0.url.lastPathComponent.hasSuffix("-updater") }
+        try expect(laterUpdates.map { relative($0.url.path) }.sorted() == [newer + "ghost-updater", newer + "net.dotted.name-updater"] && laterUpdates.allSatisfy { $0.owner == "업데이트 파일" },
+                   "Under Caches an update is listed once, as an update, and never for an installed app or without the updater's own file: \(laterUpdates.map { relative($0.url.path) }.sorted())")
+        let lateUpdate = laterUpdates.first { $0.url.lastPathComponent == "ghost-updater" }!.item()!
+        var updateMoved = [String]()
+        _ = l.moveToTrash([lateUpdate]) { updateMoved.append(relative($0.path)) }
+        try expect(updateMoved == [newer + "ghost-updater"], "And passes the check right before a move")
+        try write("Library/Caches/main.kts.compiled.cache/a")
+        try expect(l.devRules().contains { relative($0.url.path) == "Library/Caches/main.kts.compiled.cache" }
+                   && !l.leftovers(apps: []).contains { $0.url.lastPathComponent == "main.kts.compiled.cache" }, "A script cache with dots in its name is a tool's, not an app's")
+        // Helpers an app keeps outside PlugIns, as Electron does in Frameworks, and the caches WebKit keeps for each app
+        let desk = "net.shellmaker.Desk", deskPart = desk + ".helper.GPU"
+        func identity(_ id: String) throws -> Data { try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": id, "CFBundlePackageType": "APPL"], format: .xml, options: 0) }
+        try write("Electron/Desk.app/Contents/Info.plist", identity(desk))
+        try write("Electron/Desk.app/Contents/Frameworks/Desk Helper (GPU).app/Contents/Info.plist", identity(deskPart))
+        try write("Electron/Desk.app/Contents/Frameworks/Shared.framework/Versions/Current/Resources/Info.plist", identity("org.sharedkit.Framework"))
+        let deskApp = Layout(home: base, roots: [url("Electron")], temp: url("Temp")).inventory()[0]
+        try expect(deskApp.embedded == [deskPart] && deskApp.nested.contains("org.sharedkit.Framework"), "A helper in Frameworks that carries the app's ID is the app's; a framework named apart is only protected")
+        let deskOwn = ["C/\(deskPart)", "Library/Preferences/\(deskPart).plist", "C/com.apple.WebKit.GPU+\(desk)", "C/com.apple.WebKit.Networking+\(desk)", "C/com.apple.WebKit.WebContent+\(deskPart)"]
+        let deskStays = ["C/com.apple.WebKit.GPU+\(desk)-other", "C/org.sharedkit.Framework", "C/unknown.service+\(desk)", "Library/Preferences/org.sharedkit.Framework.plist", "C/com.apple.WebKit.GPU+com.apple.gone"]
+        for path in deskOwn + deskStays { try write(path.hasSuffix("plist") ? path : path + "/file") }
+        try expect(claimed(deskApp, [deskApp]).isSuperset(of: deskOwn) && claimed(deskApp, [deskApp]).isDisjoint(with: deskStays),
+                   "Files of a helper anywhere in the bundle and the web caches named after the app go with it; another ID, a shared framework and a name WebKit did not write stay")
+        let deskCopy = MacApp(url: url("Work/proj/build/Desk.app"), name: "Desk", bundle: desk, version: "1", modified: nil, protected: false, source: app.source,
+                              placement: .build, embedded: deskApp.embedded, nested: deskApp.nested)
+        var keeper = otherApp("net.other.holder", name: "Holder")
+        keeper.nested = [deskPart]
+        try expect(claimed(deskApp, [deskApp, deskCopy]).isSuperset(of: deskOwn), "A build copy holds the same helpers and does not keep the installed app from its own")
+        try expect(claimed(deskApp, [deskApp, keeper]).isDisjoint(with: ["C/\(deskPart)", "Library/Preferences/\(deskPart).plist", "C/com.apple.WebKit.WebContent+\(deskPart)"])
+                   && claimed(deskApp, [deskApp, keeper]).contains("C/com.apple.WebKit.GPU+\(desk)"), "A helper another app also holds stays, and the app's own web cache still goes")
+        let webLeft = l.leftovers(apps: apps).filter { $0.url.path.contains("+") }
+        // "-other" is the ID of another app, and that one is not installed either.
+        try expect(Set(webLeft.map { relative($0.url.path) }) == ["C/com.apple.WebKit.GPU+\(desk)", "C/com.apple.WebKit.Networking+\(desk)", "C/com.apple.WebKit.WebContent+\(deskPart)", "C/com.apple.WebKit.GPU+\(desk)-other"]
+                   && webLeft.allSatisfy { $0.title == $0.url.lastPathComponent }, "Web caches of a removed app are leftovers under their full names; Apple's and unknown ones are not")
+        try expect(l.leftovers(apps: [deskApp]).filter { $0.url.path.contains("+") }.map { relative($0.url.path) } == ["C/com.apple.WebKit.GPU+\(desk)-other"], "With the app installed its own are not")
+        var webMoved = [String]()
+        _ = l.moveToTrash([webLeft[0].item()!]) { webMoved.append($0.path) }
+        try expect(webMoved == [webLeft[0].url.path], "A web cache passes the check right before a move")
+        // A manifest is the app's own word. It cannot name a folder another app is known by.
+        for path in ["Library/Application Support/Code/User", "Library/Application Support/Another/Data", "Library/Caches/net.maker.tool-updater"] { try write(path + "/file") }
+        var greedy = manifest
+        greedy.workspace = "Code/User"; greedy.updates = "net.maker.tool-updater"
+        try expect(!claimed(greedy, [greedy]).contains("Library/Application Support/Code/User") && claimed(greedy, [greedy]).contains("Library/Caches/net.maker.tool-updater"),
+                   "A folder inside a known app's profile is refused; an updater's folder nobody else is known by is taken")
+        try expect(!claimed(greedy, [greedy, otherApp("net.maker.tool-updater", name: "Tool")]).contains("Library/Caches/net.maker.tool-updater"), "Not when it is another app's ID")
+        greedy.workspace = "Another/Data"
+        try expect(claimed(greedy, [greedy]).contains("Library/Application Support/Another/Data")
+                   && !claimed(greedy, [greedy, otherApp("net.other.maker", name: "Another")]).contains("Library/Application Support/Another/Data"), "Nor a folder under another app's name")
+        // A helper can run while its app is closed. Its files wait for it, not only for the app.
+        var hosting = otherApp("com.apple", name: "Host")
+        hosting.embedded = ["com.apple.finder"]
+        try write("Library/Preferences/com.apple.finder.plist")
+        let partRule = l.appRules(hosting, apps: [hosting]).first { $0.url.lastPathComponent == "com.apple.finder.plist" }!
+        try expect(partRule.partID == "com.apple.finder" && l.appRules(app, apps: apps).allSatisfy { $0.partID == nil }, "Files of a part carry its ID; the app's own do not")
+        if Layout.runningBundleIDs.contains("com.apple.finder") {
+            try expect(partRule.inUse(partRule.currentStamp()!)?.contains("com.apple.finder") == true, "A part that is running keeps its files though its app is not")
+        }
+        // A shared crash folder is the same folder however the disk spells it.
+        let lowerHome = Layout(home: url("LowerHome"), roots: [url("LowerHome/Apps")], temp: url("LowerHome/T"))
+        try write("LowerHome/Library/Application Support/com.bugsnag.bugsnag/net.vanished.app/report")
+        // The rule spells the folder its own way, so the answer is compared without case.
+        let lowerLeft = Set(lowerHome.leftovers(apps: []).map { String($0.url.path.dropFirst(url("LowerHome").path.count + 1)).lowercased() })
+        try expect(lowerLeft == ["library/application support/com.bugsnag.bugsnag/net.vanished.app"], "The folder many apps report into is never offered whole: \(lowerLeft.sorted())")
+        // Crash reports sit in one folder that many apps share
+        for (folder, _) in Layout.crashFolders {
+            for id in [appID, "net.vanished.app"] { try write("Library/" + folder + "/" + id + "/report") }
+            let left = Set(l.leftovers(apps: apps).map { relative($0.url.path) })
+            try expect(left.contains("Library/" + folder + "/net.vanished.app") && !left.contains("Library/" + folder) && !left.contains("Library/" + folder + "/" + appID),
+                       "Only the reports of the removed app are leftovers, never the shared folder: " + folder)
+            try expect(claimed(app, apps).contains("Library/" + folder + "/" + appID) && !claimed(app, apps).contains("Library/" + folder), "An app's reports go with it: " + folder)
+        }
+        // Jobs that launchd still runs after their file is moved
+        var stopped = [String](), order = [String]()
+        var launching = l
+        launching.endAgent = { label, file in stopped.append(label + " " + file.lastPathComponent); order.append("end"); return label == "dead" ? true : false }
+        let deadItem = l.leftovers(apps: apps).first { $0.url.lastPathComponent == "dead.plist" }!.item()!
+        let ended = launching.moveToTrash([deadItem]) { _ in order.append("move") }
+        try expect(order == ["move", "end"] && stopped == ["dead dead.plist"] && ended.notes == ["자동 실행 해제 · dead"], "A login item is ended once its file has moved")
+        _ = launching.moveToTrash([deadItem]) { _ in throw HouseError("거절") }
+        var changedAgent = deadItem
+        changedAgent.stamp.inode += 1
+        _ = launching.moveToTrash([changedAgent, heldItem]) { _ in }
+        try expect(stopped.count == 1, "A login item that stays where it is keeps running, and other files end nothing")
+        let ownAgent = l.appRules(app, apps: apps).first { $0.url.lastPathComponent == "own.plist" }!.item()!
+        try expect(launching.moveToTrash([ownAgent]) { _ in }.notes.first?.contains("끄지 못했습니다") == true, "A login item that would not end is reported")
+        try expect(l.moveToTrash([deadItem]) { _ in }.notes.isEmpty && l.agentLabel(url("Library/Preferences/dead.plist")) == nil, "Nothing is said when nothing was running")
+        let jobFile = URL(fileURLWithPath: "/Users/x/Library/LaunchAgents/a.b.plist"), printed = "gui/501/a.b = {\n\tactive count = 1\n\tpath = \(jobFile.path)\n\tprogram = /x\n}"
+        /// Answers `print` from `prints`, one per call, and `bootout` with `out`.
+        func ending(_ label: String, _ prints: [(Int32, String)], out: Int32) -> (Bool?, [String]) {
+            var prints = prints, calls = [String]()
+            let result = LaunchJobs.end(label, jobFile) { arguments in
+                calls.append(arguments.joined(separator: " "))
+                if arguments[0] == "bootout" { return CommandResult(code: out, data: Data()) }
+                guard !prints.isEmpty else { return nil }
+                let next = prints.removeFirst()
+                return CommandResult(code: next.0, data: Data(next.1.utf8))
+            }
+            return (result, calls)
+        }
+        let service = "gui/\(getuid())/a.b"
+        try expect(ending("a.b", [(0, printed)], out: 0) == (true, ["print " + service, "bootout " + service]), "A loaded job is ended by its label")
+        try expect(ending("a.b", [(113, ""), (113, "")], out: 0).0 == nil && ending("a.b", [], out: 0).0 == nil, "A job that is not loaded needs nothing")
+        let foreign = ending("a.b", [(0, printed.replacingOccurrences(of: "/Users/x", with: "")), (113, "")], out: 0)
+        try expect(foreign.0 == nil && !foreign.1.contains { $0.hasPrefix("bootout") }, "A job of the same name loaded from another file keeps running")
+        try expect(ending("a.b", [(0, printed), (113, "")], out: 3).0 == true && ending("a.b", [(0, printed), (0, printed)], out: 5).0 == false
+                   && ending("a.b", [(0, printed)], out: 5).0 == false, "Ended only when launchd says so")
+        for label in ["", "com.apple.Finder", "a/b"] { try expect(ending(label, [(0, printed)], out: 0).1.isEmpty, "A label that is never asked about: " + label) }
         // Trash listing, on fixture folders only
         try write("FakeTrash/small")
         try write("FakeTrash/Big.app/blob", Data(repeating: 1, count: 500_000))
@@ -1025,6 +1193,15 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             print("Leftovers by place: " + Dictionary(grouping: left, by: \.owner).map { $0.key + "=" + String($0.value.count) }.sorted().joined(separator: ", "))
             if CommandLine.arguments.contains("--names") {
                 for rule in left.sorted(by: { $0.owner + $0.title < $1.owner + $1.title }) { print("  " + rule.owner + "  " + rule.title + "  — " + (rule.reason ?? "?") + (rule.caution.map { "  [" + $0 + "]" } ?? "")) }
+            }
+            // What an installed app would take with it beyond the folders named after its own ID.
+            let extras = found.flatMap { app in
+                real.appRules(app, apps: found).filter { ($0.title.hasPrefix("확장") || $0.title.hasPrefix("IDE") || ["웹 보기 캐시", "내려받은 업데이트", "오류 기록"].contains($0.title)) && $0.currentStamp() != nil }
+                    .map { (app.name, $0) }
+            }
+            print("Files tied to an app by its helpers, manifests and web caches: \(extras.count) for \(Set(extras.map(\.0)).count) apps")
+            if CommandLine.arguments.contains("--names") {
+                for (name, rule) in extras { print("  " + name + "  " + rule.title + "  — " + shortPath(rule.url)) }
             }
             print("Read-only audit: \(found.count) apps, AppCleaner found: \(found.contains { $0.bundle == "net.freemacsoft.AppCleaner" }), \(ai.count) AI entries, \(ai.filter { $0.kind == .history }.count) history entries.")
         }
