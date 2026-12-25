@@ -362,6 +362,25 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(!managed.appRules(managedApp, apps: [managedApp]).contains { $0.kind == .app }, "Block direct Trash for a cask")
         try expect(managed.bodies(of: [managedApp], apps: [managedApp]).isEmpty && !managedApp.bodyMovable, "A cask is never moved in a batch")
         let catalog = CaskCatalog(prefixes: [prefix])
+        // An app that updated itself can leave the receipt pointing at scripts that are gone.
+        try write("script-brew/Caskroom/moved/.metadata/INSTALL_RECEIPT.json", Data("""
+            {"uninstall_artifacts":[{"uninstall":[{"early_script":{"executable":"\(url("scripts/early.sh").path)","sudo":true},
+            "script":"\(url("scripts/core.sh").path)","pkgutil":["org.example.moved"]}]}]}
+            """.utf8))
+        try write("scripts/early.sh")
+        try write("scripts/core.sh")
+        let scripted = CaskCatalog(prefixes: [url("script-brew")]).byPackage["org.example.moved"]!
+        try expect(scripted.scripts.count == 2 && scripted.attention, "Uninstall scripts are read from both receipt forms")
+        try expect(scripted.missingScripts.isEmpty && scripted.arguments == ["uninstall", "--cask", "moved"], "Scripts in place run as usual")
+        try fm.removeItem(at: url("scripts/core.sh"))
+        try expect(scripted.missingScripts == [url("scripts/core.sh").path] && scripted.arguments == ["uninstall", "--cask", "--force", "moved"],
+                   "A missing script is skipped instead of stopping Homebrew halfway")
+        try expect(CaskRunner.terminalScript(scripted).contains("'uninstall' '--cask' '--force' 'moved'") && scripted.command.contains("--force"),
+                   "The terminal runs the command that was shown")
+        try write("Extensions/1/com.vendor.app.driver.dext/Info.plist")
+        try write("Extensions/2/com.vendor.filter.systemextension/Info.plist")
+        try write("Extensions/3/com.other.driver.dext/Info.plist")
+        try expect(systemExtensions(in: url("Extensions")).sorted() == ["com.other.driver", "com.vendor.app.driver", "com.vendor.filter"], "Installed system extensions")
         let unrelated = url("Other.app")
         try expect(identifySource(unrelated, catalog: catalog, pkg: { _ in ["org.example.package"] }, signing: { _ in nil }).channel == .brew, "Cask via pkg receipt")
         try expect(identifySource(unrelated, catalog: catalog, pkg: { _ in ["third.party.pkg"] }, signing: { _ in nil }).manual, "PKG routes to vendor")
@@ -372,6 +391,11 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(identifySource(other, catalog: catalog, pkg: { _ in [] }, signing: { _ in nil }).channel == .unknown, "Unattributed app")
         try expect(identifySource(URL(fileURLWithPath: "/System/Applications/Mail.app"), catalog: catalog).channel == .system, "System app")
         let oldStamp = Stamp(app.id)!
+        do {
+            let stale = CaskReview(app: managedApp, stamp: oldStamp, affectedApps: [], extras: [], missing: ["/gone.sh"])
+            _ = try await managed.removeCask(stale) { _ in throw TestFailure(message: "A changed command ran without another review") }
+            throw TestFailure(message: "A changed command was accepted")
+        } catch is HouseError {}
         var mislabeled = found.first { $0.kind == .prefs }!
         mislabeled.kind = .cache
         let plan = CaskReview(app: managedApp, stamp: oldStamp, affectedApps: [app.name], extras: [mislabeled])

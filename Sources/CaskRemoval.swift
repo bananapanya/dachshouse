@@ -7,6 +7,8 @@ struct CaskReview: Identifiable {
     let stamp: Stamp
     let affectedApps: [String]
     let extras: [Candidate]
+    /// Scripts that were missing when the command was shown.
+    var missing: [String] = []
 }
 
 enum CaskRunner {
@@ -15,7 +17,7 @@ enum CaskRunner {
     static func execute(_ cask: Cask) async throws {
         if cask.attention { try await terminal(cask); return }
         let result = try await Task.detached(priority: .userInitiated) {
-            try runCommand(cask.brew, ["uninstall", "--cask", cask.token],
+            try runCommand(cask.brew, cask.arguments,
                            env: ProcessInfo.processInfo.environment.merging(flags) { _, new in new })
         }.value
         if result.code != 0 {
@@ -33,7 +35,7 @@ enum CaskRunner {
         trap 'code=$?; echo "$code" > status.tmp; mv status.tmp status' EXIT
         trap 'exit 130' INT HUP TERM
         \(variables)
-        \(quoted(cask.brew.path)) uninstall --cask \(quoted(cask.token))
+        \(([cask.brew.path] + cask.arguments).map(quoted).joined(separator: " "))
         exit $?
         """
     }
@@ -77,6 +79,9 @@ extension Layout {
     func removeCask(_ plan: CaskReview, permissions: PermissionReset? = nil,
                     execute: (Cask) async throws -> Void = CaskRunner.execute) async throws -> TrashReport {
         let cask = try confirmedCask(for: plan.app, stamp: plan.stamp)
+        guard cask.missingScripts == plan.missing else {
+            throw HouseError("확인하는 동안 제거 스크립트가 바뀌었습니다. 제거 검토를 다시 여세요.")
+        }
         guard let permissions else { return try await finishRemoval(plan, cask, execute) }
         // tccutil needs the app in place, so this has to come before brew.
         let note = clearPermissions(of: plan.app, apps: inventory(), using: permissions)

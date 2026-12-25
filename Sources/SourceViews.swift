@@ -138,6 +138,7 @@ struct CaskSheet: View {
     @HouseState private var clearPermissions = false
     var body: some View {
         if let c = plan.app.source.cask {
+            let extensions = systemExtensions(of: plan.app)
             VStack(alignment: .leading, spacing: 14) {
                 PageTitle(title: "Homebrew로 제거", subtitle: "설치 영수증에서 확인한 Cask 전체에 적용합니다.")
                 Text(c.command).font(.system(.body, design: .monospaced)).textSelection(.enabled)
@@ -149,6 +150,15 @@ struct CaskSheet: View {
                 if c.attention {
                     Label("터미널에서 제작사의 제거 절차를 실행합니다. 관리자 인증이 필요하면 터미널에서 묻습니다.", systemImage: "terminal")
                         .font(.callout).foregroundStyle(Ink.clay)
+                }
+                if !plan.missing.isEmpty {
+                    Label("앱이 업데이트되면서 설치할 때 기록한 제거 스크립트 \(plan.missing.count)개가 없어졌습니다. 그 단계는 건너뛰고 나머지를 제거합니다.", systemImage: "exclamationmark.triangle")
+                        .font(.callout).foregroundStyle(Ink.clay).fixedSize(horizontal: false, vertical: true)
+                        .help(plan.missing.joined(separator: "\n"))
+                }
+                if !extensions.isEmpty {
+                    Label("같은 제작사의 시스템 확장은 Homebrew가 끄지 않습니다. 앱을 지우면 끄기 어려우니 앱에서 먼저 끄세요: " + extensions.joined(separator: ", "), systemImage: "puzzlepiece.extension")
+                        .font(.callout).foregroundStyle(Ink.clay).fixedSize(horizontal: false, vertical: true)
                 }
                 Divider()
                 Text("추가로 휴지통에 옮길 관련 파일  ·  \(plan.extras.count)개").font(.subheadline.bold())
@@ -162,7 +172,7 @@ struct CaskSheet: View {
                 HStack { Spacer(); Button("취소") { model.caskReview = nil }.keyboardShortcut(.cancelAction)
                     Button(c.attention ? "터미널에서 제거" : "Homebrew로 제거") { model.uninstall(plan, clearPermissions: clearPermissions) }
                         .buttonStyle(ActionStyle(primary: true)) }
-            }.padding(24).frame(width: 620, height: 500)
+            }.padding(24).frame(width: 620, height: 500 + (plan.missing.isEmpty ? 0 : 50) + (extensions.isEmpty ? 0 : 65))
         }
     }
 }

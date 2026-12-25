@@ -20,8 +20,16 @@ struct Cask: Hashable {
     let prefix: URL
     let attention: Bool
     let actions: [String]
+    /// Absolute paths of the uninstall scripts recorded when the cask was installed.
+    var scripts: [String] = []
     var brew: URL { prefix.appendingPathComponent("bin/brew") }
-    var command: String { brew.path + " uninstall --cask " + token }
+    /// An app that updates itself can move its scripts while the receipt keeps the old paths. Homebrew runs the steps in order
+    /// and stops at a script it cannot find, after earlier ones have already deleted files. The test matches Homebrew's own.
+    var missingScripts: [String] { scripts.filter { !fm.fileExists(atPath: $0) } }
+    /// `--force` skips the missing scripts. The app itself still goes: a cask is only matched to an app through
+    /// its package receipt or its app link, and Homebrew removes both without a script.
+    var arguments: [String] { ["uninstall", "--cask"] + (missingScripts.isEmpty ? [] : ["--force"]) + [token] }
+    var command: String { ([brew.path] + arguments).joined(separator: " ") }
 }
 struct InstallSource: Hashable {
     var channel: Channel
@@ -56,7 +64,12 @@ struct CaskCatalog {
                 let cask = Cask(token: token, prefix: prefix,
                                 attention: !names.subtracting(["quit", "login_item"]).isEmpty ||
                                     doc["uninstall_flight_blocks"] as? Bool == true,
-                                actions: names.sorted())
+                                actions: names.sorted(),
+                                scripts: uninstall.flatMap { info in
+                                    ["early_script", "script"].compactMap {
+                                        info[$0] as? String ?? (info[$0] as? [String: Any])?["executable"] as? String
+                                    }
+                                }.filter { $0.hasPrefix("/") })
                 for info in uninstall {
                     let ids = info["pkgutil"] as? [String] ?? (info["pkgutil"] as? String).map { [$0] } ?? []
                     for id in ids { byPackage[id] = cask }

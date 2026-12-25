@@ -784,7 +784,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         guard !moving, let cask = app.source.cask, let stamp = Stamp(app.id) else { return }
         let affected = apps.filter { $0.source.cask == cask }.map(\.name)
         let extras = selected.filter { $0.origin == .app(app.id) && $0.kind != .app }
-        caskReview = CaskReview(app: app, stamp: stamp, affectedApps: affected, extras: extras)
+        caskReview = CaskReview(app: app, stamp: stamp, affectedApps: affected, extras: extras, missing: cask.missingScripts)
     }
     /// The app being removed, when nothing else would lose its permissions.
     func resettable(_ app: MacApp?) -> MacApp? {

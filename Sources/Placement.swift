@@ -87,6 +87,21 @@ func adminComponents(of app: MacApp) -> [URL] {
     }
 }
 
+/// IDs of the system extensions and drivers macOS has installed. They stay after their app is deleted.
+func systemExtensions(in root: URL = URL(fileURLWithPath: "/Library/SystemExtensions")) -> [String] {
+    ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []).flatMap { folder in
+        ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["systemextension", "dext"].contains($0.pathExtension) }
+            .map { $0.deletingPathExtension().lastPathComponent }
+    }
+}
+/// Extensions from the maker of `app`. Homebrew does not turn them off, and only their own app can.
+func systemExtensions(of app: MacApp, among ids: [String] = systemExtensions()) -> [String] {
+    let vendor = app.bundleKey.split(separator: ".").prefix(2).joined(separator: ".")
+    guard vendor.contains(".") else { return [] }
+    return Set(ids.filter { $0.lowercased().hasPrefix(vendor + ".") }).sorted()
+}
+
 extension Layout {
     /// True only when nothing is at the path. One that cannot be read, as without Full Disk Access, counts as present.
     func missing(_ path: String) -> Bool {
