@@ -146,6 +146,10 @@ import AppKit
     }
     try expect(!MenuMetric.network.glyphs.contains(.ring) && MenuMetric.battery.glyphs.contains(.gaugeValue) &&
                !MenuMetric.battery.glyphs.contains(.gauge), "Offer gauges only for readings with a percentage")
+    let rate = TransferRate(date: Date(), down: 12_000, up: 3_000, startsSegment: false)
+    try expect(NetworkMenuValue.allCases.allSatisfy { $0.text(rate).contains { "↓↑".contains($0) } } &&
+               !MenuMetric.network.symbol.contains("arrow") && MenuArt.symbol(MenuMetric.network.symbol) != nil,
+               "Network values carry the arrows, so the icon beside them has none")
     model.menuOptions.parts = [.network, .cpu, .dashboard, .cpu]
     try expect(model.menuOptions.parts == [.cpu, .network], "Keep integrated values unique and in menu bar order")
     model.menuOptions[.dashboard] = .dachs

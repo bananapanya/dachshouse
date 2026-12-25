@@ -38,7 +38,7 @@ enum MenuMetric: String, CaseIterable {
     var symbol: String {
         switch self {
         case .dashboard: return "desktopcomputer"
-        case .network: return "arrow.up.arrow.down"
+        case .network: return "network" // The value beside it already starts with ↓ and ↑.
         case .cpu: return "cpu"
         case .memory: return "memorychip"
         case .disk: return "internaldrive"
