@@ -133,9 +133,35 @@ import SwiftUI
     try await settle("The app list loads") { model.apps.count == 2 && !model.loading && !model.candidates.isEmpty }
     guard let first = model.apps.first(where: { $0.bundle == bundle }) else { throw TestFailure(message: "Fixture app") }
     model.selectApp(first.id)
-    try expect(model.checked.isEmpty, "Another app starts with nothing selected")
+    try expect(model.checked.isEmpty, "Nothing of the app shown before stays selected while another one is read")
     try await settle("Its files load") { !model.loading && model.candidates.count == 4 }
+    let all = Set(model.candidates.map(\.id))
+    try expect(model.checked == all && all.contains(first.id), "An app that can be removed starts with itself and its files selected")
+    // Opening the app locks its rows; quitting it brings the choice back, unless rows were picked by hand meanwhile
+    func open() { model.running = [first.bundleKey]; model.runningPaths = [first.id] }
+    open()
+    try expect(model.removalChoice.isEmpty, "Nothing is chosen for an app that is open")
+    model.checked = []
+    model.refreshRunning() // Reads the apps that really run; the fixture is not one of them.
+    try expect(model.checked == all, "Quitting the app shown selects it and its files")
     let kept = url("Library/Preferences/\(bundle).plist").path, removed = url("Library/Caches/\(bundle)").path
+    open()
+    model.checked = [kept]
+    model.refreshRunning()
+    try expect(model.checked == [kept], "Rows picked by hand while it was open stay as they were")
+    // An app that stays, because its own remover has to take it out, keeps its settings and data unselected
+    let packaged = MacApp(url: first.url, name: first.name, bundle: first.bundle, version: first.version, modified: nil, protected: false,
+                          source: InstallSource(channel: .package, evidence: ""))
+    let listedApps = model.apps, rows = model.candidates
+    model.apps = [packaged]
+    model.candidates = rows.filter { $0.kind != .app }
+    try expect(model.removalChoice.isEmpty, "Files of an app that this app does not remove are picked by hand")
+    model.apps = listedApps
+    model.candidates = rows
+    model.page = .remains
+    try expect(model.removalChoice.isEmpty, "Only the app page chooses by itself")
+    model.page = .apps
+    try expect(model.removalChoice == all, "Fixture restored")
     model.checked = [kept, removed]
     try expect(model.checked.isSubset(of: model.candidates.map(\.id)), "Fixture rows")
     try fm.removeItem(atPath: removed)
@@ -145,15 +171,16 @@ import SwiftUI
     try fm.removeItem(at: first.url)
     model.discover()
     try await settle("The removed app leaves the list") { !model.inventoryBusy && !model.loading && model.apps.count == 1 && !model.candidates.isEmpty }
-    try expect(model.appID != first.id && model.checked.isEmpty, "The app shown instead starts with nothing selected")
+    try expect(model.appID != first.id && model.checked == Set(model.candidates.map(\.id)) && model.checked.contains(model.appID ?? ""),
+               "The app shown instead starts with its own files selected, and none of the removed app's")
 
     // Coming back to the page shows the app's files as they were read, like the results of a scan
     let readRows = model.candidates.map(\.id)
     model.checked = [readRows[0]]
     model.switchPage(.mac)
-    try expect(model.candidates.isEmpty, "Another page does not show them")
+    try expect(model.candidates.isEmpty && model.checked.isEmpty, "Another page does not show them")
     model.switchPage(.apps)
-    try expect(!model.loading && model.candidates.map(\.id) == readRows && model.checked.isEmpty, "Coming back shows the same rows at once, with nothing selected")
+    try expect(!model.loading && model.candidates.map(\.id) == readRows && model.checked == Set(readRows), "Coming back shows the same rows at once, chosen as on the first visit")
     model.forget([readRows[0]])
     model.switchPage(.mac)
     model.switchPage(.apps)

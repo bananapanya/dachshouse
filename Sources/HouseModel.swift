@@ -264,6 +264,15 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
     }
     var currentApp: MacApp? { apps.first { $0.id == appID } }
     var selected: [Candidate] { candidates.filter { checked.contains($0.id) } }
+    /// What removing the app shown takes with it: the app and every file tied to it, already chosen when the app is picked.
+    /// Nothing when the app itself stays, because it is open or has a remover of its own. Its settings and data are then picked by hand.
+    var removalChoice: Set<String> {
+        guard page == .apps, let app = currentApp, !app.protected, !isRunning(app) else { return [] }
+        // `moving` is left out: a choice made while other files move is acted on only after they have.
+        let free = candidates.filter { lockReason($0) == nil && $0.doubt == nil }
+        guard app.source.cask != nil || free.contains(where: { $0.kind == .app }) else { return [] }
+        return Set(free.map(\.id))
+    }
     func start(memory: MemoryMonitor? = nil, battery: BatteryMonitor? = nil) {
         guard !initialized else { return }
         initialized = true
@@ -413,8 +422,11 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         let paths = Set(known.values)
         // Helpers without a window come and go too. Do not redraw for them.
         guard running != bundles || runningPaths != paths else { return }
+        let wasOpen = currentApp.map(isRunning) ?? false
         running = bundles
         runningPaths = paths
+        // Quitting the app shown is the step before removing it. Rows picked by hand meanwhile are left as they are.
+        if wasOpen, checked.isEmpty, !loading { checked = removalChoice }
         // The app of a chosen row may have been opened since. Its checkbox is locked now, so it could not be cleared by hand.
         if !checked.isEmpty { checked.subtract(candidates.filter { checked.contains($0.id) && lockReason($0) != nil }.map(\.id)) }
         if !checkedApps.isEmpty { checkedApps.subtract(apps.filter { checkedApps.contains($0.id) && appLock($0) != nil }.map(\.id)) }
@@ -548,6 +560,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             candidates = kept.rows
             outsideOwners = kept.owners
             loading = false
+            checked = removalChoice
         } else { reloadCandidates() }
         if p == .apps && apps.isEmpty { discover() }
         if p == .trash { refreshTrash() } // Finder and other apps use the Trash too.
@@ -696,7 +709,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             }
             inventoryBusy = false
             appRows = nil
-            if page == .apps { reloadCandidates(keeping: appID == shown ? checked : []) }
+            // Rows still being read were never on screen, so there is no selection of the user's to keep.
+            if page == .apps { reloadCandidates(keeping: appID == shown && !loading ? checked : nil) }
             let unsized = remeasure ? found : found.filter { appSizes[$0.id] == nil }
             // Every change to the sizes redraws the whole window, so they are shown a few times a second at most.
             var pending = [String: Usage](), shownAt = ContinuousClock.now
@@ -717,8 +731,8 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         }
     }
     func selectApp(_ id: String) { appID = id; reloadCandidates() }
-    /// `selection` survives a refresh of the same app, for the rows that are still there.
-    func reloadCandidates(keeping selection: Set<String> = []) {
+    /// `selection` survives a refresh of the same app, for the rows that are still there. Without one, an app starts with `removalChoice`.
+    func reloadCandidates(keeping selection: Set<String>? = nil) {
         if page.scans { scan(page); return }
         let token = UUID()
         request = token
@@ -741,7 +755,7 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
             guard token == request else { return }
             loading = false
             candidates = rows
-            checked = Set(rows.filter { selection.contains($0.id) && lockReason($0) == nil }.map(\.id))
+            checked = selection.map { kept in Set(rows.filter { kept.contains($0.id) && lockReason($0) == nil }.map(\.id)) } ?? removalChoice
             outsideOwners = owners
             if let app { appRows = (app.id, rows, owners) }
         }

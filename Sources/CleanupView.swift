@@ -487,8 +487,17 @@ struct RowsPanel: View {
                 }
                 Spacer()
                 if model.moving { ProgressView().controlSize(.small) }
-                Button { model.review = Review(items: selected) } label: { Label("이동할 항목 확인…", systemImage: "trash") }
-                    .buttonStyle(ActionStyle(primary: true)).disabled(selected.isEmpty || model.moving)
+                if mode == .apps, let app = model.currentApp, app.source.cask != nil {
+                    // Homebrew removes the app itself, so it is not a row. The chosen files go along with it.
+                    Button("파일만 이동…") { model.review = Review(items: selected) }
+                        .buttonStyle(ActionStyle()).disabled(selected.isEmpty || model.moving)
+                    Button { model.reviewCask(app) } label: { Label("Homebrew로 제거…", systemImage: "trash") }
+                        .buttonStyle(ActionStyle(primary: true)).disabled(model.moving || model.isRunning(app))
+                } else {
+                    let removing = mode == .apps && selected.contains { $0.kind == .app }
+                    Button { model.review = Review(items: selected) } label: { Label(removing ? "앱 제거…" : "이동할 항목 확인…", systemImage: "trash") }
+                        .buttonStyle(ActionStyle(primary: true)).disabled(selected.isEmpty || model.moving)
+                }
             }
         }
     }

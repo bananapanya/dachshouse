@@ -69,10 +69,7 @@ struct SourceInfo: View {
                 }
             }
             Spacer(minLength: 2)
-            if app.source.cask != nil && !app.protected {
-                Button("Cask 제거 검토") { model.reviewCask(app) }.buttonStyle(ActionStyle(primary: true))
-                    .disabled(model.moving || model.running.contains(app.bundleKey))
-            } else if app.source.manual && !app.protected {
+            if app.source.manual && !app.protected {
                 Button("앱 위치 보기") { reveal(app.url) }.buttonStyle(ActionStyle())
             } else if app.source.channel == .store {
                 if let page = StoreLink.page(for: app.url) {
