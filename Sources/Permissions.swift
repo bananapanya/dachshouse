@@ -115,7 +115,7 @@ struct PermissionReset {
     static func isInstalled(_ id: String) -> Bool {
         let trash = userHome.path + "/.Trash/"
         return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id).contains {
-            fm.fileExists(atPath: $0.path) && !$0.path.hasPrefix(trash)
+            fm.fileExists(atPath: $0.path) && !$0.path.hasPrefix(trash) && !$0.path.contains("/.Trashes/")
         }
     }
 }
@@ -145,10 +145,9 @@ extension Layout {
         }
         if missing == permissionStores.count { return .failed("macOS의 권한 기록을 찾지 못했습니다.") }
 
-        let ids = Set((apps.flatMap { [$0.bundle] + $0.embedded } + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+        let ids = Set((apps.flatMap { [$0.bundle] + $0.embedded + $0.nested } + NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
                        + serviceNames()).map { $0.lowercased() })
-        func vendor(_ id: String) -> String { id.lowercased().split(separator: ".").prefix(2).joined(separator: ".") }
-        let vendors = Set(ids.map(vendor))
+        let vendors = Set(ids.map(vendorKey)), makers = Layout.makerNames(apps)
         func gone(_ grant: Grant) -> Bool {
             if grant.isPath {
                 // A path on a disk that is not connected looks missing too.
@@ -167,7 +166,7 @@ extension Layout {
             let isPath = rows.contains(where: \.isPath)
             let panes = Set(rows.compactMap { Grant.services[$0.service] }.map { PrivacyPane(label: $0.label, pane: $0.pane) })
             return StalePermission(client: client, isPath: isPath, panes: panes.sorted { $0.label < $1.label },
-                                   caution: !isPath && vendors.contains(vendor(client)) ? "설치된 앱이 쓰는 권한일 수 있음" : nil)
+                                   caution: !isPath && vendors.contains(vendorKey(client)) ? Layout.sameMaker(makers[vendorKey(client)]) : nil)
         }
         return .ready(list.sorted { $0.client.localizedStandardCompare($1.client) == .orderedAscending }, partial: missing > 0)
     }
@@ -175,7 +174,7 @@ extension Layout {
     func serviceNames() -> [String] {
         func names(_ url: URL) -> [String] { (try? fm.contentsOfDirectory(atPath: url.path)) ?? [] }
         let library = URL(fileURLWithPath: "/Library")
-        var all = systemExtensions() + launchAgents().filter { !missing($0.program) }.map(\.label)
+        var all = systemExtensions() + launchAgents().filter { !dead($0) }.map(\.label) + opaqueAgents()
         for sub in ["LaunchDaemons", "LaunchAgents", "PrivilegedHelperTools"] { all += names(library.appendingPathComponent(sub)) }
         return all.map { name in [".plist", ".systemextension"].reduce(name) { $0.hasSuffix($1) ? String($0.dropLast($1.count)) : $0 } }
             .filter { $0.contains(".") && !$0.hasPrefix(".") }

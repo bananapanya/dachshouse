@@ -11,7 +11,7 @@ Mac 상태를 살펴보고 메모리, 저장 공간, 배터리를 관리하는 m
 open build/DachsHouse.app
 ./test.sh                  # 전체 검사. 성공하면 항목별 PASS 출력
 ./test.sh --windows        # 위 검사 + 로그인한 데스크톱에서 창 상태, 여러 위젯의 측정 주기, 레이아웃·스킨별 크기 검사
-./test.sh --audit          # 위 검사 + 현재 Mac의 앱·AI 파일 수 집계 (읽기 전용)
+./test.sh --audit          # 위 검사 + 현재 Mac의 앱·AI 파일·남은 파일 수 집계 (읽기 전용). --names를 더하면 남은 파일의 이름도 출력한다
 bash release.sh            # 배포본. Apple에 공증을 요청하고 build/release/files에 올릴 파일을 만든다
 ```
 
@@ -59,10 +59,10 @@ bash release.sh            # 배포본. Apple에 공증을 요청하고 build/re
 | `Files.swift` | 핵심 타입(`Layout`, `MacApp`, `Rule`, `Candidate`, `Stamp`, `Usage`), 앱 목록, 앱·AI 정리 규칙 |
 | `DevCache.swift` | 빌드 캐시 규칙(`devRules`), 병렬 처리(`parallelMap`) |
 | `ToolStorage.swift` · `ToolStorageView.swift` | 빌드 캐시 화면의 iOS 시뮬레이터·Ollama 모델 용량. `device.plist`와 매니페스트를 직접 읽고 표시만 한다 |
-| `Placement.swift` | 앱 위치 분류(설치됨·설치 안 됨·빌드 사본·웹 바로가기), 잔여 파일 규칙(`leftovers`) |
+| `Placement.swift` | 앱 위치 분류(설치됨·설치 안 됨·빌드 사본·웹 바로가기), 서명의 App Group과 팀 ID(`signingFacts`), 앱 안의 번들 ID(`nestedIDs`)와 플러그인 ID(`pluginIDs`), 사용자 에이전트(`launchAgents`), 잔여 파일 규칙(`leftovers`) |
 | `InstallSource.swift` | 설치 출처 판별, Homebrew Cask 목록, `runCommand` |
 | `CaskRemoval.swift` | `brew uninstall` 실행(직접 또는 터미널) |
-| `Disk.swift` | 용량 이력 저장, macOS가 더 확보할 수 있는 용량(`ReclaimableSpace`), **휴지통 이동과 직전 재확인(`moveToTrash`)** |
+| `Disk.swift` | 용량 이력 저장, macOS가 더 확보할 수 있는 용량(`ReclaimableSpace`), **휴지통 이동과 직전 재확인(`moveToTrash`)**, 열린 파일 확인(`openFiles`, `openInside`) |
 | `TrashBin.swift` | 휴지통 목록과 비우기(Finder에 AppleScript) |
 | `Permissions.swift` | 지운 앱에 남은 권한 찾기(권한 DB 읽기 전용)와 초기화(`tccutil`) |
 | `Updates.swift` | 자동 업데이트(Sparkle), 제목 막대의 새 버전 배지(`UpdateBadgeAccessory`), 설정의 업데이트 그룹. 소스 빌드에서는 확인하지 않는다 |

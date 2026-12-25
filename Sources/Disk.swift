@@ -132,6 +132,10 @@ extension Layout {
         let groups = Dictionary(grouping: selected, by: \.origin)
         let transcripts = selected.filter { $0.kind == .history && $0.stamp.regular }.map(\.id)
         let openPaths = Self.openFiles(transcripts)
+        // A helper or a command line tool can be writing in a folder while no app that owns it is running.
+        // Not for an app itself: whatever shows its icon, the Notification Center included, keeps a file of the bundle open.
+        let folders = selected.filter { $0.stamp.directory && $0.kind != .app }.map(\.id)
+        let held = folders.isEmpty ? [:] : Self.openInside(folders)
         for (origin, items) in groups {
             let allowed: [Rule]
             switch origin {
@@ -154,7 +158,7 @@ extension Layout {
                 guard let rule = rules[path], item.kind == rule.kind, rule.currentStamp() == item.stamp else {
                     fail("검사 후 바뀌었거나 옮길 대상에서 빠졌습니다. 다시 검사하세요"); continue
                 }
-                if let reason = rule.inUse { fail(reason); continue }
+                if let reason = rule.inUse(item.stamp) { fail(reason); continue }
                 var current = item
                 // A tool cache is never locked by recent use, so walking it again would decide nothing.
                 if item.origin == .dev && item.kind != .cache { current.size = Usage(item.url) }
@@ -162,6 +166,7 @@ extension Layout {
                 if openPaths.contains(path) {
                     fail("현재 사용 중인 기록"); continue
                 }
+                if item.stamp.directory, item.kind != .app, let reason = Self.heldReason(path, in: held) { fail(reason); continue }
                 // tccutil needs the app in place, so this has to come before the move.
                 if item.kind == .app, let permissions, let app = apps.first(where: { $0.id == path }) {
                     report.notes.append(clearPermissions(of: app, apps: apps, using: permissions))
@@ -213,6 +218,48 @@ extension Layout {
                     }
                 }
             } catch { result.formUnion(batch) }
+        }
+        return result
+    }
+    static func heldReason(_ folder: String, in held: [String: String]?) -> String? {
+        guard let held else { return "사용 중인지 확인하지 못했습니다" }
+        return held[folder].map { "사용 중인 프로세스 · " + $0 }
+    }
+    /// The folders among `folders` in which a process of this user has a file open or is working, with the name of one such process.
+    /// Nil when lsof could not say. A folder cannot be asked about by file, so every open file is listed once and matched by path.
+    static func openInside(_ folders: [String]) -> [String: String]? {
+        // The kernel reports /private/var where the app says /var, and the spelling stored on disk.
+        func canonical(_ path: String) -> String {
+            guard let real = realpath(path, nil) else { return path.lowercased() }
+            defer { free(real) }
+            return String(cString: real).lowercased()
+        }
+        let wanted = Dictionary(folders.map { (canonical($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
+        p.arguments = ["-nP", "-w", "-a", "-u", NSUserName(), "-Fpcn0"]
+        p.environment = utf8Environment
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, !bytes.isEmpty else { return nil }
+        var result = [String: String](), command = "", own = false
+        let me = String(getpid())
+        for field in bytes.split(separator: 0) {
+            let field = field.drop(while: { $0 == 10 })
+            guard let tag = field.first else { continue }
+            // This app reads what it lists. A file it still has open says nothing about anyone else.
+            if tag == UInt8(ascii: "p") { own = String(decoding: field.dropFirst(), as: UTF8.self) == me; continue }
+            if tag == UInt8(ascii: "c") { command = String(decoding: field.dropFirst(), as: UTF8.self); continue }
+            guard !own, tag == UInt8(ascii: "n"), field.dropFirst().first == UInt8(ascii: "/") else { continue }
+            var rest = Substring(String(decoding: field.dropFirst(), as: UTF8.self).lowercased())
+            while true {
+                if let folder = wanted[String(rest)], result[folder] == nil { result[folder] = command }
+                guard let slash = rest.lastIndex(of: "/"), slash > rest.startIndex else { break }
+                rest = rest[..<slash]
+            }
         }
         return result
     }

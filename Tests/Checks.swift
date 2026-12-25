@@ -101,7 +101,8 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let stale = l.stalePermissions(apps: apps).items
         try expect(Set(stale.map(\.client)) == [lost, "org.dachshouse.sibling", url("gone/tool").path], "Only permissions of missing apps and files are listed")
         try expect(stale.first { $0.client == lost }!.panes.map(\.label) == ["손쉬운 사용", "카메라"], "One entry per System Settings page")
-        try expect(stale.first { $0.client == lost }!.caution == nil && stale.first { $0.client == "org.dachshouse.sibling" }!.caution != nil, "Flag permissions whose vendor still has an app")
+        try expect(stale.first { $0.client == lost }!.caution == nil && stale.first { $0.client == "org.dachshouse.sibling" }!.caution?.hasPrefix("같은 제작사 앱 있음 · ") == true,
+                   "Flag permissions whose vendor still has an app, and name it")
         var asked = [String]()
         let idle = l.clearStalePermissions([lost, appID, url("gone/tool").path]) { asked.append($0) }
         try expect(asked == [lost] && idle.cleared.isEmpty && idle.failed.count == 3, "Refuse apps that exist and bare paths; do not claim what is still recorded")
@@ -129,10 +130,23 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             try write(other)
         }
         try write(".claude/cache/entry")
+        // Tool output kept beside a transcript, and the desktop app's cache under the name Electron gives it now.
+        try write(".claude/projects/example/" + a + "/tool-results/output.txt")
+        try write(".claude/projects/example/notes/tool-results/keep.txt")
+        try write(".claude/projects/example/" + UUID().uuidString.lowercased() + "/tool-results")
+        try write(".claude/projects/example/memory/MEMORY.md")
+        try write("Library/Application Support/Claude/Cache.noindex/Cache_Data/entry")
+        try write("Library/Application Support/Claude/Crashpad/completed/report.dmp")
+        try write("Library/Application Support/Claude/Crashpad/settings.dat")
+        try write("Library/Application Support/Claude/config.json")
         var ai = l.aiRules().compactMap { $0.item() }
-        try expect(ai.filter { $0.kind == .history }.count == 4 && ai.filter { $0.kind == .cache }.count == 1 && ai.count == 5,
-                   "Scoped AI rules exclude accounts, projects, and state databases")
-        let fresh = ai.first { $0.kind == .history }!
+        try expect(ai.filter { $0.kind == .history }.count == 5 && ai.filter { $0.kind == .cache }.count == 2 && ai.filter { $0.kind == .log }.count == 1 && ai.count == 8,
+                   "Scoped AI rules exclude accounts, projects, memory, settings and state databases")
+        let toolOutput = ai.first { $0.kind == .history && $0.stamp.directory }
+        // The walk may spell the temporary folder with /private in front.
+        try expect(toolOutput?.id.hasSuffix("/.claude/projects/example/" + a + "/tool-results") == true && toolOutput?.recentUse != nil,
+                   "Only the tool output folder of a session is offered, and one written today is locked like its transcript")
+        let fresh = ai.first { $0.kind == .history && $0.stamp.regular }!
         let refused = l.moveToTrash([fresh]) { _ in throw TestFailure(message: "Should not execute") }
         try expect(refused.failed.first?.contains("24시간") == true, "Keep a transcript used within a day even when no process holds it open")
         try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-3 * 86400)], ofItemAtPath: fresh.id)
@@ -238,6 +252,131 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(parts.first?.id == "GoneVendor" && parts.first?.caution == nil, "Largest software first")
         try expect(parts.first { g in g.items.contains { $0.title == "org.dachshouse.sibling" } }?.caution != nil, "Flag files whose vendor still has an app")
         try expect(parts.contains { $0.id == "My-test" }, "Group test settings by prefix")
+        // More places that carry an app's ID
+        func relative(_ path: String) -> String { String(path.dropFirst(base.path.count + 1)) }
+        let host = "9225F535-38AC-5B12-96FA-368EC7C6F6AE"
+        let recents = "Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments/"
+        let ownPlaces = ["Library/Preferences/ByHost/\(appID).\(host).plist", "Library/Preferences/ByHost/\(appID).ShipIt.\(host).plist",
+                         "Library/Cookies/\(appID).binarycookies", recents + appID.lowercased() + ".sfl3", "C/\(appID)",
+                         "Library/Caches/com.apple.nsurlsessiond/Downloads/\(appID)", "Library/Caches/SentryCrash/Sample"]
+        for path in ownPlaces { try write(path.hasSuffix(appID) || path.hasSuffix("Sample") ? path + "/file" : path) }
+        for path in ["Library/Preferences/ByHost/\(appID)-other.\(host).plist", "Library/Preferences/ByHost/\(appID).notes.plist",
+                     recents + appID.lowercased() + "-other.sfl3", "C/\(appID)-other/file"] { try write(path) }
+        let owned = Set(l.appRules(app, apps: apps).compactMap { $0.item() }.map { relative($0.id) })
+        try expect(owned.isSuperset(of: ownPlaces) && !owned.contains { $0.contains("-other") || $0.hasSuffix("notes.plist") },
+                   "Per-host settings, cookies, recent documents and the system cache folder belong to the app with exactly that ID")
+        try expect(Layout.hostDomain("a.b.c.\(host).plist") == "a.b.c" && Layout.hostDomain("a.b.c.plist") == nil && Layout.hostDomain(host + ".plist") == nil
+                   && Layout.recentsOwner("a.b.c.sfl3") == "a.b.c" && Layout.recentsOwner("a.b.c.plist") == nil, "Names that carry an ID with something after it")
+        try expect(groupParts("UBF8T346G9.Office") == ("UBF8T346G9", "Office") && groupParts("4FG648TM2A.group.com.aone.keka") == ("4FG648TM2A", "com.aone.keka")
+                   && groupParts("group.com.example.app") == (nil, "com.example.app") && groupParts("com.example.app") == (nil, "com.example.app")
+                   && groupParts("lowercase1.name").team == nil, "Team and group prefixes of a shared container")
+        try expect(vendorKey("com.Adobe.acc.Helper") == "com.adobe" && vendorKey("io.github.someone.tool") == "io.github.someone"
+                   && vendorKey("com.github.GitHubClient") == "com.github.githubclient" && vendorKey("solo") == "solo", "The maker's part of an ID")
+        func job(_ name: String, _ arguments: [String]) throws {
+            try write("Library/LaunchAgents/" + name + ".plist", PropertyListSerialization.data(fromPropertyList: ["Label": name, "ProgramArguments": arguments], format: .xml, options: 0))
+        }
+        try job(appID + ".helper", ["/bin/ls"])
+        try job(appID + ".pro.sync", ["/bin/ls"])
+        func agents(_ list: [MacApp]) -> Set<String> { Set(l.appRules(app, apps: list).filter { $0.title.contains("자동 실행") }.map(\.url.lastPathComponent)) }
+        try expect(agents(apps) == ["own.plist", appID + ".helper.plist", appID + ".pro.sync.plist"]
+                   && agents(apps + [otherApp(appID + ".pro", name: "Pro")]) == ["own.plist", appID + ".helper.plist"],
+                   "A login item named after the app is its own unless another app is closer to that name")
+        // Leftovers in the places macOS names after an app, and what must stay
+        let team = "ABCDE12345"
+        let goneFiles = ["Library/Containers/net.vanished.app", "Library/Containers/net.vanished.app.share", "Library/Application Scripts/net.vanished.app",
+                         "Library/Group Containers/\(team).net.vanished.shared", "Library/Group Containers/\(team).Suite", "Library/Group Containers/group.net.vanished.app",
+                         "Library/Application Scripts/\(team).Suite", "C/net.vanished.app"]
+        let stays = ["Library/Group Containers/group.is.workflow.my.app", "Library/Group Containers/group.com.apple.notes", "Library/Group Containers/group.short.name",
+                     "Library/Group Containers/KEEPTEAM99.Suite", "Library/Group Containers/group.net.declared.box", "Library/Group Containers/PlainName",
+                     "Library/Group Containers/net.plain.reverse.name", "Library/Containers/Product.Service.0", "Library/Containers/net.plugin.audio",
+                     "Library/Containers/com.apple.gone", "Library/Application Scripts/" + UUID().uuidString, "Temp/tomcat.8080.123", "Temp/net.vanished.app",
+                     "Library/Containers/Product.Service", "Library/Group Containers/\(team).org.dachshouse.shared"]
+        for path in goneFiles + stays { try write(path + "/file") }
+        let goneSettings = ["Library/Cookies/net.vanished.app.binarycookies", "Library/Preferences/net.vanished.app.plist", "Library/Preferences/ByHost/net.vanished.app.\(host).plist",
+                            recents + "net.vanished.app.sfl3"]
+        let keptSettings = ["Library/Preferences/net.solo.settings.plist", "Library/Preferences/jetbrains.iu.253.plist", "Library/Preferences/ByHost/net.solo.settings.\(host).plist",
+                            "Library/Preferences/group.com.apple.mail.plist", "Library/Preferences/net.vanished.app.plist.lockfile"]
+        for path in goneSettings + keptSettings { try write(path) }
+        try write("Library/Audio/Plug-Ins/Components/Tone.component/Contents/Info.plist",
+                  PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "net.plugin.audio"], format: .xml, options: 0))
+        var signed = app
+        signed.team = "KEEPTEAM99"
+        signed.groups = ["group.net.declared.box"]
+        signed.nested = ["Product.Service.0"]
+        let places = Set(l.leftovers(apps: [signed]).map { relative($0.url.path) })
+        try expect(places.isSuperset(of: goneFiles + goneSettings), "Containers, shared containers, script folders, cookies and settings of a removed app are found: missing "
+                   + Set(goneFiles + goneSettings).subtracting(places).sorted().joined(separator: ", "))
+        try expect(places.isDisjoint(with: stays + keptSettings), "System groups, a team or group that an app still has, services and plug-ins named apart from their app, "
+                   + "settings nothing else vouches for and the temporary folder stay: listed " + places.intersection(stays + keptSettings).sorted().joined(separator: ", "))
+        try expect(Set(l.leftovers(apps: apps).map { relative($0.url.path) }).isSuperset(of: ["Library/Group Containers/KEEPTEAM99.Suite", "Library/Group Containers/group.net.declared.box"]),
+                   "Without the app that signed for them, the same shared containers are leftovers")
+        // An app macOS still knows about keeps its files, unless the only copy is in the Trash.
+        var registered = l
+        registered.registeredCopies = { $0 == "net.vanished.app" ? [url("Elsewhere/Sample.app")] : [] }
+        var discarded = l
+        try write(".Trash/Vanished.app/Contents/Info.plist")
+        discarded.registeredCopies = { _ in [url(".Trash/Vanished.app"), URL(fileURLWithPath: "/Volumes/Disk/.Trashes/501/Vanished.app"), url("NoSuchFolder/Vanished.app")] }
+        func container(_ layout: Layout) -> Bool { layout.leftovers(apps: apps).contains { relative($0.url.path) == "Library/Containers/net.vanished.app" } }
+        try expect(!container(registered) && container(discarded), "A copy outside the app folders keeps its data; one in the Trash or already gone does not")
+        // Every leftover says what it was judged by, and a caution names the app it may belong to.
+        func why(_ layout: Layout, _ path: String) -> String? { layout.leftovers(apps: apps).first { relative($0.url.path) == path }?.reason }
+        try expect(why(l, "Library/Containers/net.vanished.app") == "이 ID를 쓰는 앱·서비스 없음" && why(discarded, "Library/Containers/net.vanished.app") == "앱이 휴지통에 있음",
+                   "A leftover says that nothing uses its ID, or that its app is in the Trash")
+        try expect(why(l, "Library/Preferences/net.vanished.app.plist") == "같은 ID의 샌드박스 데이터도 남음" && why(l, "Library/Group Containers/\(team).Suite") == "서명 팀 \(team)의 앱 없음"
+                   && why(l, "Library/Group Containers/group.net.vanished.app") == "이 그룹을 쓰는 앱 없음" && why(l, "Library/LaunchAgents/dead.plist") == "실행할 파일 없음 · /Applications/Definitely Missing.app/run",
+                   "Settings name what vouched for them, a shared container its team or group, and an agent the file it cannot start")
+        try expect(l.leftovers(apps: apps).allSatisfy { $0.reason?.isEmpty == false }, "No leftover is listed without saying why")
+        let flagged = l.leftovers(apps: apps).first { $0.title == "org.dachshouse.sibling" }?.caution ?? ""
+        try expect(flagged.hasPrefix("같은 제작사 앱 있음 · ") && apps.contains { flagged.hasSuffix($0.name) }, "A caution names the installed app of the same maker: " + flagged)
+        // Login items that start an interpreter
+        try job("net.scripted.job", ["/bin/sh", url("gone/job.sh").path])
+        try job("net.inline.job", ["/bin/sh", "-c", "/no/such/tool --flag"])
+        try job("net.present.job", ["/bin/sh", url("scripts/early.sh").path])
+        try write("scripts/early.sh")
+        try write("Library/LaunchAgents/net.opaque.job.plist", PropertyListSerialization.data(fromPropertyList: ["ProgramArguments": ["tool-on-the-path"]], format: .xml, options: 0))
+        for name in ["net.scripted.job", "net.inline.job", "net.opaque.job"] { try write("Library/Application Support/" + name + "/data") }
+        let jobs = Set(l.leftovers(apps: apps).map { relative($0.url.path) })
+        try expect(jobs.contains("Library/LaunchAgents/net.scripted.job.plist") && jobs.contains("Library/Application Support/net.scripted.job"),
+                   "An agent whose script is gone is a leftover, and so is its data")
+        try expect(jobs.isDisjoint(with: ["net.inline.job", "net.present.job", "net.opaque.job"].flatMap { ["Library/LaunchAgents/" + $0 + ".plist", "Library/Application Support/" + $0] }),
+                   "A command line, a script in place and an agent that cannot be read all count as running, and keep their data")
+        // A folder some process is using
+        try write("Library/Application Support/net.heldopen.app/state.db")
+        let heldItem = l.leftovers(apps: apps).first { $0.title == "net.heldopen.app" }!.item()!
+        try expect(heldItem.doubt != nil && heldItem.recentUse == nil, "A leftover written today is doubtful, not locked")
+        let reader = Process()
+        reader.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        reader.arguments = ["-f", heldItem.url.appendingPathComponent("state.db").path]
+        reader.standardOutput = FileHandle.nullDevice
+        try reader.run()
+        usleep(300_000)
+        let heldMove = l.moveToTrash([heldItem]) { _ in throw TestFailure(message: "Should not execute") }
+        reader.terminate()
+        reader.waitUntilExit()
+        try expect(heldMove.moved.isEmpty && heldMove.failed.first?.contains("사용 중인 프로세스 · tail") == true, "A folder with a file a process holds open stays")
+        var freed = [String]()
+        _ = l.moveToTrash([heldItem]) { freed.append($0.path) }
+        try expect(freed == [heldItem.id], "The same folder moves once nothing holds it")
+        // Whatever draws an app's icon keeps a file of the bundle open, so the app itself is judged by what runs, as before.
+        let viewer = Process()
+        viewer.executableURL = URL(fileURLWithPath: "/usr/bin/tail")
+        viewer.arguments = ["-f", app.url.appendingPathComponent("Contents/Info.plist").path]
+        viewer.standardOutput = FileHandle.nullDevice
+        try viewer.run()
+        usleep(300_000)
+        let viewed = l.moveToTrash(body) { _ in }
+        viewer.terminate()
+        viewer.waitUntilExit()
+        try expect(viewed.moved == [app.url.path], "A file of the bundle that another process reads does not keep an app from being removed")
+        try expect(Layout.heldReason(heldItem.id, in: nil) != nil && Layout.heldReason(heldItem.id, in: [:]) == nil
+                   && Layout.openInside([url("NoSuchFolder").path]) == [:], "When open files cannot be listed, every folder counts as in use")
+        // Tool caches are listed with the build caches, not as something an app left behind.
+        for path in ["Library/Caches/org.carthage.CarthageKit/a", "Library/pnpm/store/v3/a", "Library/Caches/pypoetry/cache/a", "Library/Caches/pypoetry/virtualenvs/env/a",
+                     "Library/Developer/Xcode/iOS DeviceSupport/18.0/a"] { try write(path) }
+        let toolPaths = Set(l.devRules().compactMap { $0.item() }.map { relative($0.id) })
+        try expect(toolPaths.isSuperset(of: ["Library/Caches/org.carthage.CarthageKit", "Library/pnpm/store", "Library/Caches/pypoetry/cache", "Library/Developer/Xcode/iOS DeviceSupport"])
+                   && !toolPaths.contains { $0.contains("virtualenvs") || $0 == "Library/Caches/pypoetry" }, "Downloads of more tools; the environments beside them stay")
+        try expect(!l.leftovers(apps: apps).contains { relative($0.url.path) == "Library/Caches/org.carthage.CarthageKit" }, "A tool's cache is not an app's leftover")
         // Trash listing, on fixture folders only
         try write("FakeTrash/small")
         try write("FakeTrash/Big.app/blob", Data(repeating: 1, count: 500_000))
@@ -459,6 +598,25 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
             model.checked = [built.id]
             model.forget([built.id])
             try expect(model.candidates.isEmpty && model.checked.isEmpty, "Moved files leave the list without a rescan")
+            // Doubtful leftovers are picked one by one.
+            func leftover(_ name: String, caution: String? = nil, changed: Int = 0) throws -> Candidate {
+                var stamp = built.stamp
+                stamp.seconds = changed
+                return Candidate(url: base.appendingPathComponent("Library/Caches/" + name), title: name, owner: "캐시", kind: .leftover, stamp: stamp,
+                                 size: try JSONDecoder().decode(Usage.self, from: Data(#"{"bytes":5,"partial":false}"#.utf8)), origin: .leftover, group: name, caution: caution)
+            }
+            let calm = try leftover("calm"), flagged = try leftover("flagged", caution: "?"), today = try leftover("today", changed: Int(Date().timeIntervalSince1970))
+            model.candidates = [calm, flagged, today]
+            model.toggleSet(model.candidates)
+            try expect(model.checked == [calm.id], "Selecting everything skips leftovers with a caution or a change today")
+            model.toggle(flagged)
+            try expect(model.checked == [calm.id, flagged.id], "A doubtful leftover can still be picked by itself")
+            model.toggleSet(model.candidates)
+            try expect(model.checked.isEmpty, "Clearing the selection clears those too")
+            model.toggle(today)
+            model.toggleSet([flagged, today])
+            try expect(model.checked.isEmpty, "A group of doubtful rows can be cleared with its box")
+            model.candidates = []
         }
         // Moving a downloaded copy into Applications
         func house(_ path: String, build: Int, bundle: String? = nil) throws {
@@ -863,6 +1021,11 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
                 }
             }
             let ai = real.aiRules().compactMap { $0.item() }
+            let left = real.leftovers(apps: found)
+            print("Leftovers by place: " + Dictionary(grouping: left, by: \.owner).map { $0.key + "=" + String($0.value.count) }.sorted().joined(separator: ", "))
+            if CommandLine.arguments.contains("--names") {
+                for rule in left.sorted(by: { $0.owner + $0.title < $1.owner + $1.title }) { print("  " + rule.owner + "  " + rule.title + "  — " + (rule.reason ?? "?") + (rule.caution.map { "  [" + $0 + "]" } ?? "")) }
+            }
             print("Read-only audit: \(found.count) apps, AppCleaner found: \(found.contains { $0.bundle == "net.freemacsoft.AppCleaner" }), \(ai.count) AI entries, \(ai.filter { $0.kind == .history }.count) history entries.")
         }
     }

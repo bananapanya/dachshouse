@@ -99,13 +99,16 @@ struct MacApp: Identifiable, Hashable {
     var placement = Placement.installed
     var groups: [String] = []    // App Group containers named in the signature
     var embedded: [String] = []  // Bundle IDs of extensions and helpers inside the app
+    var team: String?            // The developer team that signed it; group containers carry it as a prefix
+    var nested: [String] = []    // Every bundle ID found inside, whatever it is named. These protect files; only `embedded` claims them.
     // The path and the lowercase ID, kept: the list compares every app by them on each redraw.
     let id: String
     let bundleKey: String
     init(url: URL, name: String, bundle: String, version: String, modified: Date?, protected: Bool, source: InstallSource,
-         placement: Placement = .installed, groups: [String] = [], embedded: [String] = []) {
+         placement: Placement = .installed, groups: [String] = [], embedded: [String] = [], team: String? = nil, nested: [String] = []) {
         self.url = url; self.name = name; self.bundle = bundle; self.version = version; self.modified = modified
         self.protected = protected; self.source = source; self.placement = placement; self.groups = groups; self.embedded = embedded
+        self.team = team; self.nested = nested
         id = url.path
         bundleKey = bundle.lowercased()
     }
@@ -123,6 +126,8 @@ struct Layout {
     var appRoots: [URL]
     var brewPrefixes: [URL]
     var temp: URL
+    /// The per-user cache folder beside the temporary one (`DARWIN_USER_CACHE_DIR`). Apps keep shader and code caches there by bundle ID.
+    var userCache: URL
     var claude: URL
     var codex: URL
     var projectRoots: [URL] = []
@@ -134,6 +139,9 @@ struct Layout {
         appRoots = roots ?? [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications"),
                              home.appendingPathComponent("App"), URL(fileURLWithPath: "/System/Applications")]
         self.temp = temp ?? fm.temporaryDirectory.resolvingSymlinksInPath()
+        // TMPDIR can be pointed anywhere, so the real folder is asked for by name. Checks get the one beside their own.
+        userCache = temp.map { $0.deletingLastPathComponent().appendingPathComponent("C") } ?? Self.systemFolder(_CS_DARWIN_USER_CACHE_DIR)
+            ?? self.temp.deletingLastPathComponent().appendingPathComponent("C")
         func agentRoot(_ key: String, _ fallback: String) -> URL {
             if home == userHome, let value = ProcessInfo.processInfo.environment[key], value.hasPrefix("/") {
                 return URL(fileURLWithPath: value).standardizedFileURL
@@ -149,6 +157,11 @@ struct Layout {
             strayFinder = { spotlightApps(home: home) }
             registeredCopies = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }
         }
+    }
+    private static func systemFolder(_ name: Int32) -> URL? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(name, &buffer, buffer.count) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer), isDirectory: true).resolvingSymlinksInPath()
     }
     func inventory() -> [MacApp] {
         var seen = Set<String>(), found = [(url: URL, stray: Bool)]()
@@ -181,13 +194,16 @@ struct Layout {
         let itself = u.resolvingSymlinksInPath().path == Bundle.main.bundleURL.resolvingSymlinksInPath().path
         let immutable = source.channel == .system || u.path.hasPrefix("/System/") || u.path.hasPrefix("/Volumes/") || !physical(u) || itself
         let system = source.channel == .system
+        // System apps are read too: Shortcuts keeps its data in groups that do not carry Apple's name.
+        let signed = signingFacts(for: u)
         return MacApp(url: u, name: name, bundle: ident,
                       version: info["CFBundleShortVersionString"] as? String ?? "—",
                       modified: (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                       protected: immutable, source: source,
                       placement: system ? .system : Placement.of(u, bundle: ident, stray: stray, home: home),
-                      groups: system ? [] : appGroups(for: u),
-                      embedded: system ? [] : embeddedIDs(in: u, owner: ident))
+                      groups: signed.groups,
+                      embedded: system ? [] : embeddedIDs(in: u, owner: ident), team: signed.team,
+                      nested: system ? [] : nestedIDs(in: u))
     }
 }
 enum Kind: String, CaseIterable {
@@ -220,14 +236,20 @@ struct Candidate: Identifiable {
     var ownerID: String?
     var group: String
     var caution: String?
+    var reason: String?
     let id: String // The path, kept: lists look every row up by it on each redraw.
     init(url: URL, title: String, owner: String, kind: Kind, stamp: Stamp, size: Usage, origin: Origin,
-         ownerID: String? = nil, group: String, caution: String? = nil) {
+         ownerID: String? = nil, group: String, caution: String? = nil, reason: String? = nil) {
         self.url = url; self.title = title; self.owner = owner; self.kind = kind; self.stamp = stamp
         self.size = size; self.origin = origin; self.ownerID = ownerID; self.group = group; self.caution = caution
+        self.reason = reason
         id = url.path
     }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(max(Int64(stamp.seconds), size.newest ?? 0))) }
+    /// Why a leftover has to be picked by hand. Its owner is a guess, and a file written today has one somewhere.
+    var doubt: String? {
+        caution ?? (origin == .leftover && date > Date().addingTimeInterval(-86400) ? "24시간 안에 바뀜" : nil)
+    }
     // CLI agents reopen a transcript for each write and builds come and go, so "not open right now" is not "unused".
     var recentUse: String? {
         if origin == .dev && kind != .cache && size.partial { return "폴더 일부를 확인할 수 없음" }
@@ -246,22 +268,25 @@ struct Rule {
     var ownerID: String?
     var group: String?   // The software or project a person would name; owner when absent
     var caution: String? // Why this one deserves a second look
+    var reason: String?  // What a leftover was judged by: what was looked for and not found
     var measured: Usage? // Set when making the rule already had to measure the folder
+    var tree = false     // A history rule that names a folder. The others name one transcript file.
     func currentStamp() -> Stamp? {
         guard let stamp = Stamp(url.path), stamp.regular || stamp.directory,
-              kind != .history || stamp.regular, origin != .dev || stamp.directory,
+              kind != .history || (tree ? stamp.directory : stamp.regular), origin != .dev || stamp.directory,
               physical(url) else { return nil }
         return stamp
     }
-    var inUse: String? {
+    /// `stamp` is the one `currentStamp` gave. A single file holds no app, and thousands of transcripts are moved at once.
+    func inUse(_ stamp: Stamp) -> String? {
         if let ownerID, Layout.runningBundleIDs.contains(ownerID.lowercased()) { return "앱을 종료한 뒤 다시 시도하세요" }
-        if runsInside(url.path) { return "이 위치에서 실행 중인 앱을 종료하세요" }
+        if stamp.directory, runsInside(url.path) { return "이 위치에서 실행 중인 앱을 종료하세요" }
         return nil
     }
     func item() -> Candidate? {
         guard let stamp = currentStamp() else { return nil }
         return Candidate(url: url, title: title, owner: owner, kind: kind, stamp: stamp,
-                         size: measured ?? Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution)
+                         size: measured ?? Usage(url), origin: origin, ownerID: ownerID, group: group ?? owner, caution: caution, reason: reason)
     }
 }
 extension Array where Element == Candidate {
@@ -275,6 +300,7 @@ struct CandidateGroup: Identifiable {
     var partial: Bool { items.contains { $0.size.partial } }
     var newest: Date { items.map(\.date).max() ?? .distantPast }
     var caution: String? { items.lazy.compactMap(\.caution).first }
+    var doubts: Int { items.filter { $0.doubt != nil }.count }
     /// "캐시 3 · 앱 데이터 1", most frequent first
     func summary(by label: (Candidate) -> String) -> String {
         let counts: [(name: String, count: Int)] = Dictionary(grouping: items, by: label).map { ($0.key, $0.value.count) }
@@ -293,8 +319,7 @@ extension Layout {
     func unlistedCopies(of app: MacApp, known: [MacApp]) -> [URL] {
         let paths = Set((known + [app]).map { $0.url.resolvingSymlinksInPath().path })
         return registeredCopies(app.bundle).filter { url in
-            !paths.contains(url.resolvingSymlinksInPath().path) && !missing(url.path)
-                && !url.path.hasPrefix(home.path + "/.Trash/")
+            !paths.contains(url.resolvingSymlinksInPath().path) && !missing(url.path) && !inTrash(url.path)
         }
     }
     /// Unlisted copies that keep the app's data. A loose one, such as a mounted installer image, does not, as with listed copies.
@@ -325,7 +350,8 @@ extension Layout {
             ("HTTPStorages/" + id, .data), ("HTTPStorages/" + id + ".binarycookies", .data),
             ("WebKit/" + id, .data), ("Saved Application State/" + id + ".savedState", .data),
             ("Containers/" + id, .data), ("Application Scripts/" + id, .data),
-            ("Caches/" + id + ".ShipIt", .cache)]
+            ("Caches/" + id + ".ShipIt", .cache), ("Cookies/" + id + ".binarycookies", .data),
+            ("Caches/com.apple.nsurlsessiond/Downloads/" + id, .cache)]
         for (rel, kind) in specs {
             let u = lib.appendingPathComponent(rel)
             list.append(rule(u, rel.components(separatedBy: "/")[0], kind))
@@ -335,6 +361,16 @@ extension Layout {
             list.append(rule(lib.appendingPathComponent("Application Support/" + profile), profile + " 로컬 프로필", .data))
         }
         list.append(rule(temp.appendingPathComponent(id), "앱 임시 파일", .temp))
+        list.append(rule(userCache.appendingPathComponent(id), "앱 임시 캐시", .cache))
+        // Names here are the ID with something after it, so they are looked up instead of spelled out.
+        let key = app.bundleKey
+        for name in names(in: lib.appendingPathComponent("Preferences/ByHost")) where [key, key + ".shipit"].contains(Self.hostDomain(name)?.lowercased()) {
+            list.append(rule(lib.appendingPathComponent("Preferences/ByHost/" + name), "이 Mac 전용 설정", .prefs))
+        }
+        let recents = "Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.ApplicationRecentDocuments"
+        for name in names(in: lib.appendingPathComponent(recents)) where Self.recentsOwner(name)?.lowercased() == key {
+            list.append(rule(lib.appendingPathComponent(recents + "/" + name), "최근 문서 목록", .data))
+        }
         for part in app.embedded {
             let key = part.lowercased()
             guard !apps.contains(where: { $0.id != app.id && ($0.bundleKey == key || $0.embedded.contains { $0.lowercased() == key }) }) else { continue }
@@ -345,25 +381,49 @@ extension Layout {
         }
         for group in app.groups where !apps.contains(where: { $0.bundleKey != app.bundleKey && $0.groups.contains(group) }) {
             list.append(rule(lib.appendingPathComponent("Group Containers/" + group), "공유 데이터 · " + group, .data))
+            list.append(rule(lib.appendingPathComponent("Application Scripts/" + group), "공유 스크립트 · " + group, .data))
         }
-        for agent in launchAgents() where agent.program.hasPrefix(app.url.path + "/") {
-            list.append(rule(agent.url, "로그인 시 자동 실행", .prefs))
+        // An agent belongs to the app it starts, or to the app its label is named after when no other app is closer to that name.
+        func named(_ label: String, after id: String) -> Bool { label == id || label.hasPrefix(id + ".") }
+        for agent in launchAgents() {
+            let label = agent.label.lowercased()
+            let closer = apps.contains { $0.bundleKey != key && $0.bundleKey.count > key.count && named(label, after: $0.bundleKey) }
+            if agent.program.hasPrefix(app.url.path + "/") || (named(label, after: key) && !closer) {
+                list.append(rule(agent.url, "로그인 시 자동 실행", .prefs))
+            }
         }
         // A folder named after the app counts only when no other app uses that name and it is not a vendor folder.
         let vendors: Set<String> = ["google", "microsoft", "adobe", "jetbrains", "apple", "mozilla", "electron", "chromium", "openai"]
         if app.placement != .web {
             for name in Set([app.name, app.fileName]) where safeComponent(name) && !vendors.contains(name.lowercased()) {
-                let key = name.lowercased()
+                let spelled = name.lowercased()
                 guard !apps.contains(where: { $0.bundleKey != app.bundleKey &&
-                    [$0.name.lowercased(), $0.fileName.lowercased(), $0.bundleKey, Self.appProfiles[$0.bundle]?.lowercased()].contains(key)
+                    [$0.name.lowercased(), $0.fileName.lowercased(), $0.bundleKey, Self.appProfiles[$0.bundle]?.lowercased()].contains(spelled)
                 }) else { continue }
-                for (sub, kind) in [("Application Support", Kind.data), ("Caches", .cache), ("Logs", .log)] {
+                // Crash reporters file their reports under the name of the app, not its ID.
+                for (sub, kind) in [("Application Support", Kind.data), ("Caches", .cache), ("Logs", .log),
+                                    ("Caches/SentryCrash", .cache), ("Caches/KSCrash", .cache)] {
                     list.append(rule(lib.appendingPathComponent(sub + "/" + name), sub + " · 앱과 같은 이름", kind))
                 }
             }
         }
         var seen = Set<String>()
         return list.filter { seen.insert($0.url.path).inserted }
+    }
+
+    func names(in folder: URL) -> [String] { (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] }
+    func inTrash(_ path: String) -> Bool { path.hasPrefix(home.path + "/.Trash/") || path.contains("/.Trashes/") }
+    /// "com.example.App.9225F535-….plist" in Preferences/ByHost → "com.example.App". The UUID names this Mac.
+    static func hostDomain(_ file: String) -> String? {
+        guard file.hasSuffix(".plist") else { return nil }
+        let stem = file.dropLast(6)
+        guard stem.count > 37, UUID(uuidString: String(stem.suffix(36))) != nil, stem.dropLast(36).last == "." else { return nil }
+        return String(stem.dropLast(37))
+    }
+    /// "com.example.app.sfl3" → "com.example.app"
+    static func recentsOwner(_ file: String) -> String? {
+        let ext = (file as NSString).pathExtension
+        return ext.hasPrefix("sfl") && ext.count <= 4 ? (file as NSString).deletingPathExtension : nil
     }
 
     func aiRules() -> [Rule] {
@@ -376,9 +436,13 @@ extension Layout {
         let profiles = [("Claude", "com.anthropic.claudefordesktop"), ("Codex", "com.openai.codex")]
         for (name, id) in profiles {
             for prefix in ["", "Default/"] {
-                for cache in ["Cache", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GraphiteDawnCache", "GPUPersistentCache"] {
+                for cache in ["Cache", "Cache.noindex", "Code Cache", "GPUCache", "DawnGraphiteCache", "DawnWebGPUCache", "GraphiteDawnCache", "GPUPersistentCache",
+                              "ShaderCache", "GrShaderCache", "Service Worker/CacheStorage", "Service Worker/ScriptCache",
+                              "component_crx_cache", "extensions_crx_cache", "Shared Dictionary/cache"] {
                     add(library, "Application Support/\(name)/\(prefix)\(cache)", name + " 데스크톱", .cache, cache, id)
                 }
+                // Reports already written. The folder above also holds the settings of the reporter.
+                add(library, "Application Support/\(name)/\(prefix)Crashpad/completed", name + " 데스크톱", .log, "오류 보고서", id)
             }
             add(library, "Caches/" + id, name + " 데스크톱", .cache, "앱 캐시", id)
             add(library, "Logs/" + id, name + " 데스크톱", .log, "앱 로그", id)
@@ -398,6 +462,15 @@ extension Layout {
                                                         options: [.skipsHiddenFiles], errorHandler: { _, _ in true }) else { continue }
             for case let u as URL in e {
                 if e.level > 8 { e.skipDescendants(); continue }
+                // Long tool output is kept beside the transcript, in a folder named after the session. It stays when the transcript goes.
+                if isClaude, e.level == 3, u.lastPathComponent == "tool-results", UUID(uuidString: u.deletingLastPathComponent().lastPathComponent) != nil {
+                    e.skipDescendants()
+                    let session = u.deletingLastPathComponent().lastPathComponent
+                    let label = projectLabel(u, under: base)
+                    all.append(Rule(url: u, title: label + " · 세션 " + String(session.suffix(8)) + " 도구 출력", owner: owner, kind: .history,
+                                    origin: .ai, group: owner + " · " + label, tree: true))
+                    continue
+                }
                 // Codex compresses older sessions to .jsonl.zst.
                 let plain = !isClaude && u.pathExtension == "zst" ? u.deletingPathExtension() : u
                 guard plain.pathExtension == "jsonl" else { continue }
@@ -408,9 +481,7 @@ extension Layout {
                 guard isSession else { continue }
                 let title: String, group: String
                 if isClaude {
-                    let project = String(u.path.dropFirst(base.path.count + 1)).components(separatedBy: "/").first ?? ""
-                    let encodedHome = home.path.replacingOccurrences(of: "/", with: "-") + "-"
-                    let label = project.hasPrefix(encodedHome) ? String(project.dropFirst(encodedHome.count)) : project
+                    let label = projectLabel(u, under: base)
                     let sessionType = stem.hasPrefix("agent-") ? "하위 에이전트" : "세션"
                     group = owner + " · " + label
                     title = label + " · " + sessionType + " " + String(stem.suffix(8))
@@ -424,5 +495,11 @@ extension Layout {
             }
         }
         return all
+    }
+    /// The project folder a Claude Code file sits in, without the home folder its name starts with.
+    private func projectLabel(_ file: URL, under base: URL) -> String {
+        let project = String(file.path.dropFirst(base.path.count + 1)).components(separatedBy: "/").first ?? ""
+        let encodedHome = home.path.replacingOccurrences(of: "/", with: "-") + "-"
+        return project.hasPrefix(encodedHome) ? String(project.dropFirst(encodedHome.count)) : project
     }
 }

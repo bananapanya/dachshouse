@@ -316,11 +316,13 @@ struct CandidateRow: View {
                 Text(shortPath(row.url)).font(.system(size: 10, design: .monospaced))
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(row.url.path)
                 if mode != .apps {
-                    Text(row.owner + "  ·  " + dayTime(row.date)).font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(row.owner + "  ·  " + dayTime(row.date) + (row.reason.map { "  ·  " + $0 } ?? "")).font(.system(size: 10))
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary).help(row.reason ?? "")
                 }
             }
             Spacer(minLength: 4)
             if let reason = model.lockReason(row) { Label(reason, systemImage: "lock.fill").font(.caption2).foregroundStyle(.secondary) }
+            else if let doubt = row.doubt { Label(doubt, systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(Ink.clay) }
             Text(row.size.text).font(.caption.monospacedDigit()).lineLimit(1)
             RevealButton(url: row.url)
         }.padding(.vertical, 8).contentShape(Rectangle()).contextMenu {
@@ -338,11 +340,13 @@ struct GroupHeader: View {
     var body: some View {
         let free = group.items.filter { model.lockReason($0) == nil }, usable = model.moving ? [] : free
         let count = group.items.filter { model.checked.contains($0.id) }.count
+        // With only doubtful rows left to pick, the box can still clear the ones picked by hand.
+        let nothing = count == 0 && !usable.contains(where: model.bulk)
         HStack(spacing: 9) {
             Button { model.toggleSet(usable) } label: {
                 Image(systemName: count == 0 ? "square" : count >= usable.count ? "checkmark.square.fill" : "minus.square.fill")
                     .font(.system(size: 15)).foregroundStyle(count == 0 ? Color.secondary : Ink.accent)
-            }.buttonStyle(.plain).disabled(usable.isEmpty).opacity(usable.isEmpty ? 0.35 : 1)
+            }.buttonStyle(.plain).disabled(nothing).opacity(nothing ? 0.35 : 1)
                 .accessibilityLabel(group.id + " 전체 선택")
                 .accessibilityValue(count == 0 ? "선택 안 됨" : count >= usable.count ? "선택됨" : "일부 선택됨")
             Button(action: toggleOpen) {
@@ -352,8 +356,9 @@ struct GroupHeader: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 7) {
                             Text(group.id).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                            if let caution = group.caution {
-                                Label(caution, systemImage: "exclamationmark.triangle").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.clay).fixedSize()
+                            if group.doubts > 0 {
+                                Label("주의 \(group.doubts)개", systemImage: "exclamationmark.triangle").font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.clay).fixedSize()
+                                    .help("주의 항목은 묶음 선택에 포함되지 않습니다. 펼쳐서 하나씩 고르세요.")
                             }
                         }
                         Text(group.summary { mode == .remains ? $0.owner : $0.kind.rawValue } + "  ·  마지막 변경 "
@@ -407,7 +412,7 @@ struct RowsPanel: View {
                     : "기록을 지우면 대화를 이어가지 못할 수 있습니다. 24시간 이내 사용한 기록은 잠깁니다.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if mode == .remains {
-                Text("다른 프로그램에서 사용하는 파일일 수 있습니다. 경로를 확인하세요.")
+                Text("다른 프로그램에서 사용하는 파일일 수 있습니다. 경로를 확인하세요. 주의 표시가 있는 항목은 펼쳐서 하나씩 선택합니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if mode != .apps { ListSearch(placeholder: "이름 또는 경로 검색", text: $search) }
@@ -429,8 +434,8 @@ struct RowsPanel: View {
                     }.font(.caption).disabled(!visible.contains { $0.kind.disposable && model.eligible($0) })
                 }
                 // Most redraws have a row that settles this early, so do not go through thousands of them for the button's title.
-                let eligible = visible.contains(where: model.eligible)
-                let allSelected = eligible && !model.checked.isEmpty && visible.allSatisfy { model.checked.contains($0.id) || !model.eligible($0) }
+                let eligible = visible.contains(where: model.bulk)
+                let allSelected = eligible && !model.checked.isEmpty && visible.allSatisfy { model.checked.contains($0.id) || !model.bulk($0) }
                 Button(allSelected ? "표시 항목 선택 해제" : "표시 항목 선택") { model.toggleSet(visible) }
                     .font(.caption).disabled(!eligible)
             }

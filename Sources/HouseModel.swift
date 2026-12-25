@@ -754,13 +754,16 @@ struct Notice: Identifiable { let id = UUID(); let title: String; let detail: St
         return item.recentUse
     }
     func eligible(_ item: Candidate) -> Bool { !moving && lockReason(item) == nil }
+    /// A doubtful leftover has to be picked by itself, like a doubtful permission.
+    func bulk(_ item: Candidate) -> Bool { eligible(item) && item.doubt == nil }
     func toggle(_ c: Candidate) {
         guard eligible(c) else { return }
         if !checked.insert(c.id).inserted { checked.remove(c.id) }
     }
     func toggleSet(_ items: [Candidate]) {
-        let ids = Set(items.filter(eligible).map(\.id))
-        if ids.isSubset(of: checked) { checked.subtract(ids) } else { checked.formUnion(ids) }
+        let ids = Set(items.filter(bulk).map(\.id))
+        // Clearing takes the doubtful ones with it; they may have been picked by hand.
+        if ids.isEmpty || ids.isSubset(of: checked) { checked.subtract(items.filter(eligible).map(\.id)) } else { checked.formUnion(ids) }
     }
     func appLock(_ app: MacApp) -> String? {
         if !app.bodyMovable { return app.protected ? "보호된 앱" : "앱을 열어 하나씩 제거하세요" }
