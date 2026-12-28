@@ -38,11 +38,14 @@ enum Placement: String {
     }
 }
 
+/// Bundles that carry apps of their own. An app inside one is a part of it, as a helper is of its app:
+/// without its updater a framework still looks whole, and the next build ships it that way.
+private let carriers: Set<String> = ["app", "framework", "xpc", "bundle", "plugin", "appex", "kext", "xcarchive"]
 func isStrayLocation(_ path: String, home: URL) -> Bool {
     guard path.hasSuffix(".app"), path.hasPrefix(home.path + "/") || path.hasPrefix("/Volumes/"),
           !path.hasPrefix(home.path + "/Library/") else { return false }
     let parents = path.split(separator: "/").dropLast()
-    return !parents.contains { $0.hasPrefix(".") || $0.hasSuffix(".app") || $0 == "node_modules" }
+    return !parents.contains { $0.hasPrefix(".") || carriers.contains((String($0) as NSString).pathExtension.lowercased()) || $0 == "node_modules" }
         && fm.fileExists(atPath: path + "/Contents/MacOS") // Simulator and device apps have no Contents folder.
 }
 func spotlightApps(home: URL) -> [URL] {

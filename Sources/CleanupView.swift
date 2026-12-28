@@ -34,12 +34,16 @@ struct AppsView: View {
     @HouseState private var sortSize = false
     @HouseState private var status = "전체"
     @HouseState private var channel: Channel?
+    @HouseState private var place: Placement?
     @HouseState private var scope = AppScope.installed
     @AppStorage("appListWidth") private var listWidth = 270.0
     private var bulk: Bool { scope == .stray || scope == .duplicate }
+    /// The location picked, while a copy is still there. Once the last one is moved away the rest come back.
+    private func kept(_ members: [MacApp]) -> Placement? { members.contains { $0.placement == place } ? place : nil }
     var filtered: [MacApp] {
-        let matches = scope.members(model).filter { app in
-            (channel == nil || app.source.channel == channel) &&
+        let members = scope.members(model), place = kept(members)
+        let matches = members.filter { app in
+            (channel == nil || app.source.channel == channel) && (place == nil || app.placement == place) &&
             (query.isEmpty || (app.name + app.bundle).localizedCaseInsensitiveContains(query)) &&
             (status == "전체" || (status == "실행 중" ? model.isRunning(app) : !app.protected))
         }
@@ -58,14 +62,20 @@ struct AppsView: View {
             Picker("설치 상태", selection: $scope) {
                 ForEach(AppScope.allCases, id: \.self) { s in Text("\(s.rawValue) \(s.members(model).count)").tag(s) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 24)
-                .onChange(of: scope) { _, _ in channel = nil; model.checkedApps.removeAll() }
-            let inScope = scope.members(model)
+                .onChange(of: scope) { _, _ in channel = nil; place = nil; model.checkedApps.removeAll() }
+            let inScope = scope.members(model), shown = kept(inScope)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    Button { channel = nil } label: {
-                        SourcePill(label: "전체", icon: "square.grid.2x2", active: channel == nil, count: inScope.count)
+                    Button { channel = nil; place = nil } label: {
+                        SourcePill(label: "전체", icon: "square.grid.2x2", active: channel == nil && shown == nil, count: inScope.count)
                     }.buttonStyle(.plain)
-                    ForEach(Channel.allCases.filter { c in inScope.contains { $0.source.channel == c } }, id: \.self) { source in
+                    // Where a copy sits says more than who signed it: build output can go, a download may be waiting to be installed.
+                    ForEach(scope == .stray ? [Placement.build, .loose].filter { p in inScope.contains { $0.placement == p } } : [], id: \.self) { kind in
+                        Button { place = kind } label: {
+                            SourcePill(label: kind.rawValue, icon: kind.icon, active: shown == kind, count: inScope.filter { $0.placement == kind }.count)
+                        }.buttonStyle(.plain)
+                    }
+                    ForEach(scope == .stray ? [] : Channel.allCases.filter { c in inScope.contains { $0.source.channel == c } }, id: \.self) { source in
                         Button { channel = source } label: {
                             SourcePill(label: source.rawValue, icon: source.icon, active: channel == source,
                                        count: inScope.filter { $0.source.channel == source }.count)

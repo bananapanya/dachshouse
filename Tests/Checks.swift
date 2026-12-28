@@ -196,6 +196,15 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         hidden.registeredCopies = { _ in [url("Library/Shared/Sample.app"), url("Gone/Sample.app")] }
         try expect(hidden.appRules(app, apps: apps).map(\.kind) == [.app] && hidden.outsideOwners(of: app, apps: apps) == [url("Library/Shared/Sample.app")], "An installed unlisted copy keeps the data")
         try expect(isStrayLocation(url("Work/proj/build/Sample.app").path, home: base) && !isStrayLocation(url("Work/node_modules/x/Sample.app").path, home: base), "Stray locations")
+        // An app shipped inside a framework or an archive is a part of it, not a copy to clear away
+        for inside in ["Carriers/build/Kit.framework/Versions/B/Updater.app", "Carriers/build/Sample.xcarchive/Products/Applications/Sample.app",
+                       "Carriers/build/Upper.Framework/Updater.app"] {
+            try fm.createDirectory(at: url(inside + "/Contents/MacOS"), withIntermediateDirectories: true)
+            try expect(!isStrayLocation(url(inside).path, home: base), "An app inside another bundle is not listed as a copy: " + inside)
+        }
+        try fm.createDirectory(at: url("Carriers/build/Kit/Updater.app/Contents/MacOS"), withIntermediateDirectories: true)
+        try expect(isStrayLocation(url("Carriers/build/Kit/Updater.app").path, home: base), "A build copy beside a framework is still listed")
+        try fm.removeItem(at: url("Carriers"))
         try expect(Placement.of(url("Apps/Claude.app"), bundle: "com.google.Chrome.app.abc", stray: false, home: base) == .web, "Web shortcut")
         // Login items, leftovers
         func agent(_ name: String, _ program: String) throws {
