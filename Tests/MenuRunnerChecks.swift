@@ -64,6 +64,10 @@ import AppKit
     try expect(MenuRunner.Trace(of: color.picture(0), in: menuBar(silhouette, black)) == nil,
                "The item keeps its own picture if macOS paints a dog in color with one tint")
 
+    try expect(MenuRunner.seen.allSatisfy { MenuRunner.layers(on: $0) } && !MenuRunner.layers(on: MenuRunner.seen.lowerBound - 1) &&
+               !MenuRunner.layers(on: MenuRunner.seen.upperBound + 1) && !MenuRunner.layers(on: 14),
+               "Layers only run on a macOS whose menu bar was looked at; an older or a newer one draws the items itself")
+
     var options = MenuOptions(settings: [:])
     try expect(MenuMetric.allCases.allSatisfy { options.runner($0) == nil }, "No dog runs by default")
     options[.cpu] = .runner

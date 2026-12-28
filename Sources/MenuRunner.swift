@@ -89,9 +89,14 @@ import Combine
         if frame != own { frame = own }
     }
 
+    /// The macOS versions whose menu bar was seen to show the layers. The review below cannot tell whether they reach the
+    /// screen, so an older menu bar and one that nobody has looked at yet both have the items draw themselves.
+    static let seen = 27...27
+
+    static func layers(on system: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) -> Bool { seen.contains(system) }
+
     private func cover(_ now: TimeInterval) {
-        // Only tried on macOS 27. The review below cannot tell whether an older menu bar shows the layers on the screen.
-        guard #available(macOS 27, *), failures < 3 else { return }
+        guard Self.layers(), failures < 3 else { return }
         guard let places = places() else {
             // Copies come late at login or with a new display. Look again, but less and less often.
             nextCheck = now + wait

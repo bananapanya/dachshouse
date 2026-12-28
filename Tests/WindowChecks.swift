@@ -187,7 +187,7 @@ import SwiftUI
             print("PASS — the menu bar dog stands still with Reduce Motion or Low Power Mode.")
             return
         }
-        guard #available(macOS 27, *) else {
+        guard MenuRunner.layers() else {
             var frames = Set<Int?>()
             guard await wait(for: { frames.insert(runner.frame); return frames.count > 5 }) else { fail("it stands still") }
             print("PASS — the menu bar item draws its running dog itself.")

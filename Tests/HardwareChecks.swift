@@ -18,6 +18,14 @@ import Foundation
     try expect(CoreLayout.groups(clusters: unknown, levels: [("Performance", 4), ("Efficiency", 4)], count: 8) == whole &&
                CoreLayout.groups(clusters: [:], levels: [], count: 0).isEmpty,
                "Clusters that cannot be named are not guessed")
+    try expect(CoreLayout.groups(clusters: even, levels: [("Super", 4), ("Efficiency", 4)], count: 8).map(\.name) == ["슈퍼", "효율"] &&
+               CoreLayout.groups(clusters: even, levels: [], count: 8).map(\.name) == ["성능", "효율"],
+               "A cluster letter takes the name macOS has for that kind, and its own only when macOS names none")
+    try expect(CoreLayout.groups(clusters: even, levels: [("Super", 4), ("Performance", 4)], count: 8) == whole &&
+               CoreLayout.groups(clusters: Dictionary(uniqueKeysWithValues: (0..<12).map { ($0, $0 < 4 ? "E" : "P") }),
+                                 levels: [("Super", 4), ("Performance", 4), ("Efficiency", 4)], count: 12)
+                   == [CoreGroup(name: "", cores: Array(0..<12))],
+               "A letter that fits two kinds, or none that macOS names, is not turned into a name")
     let live = CoreLayout.current
     try expect(live.flatMap(\.cores).sorted() == Array(0..<ProcessInfo.processInfo.processorCount),
                "This Mac's groups hold every logical CPU once")

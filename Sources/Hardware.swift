@@ -23,11 +23,19 @@ enum CoreLayout {
         var rows = [(order: Int, group: CoreGroup)]()
         for (letter, members) in Dictionary(grouping: clusters.keys.sorted(), by: { clusters[$0] ?? "" }) {
             let matches = levels.indices.filter { levels[$0].count == members.count }
-            let known = ["E": "효율", "P": "성능"]
+            let known = ["E": "Efficiency", "P": "Performance"]
             if matches.count == 1 {
                 rows.append((matches[0], CoreGroup(name: title(levels[matches[0]].name), cores: members)))
             } else if let name = known[letter] {
-                rows.append((letter == "E" ? levels.count + 1 : 0, CoreGroup(name: name, cores: members)))
+                // The letter only picks one of the kinds that macOS names. "E" is the efficiency cores, and "P" every faster
+                // kind: performance cores on one chip, super cores on another. With two faster kinds it says nothing.
+                let open = matches.isEmpty ? Array(levels.indices) : matches
+                let fits = open.filter { (levels[$0].name == known["E"]) == (letter == "E") }
+                if fits.count == 1 {
+                    rows.append((fits[0], CoreGroup(name: title(levels[fits[0]].name), cores: members)))
+                } else if levels.isEmpty {
+                    rows.append((letter == "E" ? 1 : 0, CoreGroup(name: title(name), cores: members)))
+                } else { return all }
             } else { return all }
         }
         guard Set(rows.map(\.group.name)).count == rows.count else { return all }
