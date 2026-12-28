@@ -77,13 +77,15 @@ struct CaskCatalog {
                 // The installed cask's staged .app symlink records the actual target, including custom appdir.
                 let versions = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
                 for version in versions {
-                    guard let e = fm.enumerator(at: version, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles],
+                    guard let e = fm.enumerator(at: version, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles],
                                                 errorHandler: { _, _ in true }) else { continue }
                     for case let u as URL in e {
+                        // The staged app is a link. Asked at a link or a file, the enumerator skips the folder it reads next.
+                        let folder = (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                         if u.pathExtension.lowercased() == "app" {
-                            e.skipDescendants()
+                            if folder { e.skipDescendants() }
                             byPath[u.resolvingSymlinksInPath().path] = cask
-                        } else if e.level >= 3 || u.pathExtension == "pkg" { e.skipDescendants() }
+                        } else if folder && (e.level >= 3 || u.pathExtension == "pkg") { e.skipDescendants() }
                     }
                 }
             }
@@ -127,7 +129,8 @@ func signer(for url: URL) -> String? {
 }
 func identifySource(_ url: URL, catalog: CaskCatalog, pkg: (URL)->[String] = installerIDs, signing: (URL)->String? = signer) -> InstallSource {
     let actual = url.resolvingSymlinksInPath().path
-    if actual.hasPrefix("/System/Applications/") || actual.hasPrefix("/System/Cryptexes/") || actual.hasPrefix("/System/Library/") {
+    // /System/Cryptexes/App is itself a link into the Preboot volume, which is where Safari's path ends.
+    if ["/System/Applications/", "/System/Cryptexes/", "/System/Library/", "/System/Volumes/Preboot/Cryptexes/"].contains(where: actual.hasPrefix) {
         return .init(channel: .system, evidence: "시스템 볼륨 · " + actual)
     }
     if let cask = catalog.byPath[actual] {

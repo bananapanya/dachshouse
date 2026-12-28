@@ -142,7 +142,9 @@ struct Layout {
         self.home = home
         brewPrefixes = home.path == userHome.path ? CaskCatalog.standard : []
         appRoots = roots ?? [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications"),
-                             home.appendingPathComponent("App"), URL(fileURLWithPath: "/System/Applications")]
+                             home.appendingPathComponent("App"), URL(fileURLWithPath: "/System/Applications"),
+                             // Keychain Access, Archive Utility and the other utilities macOS keeps out of the Applications folder.
+                             URL(fileURLWithPath: "/System/Library/CoreServices/Applications")]
         self.temp = temp ?? fm.temporaryDirectory.resolvingSymlinksInPath()
         // TMPDIR can be pointed anywhere, so the real folder is asked for by name. Checks get the one beside their own.
         userCache = temp.map { $0.deletingLastPathComponent().appendingPathComponent("C") } ?? Self.systemFolder(_CS_DARWIN_USER_CACHE_DIR)
@@ -173,14 +175,19 @@ struct Layout {
         var seen = Set<String>(), found = [(url: URL, stray: Bool)]()
         let catalog = CaskCatalog(prefixes: brewPrefixes)
         for base in appRoots {
-            guard let e = fm.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey],
-                                        options: [.skipsHiddenFiles], errorHandler: { _, _ in true }) else { continue }
+            guard let e = fm.enumerator(at: base, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .isHiddenKey],
+                                        options: [], errorHandler: { _, _ in true }) else { continue }
             for case let u as URL in e {
-                let ext = u.pathExtension.lowercased()
-                if ext == "app" {
-                    e.skipDescendants()
+                let facts = try? u.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isHiddenKey])
+                // Asked at a file or a link, the enumerator skips the folder it reads next.
+                let folder = facts?.isDirectory == true
+                if u.lastPathComponent.hasPrefix(".") {
+                    if folder { e.skipDescendants() }
+                } else if u.pathExtension.lowercased() == "app" {
+                    // The hidden flag does not stop here: macOS sets it on the link it keeps for Safari in /Applications.
+                    if folder { e.skipDescendants() }
                     if seen.insert(u.standardizedFileURL.path).inserted { found.append((u, false)) }
-                } else if e.level >= 6 || (try? u.resourceValues(forKeys: [.isPackageKey]).isPackage) == true {
+                } else if folder && (e.level >= 6 || facts?.isPackage == true || facts?.isHidden == true) {
                     e.skipDescendants()
                 }
             }

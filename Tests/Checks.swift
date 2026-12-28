@@ -24,6 +24,23 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         let l = Layout(home: base, roots: [url("Apps")], temp: url("Temp"))
         let apps = l.inventory()
         try expect(apps.count == 1 && apps[0].version == "1.5", "Nested installation discovery")
+        // macOS keeps Safari in /Applications as a link with the hidden flag set.
+        for name in ["Seen/Flagged.app", "Seen/.Dotted.app", "Seen/Closet/Inside.app", "Seen/.cache/Inside.app", "Elsewhere/Linked.app"] {
+            try write(name + "/Contents/Info.plist", plist)
+        }
+        try fm.createSymbolicLink(at: url("Seen/Linked.app"), withDestinationURL: url("Elsewhere/Linked.app"))
+        for name in ["Seen/Linked.app", "Seen/Flagged.app", "Seen/Closet"] {
+            try expect(lchflags(url(name).path, UInt32(UF_HIDDEN)) == 0, "Set the hidden flag on " + name)
+        }
+        // Finder leaves dot files in every folder it has shown. Skipping at a file drops the folder read after it.
+        for folder in ["Seen/", "Seen/Shelf/"] {
+            for name in [".DS_Store", ".localized", ".a", ".b", ".c", ".d"] { try write(folder + name) }
+        }
+        for box in ["One", "Two", "Three"] { try write("Seen/Shelf/" + box + "/Kept" + box + ".app/Contents/Info.plist", plist) }
+        let hiddenApps = Layout(home: base, roots: [url("Seen")], temp: url("Temp")).inventory()
+        try expect(hiddenApps.map(\.url.lastPathComponent).sorted() == ["Flagged.app", "KeptOne.app", "KeptThree.app", "KeptTwo.app", "Linked.app"],
+                   "An app with the hidden flag is listed; dot names and the inside of hidden folders are not: " + hiddenApps.map(\.url.lastPathComponent).sorted().joined(separator: " "))
+        try expect(hiddenApps.first { $0.url.lastPathComponent == "Linked.app" }?.protected == true, "An app listed through a link is never moved")
         let app = apps[0]
         try write("Library/Caches/" + appID + "/old")
         try write("Library/Caches/" + appID + "-other/keep")
@@ -678,6 +695,14 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(!managed.appRules(managedApp, apps: [managedApp]).contains { $0.kind == .app }, "Block direct Trash for a cask")
         try expect(managed.bodies(of: [managedApp], apps: [managedApp]).isEmpty && !managedApp.bodyMovable, "A cask is never moved in a batch")
         let catalog = CaskCatalog(prefixes: [prefix])
+        // A cask can stage a folder beside its app links and installer.
+        let pair = "pair-brew/Caskroom/pair/2.0/"
+        try write("pair-brew/Caskroom/pair/.metadata/INSTALL_RECEIPT.json", Data(#"{"uninstall_artifacts":[]}"#.utf8))
+        try write(pair + "Setup.pkg")
+        try write(pair + "Extras/Other.app/Contents/Info.plist", plist)
+        for name in ["First.app", "Middle.app", "Zed.app"] { try fm.createSymbolicLink(at: url(pair + name), withDestinationURL: app.url) }
+        try expect(CaskCatalog(prefixes: [url("pair-brew")]).byPath[url(pair + "Extras/Other.app").resolvingSymlinksInPath().path]?.token == "pair",
+                   "An app in a folder read after a cask's links and installer is still the cask's")
         // An app that updated itself can leave the receipt pointing at scripts that are gone.
         try write("script-brew/Caskroom/moved/.metadata/INSTALL_RECEIPT.json", Data("""
             {"uninstall_artifacts":[{"uninstall":[{"early_script":{"executable":"\(url("scripts/early.sh").path)","sudo":true},
@@ -706,6 +731,9 @@ func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         try expect(identifySource(other, catalog: catalog, pkg: { _ in [] }, signing: { _ in "Developer ID Application: Vendor" }).channel == .external, "Developer ID distribution")
         try expect(identifySource(other, catalog: catalog, pkg: { _ in [] }, signing: { _ in nil }).channel == .unknown, "Unattributed app")
         try expect(identifySource(URL(fileURLWithPath: "/System/Applications/Mail.app"), catalog: catalog).channel == .system, "System app")
+        // Where the Safari link in /Applications ends once every link on the way is followed.
+        try expect(identifySource(URL(fileURLWithPath: "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"), catalog: catalog,
+                                  pkg: { _ in [] }, signing: { _ in nil }).channel == .system, "An app in the system cryptex is a system app")
         let oldStamp = Stamp(app.id)!
         do {
             let stale = CaskReview(app: managedApp, stamp: oldStamp, affectedApps: [], extras: [], missing: ["/gone.sh"])
