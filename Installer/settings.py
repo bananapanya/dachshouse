@@ -13,7 +13,7 @@ icon = os.path.join(here, '..', 'Resources', 'DachsHouse.icns')
 background = os.path.join(here, 'background.tiff')
 
 # The bounds include the title bar and the status bar Finder now always shows; the background is 660x400 points.
-window_rect = ((200, 120), (660, 462))
+window_rect = ((180, 120), (660, 462))
 default_view = 'icon-view'
 show_status_bar = False
 show_tab_view = False
@@ -23,4 +23,4 @@ show_sidebar = False
 icon_size = 128
 text_size = 13
 arrange_by = None
-icon_locations = {os.path.basename(app): (170, 200), 'Applications': (490, 200)}
+icon_locations = {os.path.basename(app): (160, 202), 'Applications': (500, 202)}
